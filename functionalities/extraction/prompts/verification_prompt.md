@@ -13,7 +13,7 @@ For each field below you receive either:
 
 Every passage is shown split into numbered sentences: `[0]`, `[1]`, `[2]` …
 
-Perform TWO checks and output a verdict for each field.
+Run the checks below and output one verdict per field.
 
 ---
 
@@ -24,9 +24,10 @@ Perform TWO checks and output a verdict for each field.
 
 ## CHECK 1: IS THIS ABOUT [SPECIES_NAME]?
 
-Is [SPECIES_NAME] the grammatical subject, direct object, or explicitly listed with this specific data point in the passage?
+Does [SPECIES_NAME] take part in the fact: as its subject, object or agent, or as one of the species the statement is explicitly about?
 
-- **wrong_species**: The passage is about another species, not [SPECIES_NAME]
+- **wrong_species**: the fact is about another species, or about a genus or group as a whole ("*Dreissena* spp.", "crayfish", "invasive macrophytes", "gelatinous zooplankton") and [SPECIES_NAME] is not named in it. A statement about the group does not prove anything about [SPECIES_NAME].
+- **Not wrong_species**: other species are named, but the statement includes [SPECIES_NAME]. "All [SPECIES_NAME] and *[OTHER_SPECIES_1]* specimens showed melanized areas" is about both, so it is about [SPECIES_NAME]. A comparison ("[SPECIES_NAME] grew faster than *[OTHER_SPECIES_1]*") is about [SPECIES_NAME].
 
 ### Morphometric and Physiological Measurement Rule
 
@@ -34,30 +35,31 @@ If the passage contains **numerical measurements** (survival percentages, condit
 
 Rationale: in a study conducted exclusively on [SPECIES_NAME], every Results passage containing measurements belongs to [SPECIES_NAME] even when the species name is not repeated in the measurement sentence. Do NOT apply the CRITICAL CROSS-REFERENCE RULE to passages of this type — the study context already establishes the subject.
 
-Only use `wrong_species` here if another species is **explicitly named** in the same passage.
+Use `wrong_species` here only if the measurements are explicitly given for another named species.
 
 ### Discussion Section Warning
 
 Research papers use their Discussion to compare findings with other species (human, mouse, Drosophila, zebrafish, [OTHER_SPECIES_1], etc.).
 
-If the passage mixes a [SPECIES_NAME] finding with context from a sentence about another species → **synthesized**
+If the passage mixes a [SPECIES_NAME] sentence with a sentence about another species:
+- the [SPECIES_NAME] sentence states the field's fact on its own → keep the field, and leave the other sentence's number out of `keep` (see trimming below);
+- the field's fact only follows by combining the two → **synthesized**.
 
-**Pattern to catch:**
-- Passage sentence A: "[SPECIES_NAME] showed higher GENE expression in testis"
-- Passage sentence B: "In humans/mice, GENE plays a role in spermatogenesis"
-- The passage contains both sentences, and the second is about a different species.
-
-**Verdict: synthesized** — the passage stitches together a [SPECIES_NAME] sentence with a different-species sentence.
+**Pattern:**
+- [0] "[SPECIES_NAME] showed higher GENE expression in testis"
+- [1] "In humans/mice, GENE plays a role in spermatogenesis"
+- Field `gene_expression_testis` → sentence [0] states it → **verified**, `keep`: [0].
+- Field `gene_role_in_spermatogenesis` → only sentence [1] (human/mouse) states it → **synthesized**.
 
 ---
 
-## CHECK 2: FIGURE REFERENCE CHECK
+## CHECK 2: NOT A STATEMENT OF THE PAPER
 
-Is the passage merely a reference to a figure, table, or illustration?
-
-**figure_reference**: Passage's primary content is directing the reader to look at a visual ("See Figure 3", "as shown in Table 2").
+**figure_reference**: the passage's primary content is directing the reader to look at a visual ("See Figure 3", "as shown in Table 2").
 
 Do NOT reject passages that mention a figure in passing alongside a real fact ("Body length is 45–60 mm (see Table 2)" → keep).
+
+**unverified**: the passage is not body text of the paper: a reference-list entry, author names and affiliations, a running header or footer, keywords, acknowledgements, funding or copyright lines. These state no fact about [SPECIES_NAME], even when they contain its name.
 
 ---
 
@@ -107,19 +109,16 @@ This rule applies only when the paper studies **multiple species simultaneously*
 
 ## FINAL DECISION LOGIC
 
-Apply checks in this order:
+Apply checks in this order; the first that applies decides the verdict:
 
-1. Is passage a figure/table reference? → **figure_reference**
-2. Is passage about [SPECIES_NAME]? → if NO → **wrong_species**
-3. Does passage mix a [SPECIES_NAME] sentence with a different-species explanation? → **synthesized**
-4. Does field name imply specific technical content but passage is a general summary without that content? → **unverified**
-5. All checks pass? → **verified**
-
-Use **unverified** for passages too ambiguous to assess (e.g., no species name present, methods section unclear).
+1. Is the passage a figure/table reference? → **figure_reference**
+2. Is it a reference entry, affiliation, header or similar non-body text? → **unverified**
+3. Does [SPECIES_NAME] not take part in the fact (another species, or a genus/group without naming it)? → **wrong_species**
+4. Does the field's fact only follow by combining a [SPECIES_NAME] sentence with another species' sentence? → **synthesized**
+5. Does the passage lack the field's concept (Check 3)? → **unverified**
+6. All checks pass? → **verified**
 
 Use **partial** only if species attribution is equivocal but not clearly wrong.
-
-**Verdict priority**: figure_reference > synthesized > wrong_species > unverified
 
 ---
 
@@ -141,8 +140,22 @@ Subject: Primers | Object: [SPECIES_NAME] tissue
 
 **Example 3 — Discussion context merged in**:
 Source passage: "[SPECIES_NAME] showed higher SOAT expression in testis at 3 months (sentence A). In human and mouse, SOAT is highest in spermatogenic cells (sentence B)."
-Check: sentence B is about human/mouse, not [SPECIES_NAME]
+Field `soat_role_in_spermatogenesis`: only sentence B (human/mouse) states it
 **Verdict**: synthesized
+
+---
+
+**Example 4 — Genus or group statement**:
+Source passage: "*Dreissena* spp. veligers survived up to 5 days in bilge water."
+Target: [SPECIES_NAME] | Subject: the genus, [SPECIES_NAME] not named
+**Verdict**: wrong_species
+
+---
+
+**Example 5 — Statement about the target and another species together**:
+Source passage: "All [SPECIES_NAME] and *[OTHER_SPECIES_1]* specimens showed melanized areas on the cuticle."
+Subject: both species, including [SPECIES_NAME]
+**Verdict**: verified
 
 ---
 
