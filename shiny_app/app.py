@@ -654,8 +654,8 @@ def server(input, output, session):
         research_state = research_view()
         has_merged = (any(s.get("merged") for s in research_state.get("all_sources", {}).values())
                       or (research_state.get("report_merge_deltas") or {}).get("total", 0) > 0)
-        states = shell.step_states(view, has_species, has_merged=has_merged, has_report=last_report() is not None)
-        return shell.spine_ui(states, view, has_species)
+        states = shell.step_states(has_species, has_merged=has_merged, has_report=last_report() is not None)
+        return shell.spine_ui(states, view)
 
     def _go(view: str) -> None:
         if view in shell.OPEN_STEPS or selection()[0]:

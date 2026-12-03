@@ -27,7 +27,7 @@
   text-transform:uppercase; text-align:center;
 }
 
-/* Journey spine: icon colour is the only state signal. */
+/* Journey spine: gold icon + check = done for this search; highlight = open page. */
 .gias-spine{ display:flex; flex-direction:column; }
 .gias-step{
   display:flex; align-items:center; gap:.75rem; min-width:0;
@@ -36,7 +36,8 @@
 }
 .gias-step span{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
-.gias-step.is-current{ background:rgba(255,255,255,.12); }
+.gias-step.is-current{ background:rgba(255,255,255,.16); box-shadow:inset 3px 0 0 #fff; }
+.gias-step-done{ margin-left:auto; color:#DDA033; display:inline-flex; flex-shrink:0; }
 .gias-step.is-locked{ color:rgba(255,255,255,.3); cursor:default; }
 .gias-step-gap{ width:1px; height:12px; background:rgba(255,255,255,.18); margin-left:1.3rem; }
 

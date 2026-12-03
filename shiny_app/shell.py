@@ -52,7 +52,9 @@ STEPS = [
 ]
 OPEN_STEPS = ("home", "search")  # reachable before a species is loaded
 
-_STATE_STROKE = {"done": "#DDA033", "active": "#ffffff", "todo": "rgba(255,255,255,.35)"}
+# Icon colour shows progress only; the open page is shown by the row highlight.
+_STATE_STROKE = {"done": "#DDA033", "neutral": "#ffffff", "todo": "rgba(255,255,255,.55)",
+                 "locked": "rgba(255,255,255,.3)"}
 
 
 def step_icon(key: str, stroke: str, size: int = 22):
@@ -125,26 +127,28 @@ def set_input_js(input_id: str, value) -> str:
     return f"Shiny.setInputValue({json.dumps(input_id)}, {json.dumps(value)}, {{priority: 'event'}})"
 
 
-def step_states(view: str, has_species: bool, has_merged: bool, has_report: bool) -> dict[str, str]:
-    """done / active / todo per journey step. Only the open page is "active";
-    a step is "done" by its result, not by being visited. (Streamlit marked the
-    knowledge base active on every page once a species was loaded, which read
-    as a second selection.)"""
-    done = {"home": True, "search": has_species, "knowledge_base": has_species,
-            "research": has_merged, "report": has_report}
-    return {key: "active" if key == view else "done" if done[key] else "todo" for key, _, _ in STEPS}
+def step_states(has_species: bool, has_merged: bool, has_report: bool) -> dict[str, str]:
+    """Progress of the current search per journey step: done / todo / locked,
+    and neutral for Home, which is not a step you complete. A step is done by
+    its result, never by being visited, and stays done while it is open (the
+    open page is a separate signal: the row highlight)."""
+    done = {"search": has_species, "knowledge_base": has_species, "research": has_merged, "report": has_report}
+    return {key: "neutral" if key == "home" else "done" if done[key]
+            else "todo" if key in OPEN_STEPS or has_species else "locked" for key, _, _ in STEPS}
 
 
-def spine_ui(states: dict[str, str], view: str, has_species: bool):
-    """The journey spine. Icon colour is the only state signal; later steps are
-    locked until a species is loaded."""
+def spine_ui(states: dict[str, str], view: str):
+    """The journey spine: icon colour and a check mark show progress, the row
+    highlight shows the open page; later steps are locked until a species is loaded."""
     rows = []
-    for i, (key, label, icon) in enumerate(STEPS):
-        stroke = _STATE_STROKE[states[key]]
-        content = (step_icon(icon, stroke), ui.span(label))
-        if key in OPEN_STEPS or has_species:
+    for i, (key, label, icon_key) in enumerate(STEPS):
+        state = states[key]
+        content = (step_icon(icon_key, _STATE_STROKE[state]), ui.span(label),
+                   ui.span(icon("check", 14), class_="gias-step-done", title="Done") if state == "done" else None)
+        if state != "locked":
             classes = "gias-step is-current" if key == view else "gias-step"
-            rows.append(ui.tags.a(*content, href="#", class_=classes, onclick=set_input_js("nav_to", key) + "; return false;"))
+            rows.append(ui.tags.a(*content, href="#", class_=classes, aria_current="page" if key == view else None,
+                                  onclick=set_input_js("nav_to", key) + "; return false;"))
         else:
             rows.append(ui.div(*content, class_="gias-step is-locked", title="Search for a species first"))
         if i < len(STEPS) - 1:
