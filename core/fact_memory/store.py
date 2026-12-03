@@ -22,6 +22,7 @@ from core.cache_layer.workspace_snapshot import STATE_FILENAME
 from core.fact_memory.database import database_evidence, database_observations
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.literature import literature_evidence, passage_occurrences
+from core.fact_memory.tags import apply_tags
 from core.utils.json_io import write_json_atomic
 
 FILES = ("evidence.jsonl", "observations.jsonl", "sources.json", "build_log.json")
@@ -110,6 +111,7 @@ def build_memory(workspace: Path, universal_id: str) -> dict:
         paper_markdown(workspace))
     evidence = db_evidence + lit_evidence
     observations = database_observations(db_evidence) + passage_occurrences(lit_evidence)
+    apply_tags(evidence, observations)
 
     counted = Counter(e["fact_id"] for e in evidence)
     for e in db_sources + lit_sources:
