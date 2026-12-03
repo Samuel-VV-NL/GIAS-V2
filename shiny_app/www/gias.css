@@ -169,3 +169,8 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
   font-weight:600; color:var(--ink); min-width:0;
   display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
 }
+.gias-topic-grid{ display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:.6rem; }
+.gias-topic-done{
+  border:1px dashed var(--line); border-radius:9px; background:var(--paper);
+  padding:.6rem .75rem; min-width:0; color:var(--slate);
+}

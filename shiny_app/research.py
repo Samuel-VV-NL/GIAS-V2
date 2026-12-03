@@ -15,16 +15,11 @@ from shiny import ui
 
 from core.cache_layer.categorized_data_helpers import count_topic_stats
 from core.registries.topic_registry import StandardTopicRegistry
+from shiny_app.research_service import api_label
 from shiny_app.shell import set_input_js
 
 YEAR_BOUNDS = (1990, 2026)
 YEAR_DEFAULT = (2000, 2026)
-
-_API_LABELS = {
-    "semantic_scholar": "Semantic Scholar", "openalex": "OpenAlex", "europe_pmc": "Europe PMC",
-    "doaj": "DOAJ", "google_scholar": "Google Scholar", "tavily": "Tavily",
-}
-
 
 def topic_label(key: str) -> str:
     topic = StandardTopicRegistry.get_topic(key)
@@ -74,25 +69,59 @@ def _badge(label: str, colour: str):
 
 
 def topics_ui(research_state: dict, fields: dict, selected: list[str]):
-    """1 · Topics: one checkbox per topic with its knowledge-base counts.
-    `selected` keeps the user's ticks when the list is redrawn."""
+    """1 · Topics: a checkbox per topic still to research, with its
+    knowledge-base counts; researched topics are listed but not tickable
+    (as in Streamlit; Reset re-runs them). `selected` keeps the user's ticks
+    when the list is redrawn."""
     researched = set(research_state.get("researched_topics", []))
     keys = list(research_state.get("anchor_topics", [])) + list(research_state.get("custom_topics", []))
-    choices = {}
+    choices, done = {}, []
     for key in keys:
         points, sources = count_topic_stats(fields.get(key, {}))
+        counts = f"{points} data points · {sources} sources" if points else "no data yet"
         if key in researched:
-            detail = "✓ researched — use Find more sources below"
-        elif points:
-            detail = f"{points} data points · {sources} sources"
+            done.append(ui.div(ui.strong(topic_label(key)), ui.div("✓ researched — use Find more sources below", class_="gias-muted small"),
+                               class_="gias-topic-done"))
         else:
-            detail = "no data yet"
-        choices[key] = ui.TagList(ui.strong(topic_label(key)), ui.div(detail, class_="gias-muted small"))
-    return ui.input_checkbox_group("research_topics", None, choices=choices, selected=selected, width="100%")
+            choices[key] = ui.TagList(ui.strong(topic_label(key)), ui.div(counts, class_="gias-muted small"))
+    return ui.TagList(
+        ui.input_checkbox_group("research_topics", None, choices=choices, selected=[s for s in selected if s in choices], width="100%"),
+        ui.div(*done, class_="gias-topic-grid mt-2") if done else None,
+    )
+
+
+def round_status_ui(job):
+    """Progress of the research round job, or its outcome."""
+    if job is None:
+        return None
+    p = job.progress
+    if job.status in ("queued", "running"):
+        if job.stop.is_set():
+            return ui.p("Stopping after the current searches…", class_="gias-muted")
+        if not p.get("topic"):
+            return ui.p("Starting research…", class_="gias-muted")
+        apis = p.get("apis_done") or []
+        return ui.div(
+            ui.p(ui.strong(f"Searching {topic_label(p['topic'])}"), f" — topic {p.get('topic_index')} of {p.get('topic_count')}"),
+            ui.tags.progress(value=str(p.get("topic_index", 1) - 1), max=str(p.get("topic_count", 1)), style="width:100%;"),
+            ui.p(f"{p.get('new_sources', 0)} new source(s) so far" + (f" · done: {', '.join(apis)}" if apis else ""), class_="gias-muted small"),
+            class_="gias-card-paper border rounded-3 p-3",
+        )
+    result = job.result or {}
+    if job.status == "done":
+        errors = result.get("errors") or []
+        return ui.div(
+            ui.p(f"Research complete: {result.get('new', 0)} new source(s)."),
+            ui.p("Some searches failed: " + "; ".join(errors), class_="text-warning small") if errors else None,
+            class_="alert alert-success py-2",
+        )
+    if job.status == "failed":
+        return ui.p(f"Research failed: {job.error}", class_="text-danger")
+    return ui.p("Research stopped.", class_="gias-muted")
 
 
 def filters_ui():
-    """2 · Filters (used by Run Research from slice 2)."""
+    """2 · Filters for Run Research."""
     return ui.layout_columns(
         ui.input_slider("research_years", "Publication year", min=YEAR_BOUNDS[0], max=YEAR_BOUNDS[1],
                         value=YEAR_DEFAULT, sep=""),
@@ -102,9 +131,11 @@ def filters_ui():
     )
 
 
-def source_row_ui(key: str, source: dict, active: bool):
+def source_row_ui(key: str, source: dict, active: bool, latest_round: str | None = None):
     title = source.get("title") or "Untitled source"
     badges = [_badge(*status_badge(source))]
+    if latest_round and source.get("found_in_round") == latest_round:
+        badges.insert(0, _badge("new", "info"))
     if (relevance := relevance_badge(source)):
         badges.append(_badge(*relevance))
     if source.get("is_manual_upload"):
@@ -119,11 +150,14 @@ def source_row_ui(key: str, source: dict, active: bool):
     )
 
 
-def sources_list_ui(sources: dict, active_key: str | None, show_low: bool):
+def sources_list_ui(sources: dict, active_key: str | None, show_low: bool, latest_round: str | None = None):
+    """Sources in arrival order: new ones are appended, nothing re-sorts under the user."""
     if not sources:
         return ui.p("No sources yet. Select topics and run research, or add a PDF.", class_="gias-muted")
-    rows = [source_row_ui(k, v, k == active_key) for k, v in sources.items() if show_low or not is_low_relevance(v)]
-    return ui.div(*rows, class_="gias-source-list")
+    hidden = sum(1 for v in sources.values() if is_low_relevance(v))
+    rows = [source_row_ui(k, v, k == active_key, latest_round) for k, v in sources.items() if show_low or not is_low_relevance(v)]
+    note = ui.p(f"{hidden} low-relevance source(s) hidden.", class_="gias-muted small mb-1") if hidden and not show_low else None
+    return ui.div(note, ui.div(*rows, class_="gias-source-list"))
 
 
 def _meta_line(source: dict):
@@ -139,7 +173,7 @@ def study_panel_ui(source: dict | None):
         return ui.p("← Select a source from the list to open it here and start analyzing.", class_="gias-muted")
     apis = source.get("source_api") or []
     apis = [apis] if isinstance(apis, str) else apis
-    via = " · ".join(_API_LABELS.get(a, a) for a in apis)
+    via = " · ".join(api_label(a) for a in apis)
     links = []
     if source.get("doi"):
         links.append(ui.tags.a(f"DOI {source['doi']}", href=f"https://doi.org/{source['doi']}", target="_blank", rel="noopener"))

@@ -50,13 +50,14 @@ from core.utils.session_context import (
 from frontend.ui_components.field_structure import humanize_field_name
 from functionalities.report_generation.map_renderer import render_distribution_map_png
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
-from shiny_app import research, shell
+from shiny_app import research, research_service, shell
 from shiny_app.jobs import ACTIVE, JobRunner
 from shiny_app.species_search import species_search_job
 from shiny_app.workspace_state import WorkspaceState
 
 SEARCH = "species_search"
 REPORT = "report"
+RESEARCH_ROUND = "research_round"
 REFERENCE_STYLES = {
     "numbered": "Numbered [1][2] — inline brackets",
     "apa": "APA 7th (Author, Year)",
@@ -68,8 +69,9 @@ _NOT_TOPICS = ("taxonomic_identity", "data_metadata", "needs_review")
 
 MAP_EXTENTS = ("world", "europe")
 
-# Two jobs per workspace, one per kind, so the map can render during a search.
-RUNNER = JobRunner(max_workers=4, per_workspace=2, grace_seconds=600)
+# Up to four jobs per workspace, one per kind (search, map, report, research
+# round, per-source work), so one user cannot take every worker.
+RUNNER = JobRunner(max_workers=8, per_workspace=4, grace_seconds=600)
 # One subscription per session covers jobs and state: the store announces
 # changes through the runner.
 STATE = WorkspaceState(on_change=RUNNER.notify)
@@ -169,7 +171,26 @@ app_ui = ui.page_sidebar(
                 ui.output_ui("research_topics_ui"),
                 ui.h4("2 · Filters", class_="gias-section-title"),
                 research.filters_ui(),
-                ui.p("Run Research arrives in the next slice.", class_="gias-muted small"),
+                ui.div(
+                    ui.input_action_button("research_run", "Run Research", class_="btn-primary"),
+                    ui.input_action_button("research_stop", "Stop", disabled=True),
+                    class_="d-flex flex-wrap gap-2 my-2",
+                ),
+                ui.p("Select topics above and click Run Research to find an initial set of sources. "
+                     "To keep digging on topics you've already researched, use Find more sources below.",
+                     class_="gias-muted small"),
+                ui.output_ui("research_round_status"),
+                ui.accordion(
+                    ui.accordion_panel(
+                        "Source-finding ran into errors? Reset here",
+                        ui.p("Only use this if source-finding hit errors (e.g. ran out of API credits). "
+                             "Re-searches your already-searched topics from scratch and adds any new results.",
+                             class_="small"),
+                        ui.input_action_button("research_reset", "Reset & retry search", class_="btn-outline-secondary btn-sm"),
+                    ),
+                    open=False,
+                    class_="my-2",
+                ),
                 ui.h4("3 · Sources found", class_="gias-section-title"),
                 ui.layout_columns(
                     ui.div(
@@ -674,7 +695,75 @@ def server(input, output, session):
 
     @render.ui
     def research_sources_ui():
-        return research.sources_list_ui(research.research_sources(research_view()), active_source(), input.research_show_low())
+        state = research_view()
+        return research.sources_list_ui(research.research_sources(state), active_source(), input.research_show_low(),
+                                        state.get("last_round_id"))
+
+    # ── Deep research slice 2: the research round ───────────────────────────
+
+    @reactive.calc
+    def round_job():
+        workspace_version()
+        ws = workspace_id()
+        req(ws)
+        return RUNNER.latest(ws, RESEARCH_ROUND)
+
+    @reactive.effect
+    def _sync_round_buttons():
+        job = round_job()
+        running = job is not None and job.status in ACTIVE
+        ui.update_action_button("research_run", disabled=running)
+        ui.update_action_button("research_reset", disabled=running)
+        ui.update_action_button("research_stop", disabled=not running or job.stop.is_set())
+
+    def _start_round(topics: list[str], enable_caching: bool) -> None:
+        universal_id, species_name, _ = selection()
+        req(universal_id)
+        ws = workspace_id()
+        years = input.research_years()
+        filters = {
+            "year_min": years[0], "year_max": years[1],
+            "min_citations": int(input.research_min_citations() or 0),
+            "open_access_only": bool(input.research_open_access()),
+        }
+        job = partial(research_service.run_research_round, RESEARCH, species_name, universal_id,
+                      STATE.get(ws).get("synonyms_searched", []), topics, filters, enable_caching)
+        try:
+            RUNNER.start(ws, RESEARCH_ROUND, job)
+        except RuntimeError as exc:
+            ui.notification_show(str(exc), type="warning")
+
+    @reactive.effect
+    @reactive.event(input.research_run)
+    def _run_research():
+        topics = list(input.research_topics() or ())
+        if not topics:
+            ui.notification_show("Select at least one topic to research.", type="warning")
+            return
+        _start_round(topics, enable_caching=True)
+
+    @reactive.effect
+    @reactive.event(input.research_reset)
+    def _reset_research():
+        ws = workspace_id()
+        topics = list(research_view().get("researched_topics", []))
+        if not topics:
+            ui.notification_show("No topics have been researched yet.", type="message")
+            return
+        RESEARCH.mutate(ws, lambda s: [s.get("pagination", {}).pop(t, None) for t in topics])
+        _start_round(topics, enable_caching=False)
+
+    @reactive.effect
+    @reactive.event(input.research_stop)
+    def _stop_research():
+        job = round_job()
+        if job is not None and job.status in ACTIVE:
+            RUNNER.cancel(job.id)
+            _bump()
+
+    @render.ui
+    def research_round_status():
+        return research.round_status_ui(round_job())
 
     @render.ui
     def study_panel():

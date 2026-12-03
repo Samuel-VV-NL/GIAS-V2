@@ -15,6 +15,7 @@ Two tabs writing at once: last write wins until D6 (one writer per
 workspace) is decided.
 """
 
+import copy
 import json
 import threading
 from pathlib import Path
@@ -41,14 +42,24 @@ class WorkspaceState:
         self._states: dict[str, dict[str, Any]] = {}
 
     def get(self, workspace_id: str) -> dict[str, Any]:
-        """A shallow copy of the workspace's state ({} if none). Treat nested values as read-only."""
+        """A deep copy of the workspace's state ({} if none).
+
+        Deep, because mutate() edits nested values in place: a shallow copy held
+        by a session would change with them and hide every change from it."""
         with self._lock:
-            return dict(self._load(workspace_id))
+            return copy.deepcopy(self._load(workspace_id))
 
     def update(self, workspace_id: str, **changes: Any) -> None:
+        self.mutate(workspace_id, lambda state: state.update(changes))
+
+    def mutate(self, workspace_id: str, change: Callable[[dict[str, Any]], Any]) -> Any:
+        """Apply change(state) in place under the lock, save, announce; returns its result.
+
+        For read-modify-write from several threads (e.g. sources arriving from
+        parallel API searches), so no update is lost."""
         with self._lock:
             state = self._load(workspace_id)
-            state.update(changes)
+            result = change(state)
             path = self._path(workspace_id)
             if self._section:
                 data = self._read(path)
@@ -57,6 +68,7 @@ class WorkspaceState:
                 data = state
             write_json_atomic(path, data)
         self._on_change(workspace_id)
+        return result
 
     def _load(self, workspace_id: str) -> dict[str, Any]:
         """Cached state, read from disk on first use. Caller holds the lock."""
