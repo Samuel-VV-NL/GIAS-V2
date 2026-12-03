@@ -1,12 +1,15 @@
 # GIAS Shiny spike (#105): two app copies + nginx, routed by workspace.
 # Run from this folder:  podman-compose up -d   →  http://localhost:8080
 # Both copies share one cache folder (outside the repo) and read-only secrets.
+# Monitoring records (#125) get their own folder: cache cleanup deletes folders
+# inside cache/. Create it once: mkdir -p ../../gias-metrics
 
 x-app: &app
   image: localhost/gias-shiny:spike
   userns_mode: keep-id
   volumes:
     - ../../gias-container-cache:/app/cache
+    - ../../gias-metrics:/app/metrics
     - ../.streamlit/secrets.toml:/app/.streamlit/secrets.toml:ro
 
 services:

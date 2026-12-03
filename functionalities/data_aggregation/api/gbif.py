@@ -11,6 +11,7 @@ from the GBIF API. Wrapped for Haystack integration.
 import requests
 from core.utils.http_client import http_get
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from typing import Dict, List, Any, Optional
 from haystack.tools import Tool
 import json
@@ -377,9 +378,10 @@ def get_core_species_data(species_name: str) -> Dict[str, Any]:
     }
 
     results = {}
+    # copy_context: workers keep the job's workspace and run id (#125).
     with ThreadPoolExecutor(max_workers=6) as executor:
         future_to_key = {
-            executor.submit(fn, arg): key
+            executor.submit(copy_context().run, fn, arg): key
             for key, (fn, arg) in fetch_tasks.items()
         }
         for future in as_completed(future_to_key):

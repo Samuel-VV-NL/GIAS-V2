@@ -25,6 +25,7 @@ from core.utils.http_client import http_get
 import requests
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from typing import Dict, List, Any, Optional
 from haystack.tools import Tool
 
@@ -350,9 +351,10 @@ def get_comprehensive_aquanis_data(species_name: str) -> Dict[str, Any]:
     """
     # Both calls take species_name directly — no ID needed from the first call
     # so they can run in parallel
+    # copy_context: workers keep the job's workspace and run id (#125).
     with ThreadPoolExecutor(max_workers=2) as executor:
-        species_future = executor.submit(get_species_data, species_name)
-        intros_future  = executor.submit(get_introduction_records, species_name)
+        species_future = executor.submit(copy_context().run, get_species_data, species_name)
+        intros_future  = executor.submit(copy_context().run, get_introduction_records, species_name)
         species_data   = species_future.result()
         introductions  = intros_future.result()
 

@@ -10,3 +10,4 @@ test_reports
 test_report_pipeline.py
 *OVERVIEW.md
 tests
+metrics/

@@ -79,9 +79,16 @@ REFERENCE_STYLES = {
 
 MAP_EXTENTS = ("world", "europe")
 
+
+def _selected_species(ws: str) -> dict:
+    """The workspace's selected species, for the monitoring record of its jobs (#125)."""
+    state = STATE.get(ws)
+    return {"species": state.get("selected_species"), "universal_id": state.get("universal_id")}
+
+
 # Up to four jobs per workspace, one per kind (search, map, report, research
 # round, per-source work), so one user cannot take every worker.
-RUNNER = JobRunner(max_workers=8, per_workspace=4, grace_seconds=600)
+RUNNER = JobRunner(max_workers=8, per_workspace=4, grace_seconds=600, describe=_selected_species)
 # One subscription per session covers jobs and state: the store announces
 # changes through the runner.
 STATE = WorkspaceState(on_change=RUNNER.notify)
@@ -633,7 +640,7 @@ def server(input, output, session):
         name = input.species().strip()
         req(name)
         try:
-            RUNNER.start(workspace_id(), SEARCH, partial(_search_and_select, name))
+            RUNNER.start(workspace_id(), SEARCH, partial(_search_and_select, name), species=name)
         except RuntimeError as exc:
             ui.notification_show(str(exc), type="warning")
 

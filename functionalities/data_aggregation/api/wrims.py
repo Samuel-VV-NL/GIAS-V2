@@ -13,6 +13,7 @@ import json
 import time
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from typing import Dict, List, Any, Optional
 from urllib.parse import quote
 from haystack.tools import Tool
@@ -533,9 +534,10 @@ def get_wrims_structured_data(species_name: str) -> Dict[str, Any]:
     }
 
     raw = {}
+    # copy_context: workers keep the job's workspace and run id (#125).
     with ThreadPoolExecutor(max_workers=4) as executor:
         future_to_key = {
-            executor.submit(fn, arg): key
+            executor.submit(copy_context().run, fn, arg): key
             for key, (fn, arg) in fetch_tasks.items()
         }
         for future in as_completed(future_to_key):

@@ -15,16 +15,21 @@ tab or (later) a login sees the same job. Rules:
   - A job function gets one `update(**progress)` callable. It merges progress,
     notifies, and is the job's cancel point: it raises JobCancelled once the
     stop flag is set.
+  - Each job that starts is one monitoring run (#125): run id = job id.
 """
 
 import copy
+import logging
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
+from core.monitoring import end_run, run_with_id, start_run
 from core.utils.session_context import run_in_workspace
+
+logger = logging.getLogger(__name__)
 
 ACTIVE = ("queued", "running")
 
@@ -46,12 +51,16 @@ class Job:
 
 
 class JobRunner:
-    def __init__(self, max_workers: int = 4, per_workspace: int = 1, grace_seconds: float = 600):
+    def __init__(self, max_workers: int = 4, per_workspace: int = 1, grace_seconds: float = 600,
+                 describe: Callable[[str], dict] | None = None):
+        """`describe(workspace_id)` gives the workspace's current {species,
+        universal_id} for the monitoring record of its jobs."""
         # One pool for the whole app; the per-workspace cap keeps one user from
         # taking every worker.
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="gias-job")
         self._per_workspace = per_workspace
         self._grace_seconds = grace_seconds
+        self._describe = describe
         self._lock = threading.Lock()
         self._jobs: dict[str, Job] = {}
         self._subscribers: dict[str, set[Callable[[], None]]] = {}
@@ -59,8 +68,12 @@ class JobRunner:
 
     # ── Jobs ────────────────────────────────────────────────────────────────
 
-    def start(self, workspace_id: str, kind: str, fn: Callable[[Callable[..., None]], Any]) -> Job:
+    def start(self, workspace_id: str, kind: str, fn: Callable[[Callable[..., None]], Any],
+              species: str | None = None) -> Job:
         """Queue fn(update) for workspace_id.
+
+        `species`: what the job works on, when it is not yet the workspace's
+        selection (a new search); otherwise the selection is recorded.
 
         Raises RuntimeError if this kind already runs in the workspace, or at the
         workspace cap."""
@@ -73,7 +86,7 @@ class JobRunner:
             job = Job(id=uuid.uuid4().hex, workspace_id=workspace_id, kind=kind)
             self._jobs[job.id] = job
         self.notify(workspace_id)
-        self._pool.submit(self._run, job, fn)
+        self._pool.submit(self._run, job, fn, species)
         return job
 
     def cancel(self, job_id: str) -> None:
@@ -105,7 +118,7 @@ class JobRunner:
             timer.cancel()
         self._pool.shutdown(wait=False, cancel_futures=True)
 
-    def _run(self, job: Job, fn) -> None:
+    def _run(self, job: Job, fn, species: str | None) -> None:
         def update(**progress) -> None:
             if job.stop.is_set():
                 raise JobCancelled()
@@ -118,8 +131,11 @@ class JobRunner:
             status = "cancelled"
         else:
             self._set(job, status="running")
+            subject = {"species": species} if species else self._subject(job.workspace_id)
+            # "extract:<source id>" → "extract": the kind, without what it ran on.
+            start_run(job.id, job.kind.split(":")[0], job.workspace_id, **subject)
             try:
-                result = run_in_workspace(job.workspace_id, fn, update)
+                result = run_in_workspace(job.workspace_id, run_with_id, job.id, fn, update)
             except JobCancelled:
                 pass
             except Exception as exc:  # the job's own failure, shown to the user
@@ -128,7 +144,19 @@ class JobRunner:
             # every exception), so the stop flag decides, not the exception.
             if job.stop.is_set():
                 result, error, status = None, "", "cancelled"
+            # A finished search has made its species the selection: record that name.
+            end_run(job.id, status, **(self._subject(job.workspace_id) if status == "done" else {}))
         self._set(job, status=status, result=result, error=error)
+
+    def _subject(self, workspace_id: str) -> dict:
+        """The workspace's {species, universal_id} for the run record; {} if unknown."""
+        if self._describe is None:
+            return {}
+        try:
+            return self._describe(workspace_id)
+        except Exception as exc:  # monitoring must never fail the job
+            logger.warning("Could not describe workspace %s for monitoring: %s", workspace_id, exc)
+            return {}
 
     def _set(self, job: Job, **changes) -> None:
         with self._lock:

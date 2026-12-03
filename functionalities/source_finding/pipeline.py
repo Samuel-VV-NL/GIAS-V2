@@ -19,6 +19,7 @@ import threading
 import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor, wait
+from contextvars import copy_context
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Callable
 
@@ -216,13 +217,14 @@ class SearchExecutorComponent:
             terms_by_api["google_scholar"] = search_terms[:_GS_TERM_CAP]
 
         started = time.monotonic()
+        # copy_context: workers keep the job's workspace and run id (#125).
         with ThreadPoolExecutor(max_workers=len(terms_by_api) + 1) as apis:
             futures = {
-                api: apis.submit(self._search_api, api, terms, species_name, research_topic,
+                api: apis.submit(copy_context().run, self._search_api, api, terms, species_name, research_topic,
                                  filters, started, is_management_core)
                 for api, terms in terms_by_api.items()
             }
-            futures["tavily"] = apis.submit(self._search_tavily, species_name, research_topic)
+            futures["tavily"] = apis.submit(copy_context().run, self._search_tavily, species_name, research_topic)
             selected = {api: future.result() for api, future in futures.items()}
 
         ss_results = selected.get("semantic_scholar", [])
@@ -294,7 +296,7 @@ class SearchExecutorComponent:
         """Run one API's search terms, then filter, score and cap its results and
         report them through on_api_results."""
         pool = ThreadPoolExecutor(max_workers=_API_CONCURRENCY[api])
-        calls = [pool.submit(_search_one_api, api, term, species_name, research_topic, filters)
+        calls = [pool.submit(copy_context().run, _search_one_api, api, term, species_name, research_topic, filters)
                  for term in terms]
         deadline = _API_DEADLINE_S.get(api)
         timeout = None if deadline is None else max(0.0, started + deadline - time.monotonic())

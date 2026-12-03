@@ -9,3 +9,4 @@ deploy
 **/__pycache__
 **/*.pyc
 functionalities/report_generation/report_renderer/.cache
+metrics

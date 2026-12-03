@@ -11,6 +11,7 @@ Focuses on data essential for assessing a species' conservation profile.
 from core.utils.http_client import http_get
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from typing import Dict, List, Any, Optional
 
 from core.utils.config_loader import get_secret, get_contact_email
@@ -353,14 +354,15 @@ def get_comprehensive_iucn_data(species_name: str) -> Dict[str, Any]:
     }
 
     ind_results = {}
+    # copy_context: workers keep the job's workspace and run id (#125).
     with ThreadPoolExecutor(max_workers=4) as executor:
         future_to_key = {}
         for key, (fn, arg) in independent_tasks.items():
             if key == 'common_names':
                 # Pass pre-fetched assessment_data to avoid redundant HTTP call inside
-                fut = executor.submit(fn, arg, assessment_data)
+                fut = executor.submit(copy_context().run, fn, arg, assessment_data)
             else:
-                fut = executor.submit(fn, arg)
+                fut = executor.submit(copy_context().run, fn, arg)
             future_to_key[fut] = key
         for future in as_completed(future_to_key):
             k = future_to_key[future]

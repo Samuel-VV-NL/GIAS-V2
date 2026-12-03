@@ -15,6 +15,7 @@ them — they still appear in the source list but are visually flagged.
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from typing import List, Dict, Any, Optional
 
 from haystack.dataclasses import ChatMessage
@@ -136,8 +137,10 @@ def score_relevance(
         )
 
     # One LLM call per result, run concurrently (#95); tests set 1 while recording.
+    # copy_context: workers keep the job's workspace and run id (#125).
     with ThreadPoolExecutor(max_workers=_SCORE_WORKERS) as pool:
-        scores = list(pool.map(score, jobs))
+        futures = [pool.submit(copy_context().run, score, job) for job in jobs]
+        scores = [future.result() for future in futures]
 
     for (result, _, _), scored in zip(jobs, scores):
         # A failed check (None) leaves the paper unflagged: low-relevance papers

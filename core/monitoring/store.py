@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 The GIAS Authors
+
+"""
+Metrics store (#125): one SQLite file for usage and resource records.
+
+Framework-neutral: no UI imports, so any frontend (Shiny now, something else
+later) writes the same records. Swapping SQLite for Postgres touches only
+this file.
+
+Path: $GIAS_METRICS_DB, else <project root>/metrics/gias_metrics.sqlite. Keep it
+outside cache/: cache cleanup deletes whole folders there.
+
+Several app processes may write at once (deploy/compose.yaml runs two). WAL
+plus a busy timeout handles that on a local disk, not on a network file system.
+
+Writes never raise: a monitoring failure is logged and the run goes on.
+"""
+
+import logging
+import os
+import sqlite3
+import threading
+from pathlib import Path
+
+from core.utils.config_loader import get_project_root
+
+logger = logging.getLogger(__name__)
+
+BUSY_TIMEOUT_S = 30
+
+# One entry per schema version (PRAGMA user_version = index + 1). A schema
+# change appends an entry; never edit one that has shipped.
+MIGRATIONS: list[tuple[str, ...]] = [
+    (  # 1 (#125): one row per run (= one background job)
+        """
+        CREATE TABLE runs (
+            run_id       TEXT PRIMARY KEY,
+            session_id   TEXT NOT NULL,  -- workspace id (gias_cid): random, no link to a person
+            user_id      TEXT,           -- NULL until accounts (#76)
+            kind         TEXT NOT NULL,  -- job kind: species_search, report, ...
+            species      TEXT,
+            universal_id TEXT,
+            host         TEXT,           -- app process host name (one per container)
+            started_at   TEXT NOT NULL,  -- UTC, ISO 8601
+            ended_at     TEXT,
+            status       TEXT NOT NULL   -- running | done | failed | cancelled
+        )
+        """,
+        "CREATE INDEX runs_started_at ON runs (started_at)",
+    ),
+]
+
+_migrated_lock = threading.Lock()
+_migrated: set[Path] = set()  # databases this process has brought up to date
+
+
+def db_path() -> Path:
+    return Path(os.environ.get("GIAS_METRICS_DB") or get_project_root() / "metrics" / "gias_metrics.sqlite")
+
+
+def execute(sql: str, params: tuple = ()) -> None:
+    """Run one write statement in its own transaction. Logs instead of raising."""
+    try:
+        con = _connect()
+        try:
+            with con:
+                con.execute(sql, params)
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError) as exc:
+        logger.warning("Metrics write failed (%s): %s", db_path(), exc)
+
+
+def _connect() -> sqlite3.Connection:
+    path = db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path, timeout=BUSY_TIMEOUT_S)
+    try:
+        with _migrated_lock:
+            if path not in _migrated:
+                _migrate(con)
+                _migrated.add(path)
+    except BaseException:
+        con.close()
+        raise
+    return con
+
+
+def _migrate(con: sqlite3.Connection) -> None:
+    """Apply missing migrations. BEGIN IMMEDIATE takes the write lock first, so
+    two processes starting at once do not both create the same table."""
+    con.execute("PRAGMA journal_mode=WAL")  # stored in the file; must run outside a transaction
+    con.isolation_level = None  # manual transaction control below
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        version = con.execute("PRAGMA user_version").fetchone()[0]
+        for number, statements in enumerate(MIGRATIONS[version:], start=version + 1):
+            for statement in statements:
+                con.execute(statement)
+            con.execute(f"PRAGMA user_version = {number}")
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.isolation_level = ""  # back to the default, for `with con:` in execute()

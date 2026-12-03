@@ -9,6 +9,7 @@ A Haystack Pipeline for extracting species information from multiple databases.
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from typing import Dict, Any, Optional
 
 # Haystack imports
@@ -107,9 +108,10 @@ class ParallelAPIComponent:
         done = 0
         statuses: Dict[str, str] = {}
 
+        # copy_context: workers keep the job's workspace and run id (#125).
         with ThreadPoolExecutor(max_workers=total) as executor:
             future_to_name = {
-                executor.submit(self._run_one, name, comp, species_name): name
+                executor.submit(copy_context().run, self._run_one, name, comp, species_name): name
                 for name, comp in self._sources
             }
             for future in as_completed(future_to_name):
