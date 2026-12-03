@@ -11,3 +11,5 @@ test_report_pipeline.py
 *OVERVIEW.md
 tests
 metrics/
+# PhyloPic silhouettes cached by the report renderer at runtime
+functionalities/report_generation/report_renderer/.cache/
