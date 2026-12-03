@@ -150,8 +150,10 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 }
 #research_topics .checkbox{
   border:1px solid var(--line); border-radius:9px; background:var(--surface);
-  padding:.6rem .75rem; margin:0; min-width:0; transition:border-color .15s;
+  padding:0; margin:0; min-width:0; transition:border-color .15s;
 }
+/* The label fills the card, so a click anywhere on the card ticks it. */
+#research_topics .checkbox label{ display:block; padding:.6rem .75rem; cursor:pointer; }
 #research_topics .checkbox:hover{ border-color:var(--cyan); }
 /* Sources list: scrolling column of click-to-open rows */
 .gias-source-list{

@@ -770,8 +770,12 @@ def server(input, output, session):
         # stop this render silently.
         with reactive.isolate():
             ticked = (input.research_topics() or ()) if "research_topics" in input else ()
-        # A workspace without research yet still lists the standard topics.
-        state = research_view() or {"anchor_topics": [k for k in StandardTopicRegistry.get_all_topic_keys() if k != "taxonomic_identity"]}
+        # A search without research yet still lists the standard topics. Its
+        # state is not empty (a new search leaves {"all_sources": {}}), so check
+        # the topics themselves.
+        state = research_view()
+        if not state.get("anchor_topics"):
+            state = {**state, "anchor_topics": [k for k in StandardTopicRegistry.get_all_topic_keys() if k != "taxonomic_identity"]}
         return research.topics_ui(state, fields, list(ticked))
 
     @render.ui
