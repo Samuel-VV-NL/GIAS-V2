@@ -160,6 +160,7 @@ def build_report_context(
         "appendix": {"records": distribution_records or []},
         "references": references,
         "source_citations": _source_citations(references, reference_style, citation_map),
+        "evidence_overview": _evidence_overview(universal_id, builder),
     }
 
 
@@ -376,3 +377,38 @@ def _distribution_map(universal_id: str, assets_dir: Path) -> tuple[str, str, li
     except Exception as e:
         logger.warning("Distribution map render failed for %s: %s", universal_id, e)
     return "", "", [], []
+
+
+def _evidence_overview(universal_id: str, builder: ReportDataBuilder) -> Optional[Dict[str, Any]]:
+    """Appendix B (#59, #56): how the report rests on its sources, from the fact memory.
+
+    Facts per section from databases vs papers, and a source x section table of
+    fact counts with the warnings it answers. Best-effort like the cover images:
+    the report still renders when the memory cannot be built.
+    """
+    if not universal_id:
+        return None
+    try:
+        from core.fact_memory import load_memory
+        from core.fact_memory import views
+        from core.utils.session_context import get_session_cache_base
+        memory = load_memory(get_session_cache_base(create=False), universal_id)
+    except Exception as e:
+        logger.warning("Fact memory unavailable for %s: %s", universal_id, e)
+        return None
+    prov = views.provenance(memory)
+    topics = [r["topic"] for r in prov["rows"]]
+    label = builder._humanize_category_name
+    return {
+        "numbers": views.key_numbers(memory),
+        "by_topic": [{"topic": label(r["topic"]), "database": r["database"], "literature": r["literature"]}
+                     for r in views.source_overview(memory)],
+        "topics": [label(t) for t in topics],
+        # Long paper titles are cut: the full citation is in Appendix C.
+        "sources": [{"label": s["label"] if len(s["label"]) <= 70 else s["label"][:67] + "…", "facts": s["facts"], "not_reaching": s["not_reaching"],
+                     "counts": [next((r["counts"].get(s["source_id"], 0) for r in prov["rows"] if r["topic"] == t), 0)
+                                for t in topics]}
+                    for s in prov["sources"] if s["facts"] or s["not_reaching"]],
+        "single_source_sections": [label(t) for t in prov["single_source_sections"]],
+        "thin_sources": prov["thin_sources"],
+    }

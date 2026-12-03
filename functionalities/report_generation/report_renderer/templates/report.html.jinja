@@ -321,6 +321,28 @@
     </div>
     {% endif %}
 
+    {# ---------- APPENDIX B · EVIDENCE OVERVIEW (fact memory, #59) ---------- #}
+    {% set ev = report.evidence_overview %}
+    {% if report.include.provenance and ev and ev.sources %}
+    <div class="section" id="sec-evidence" data-screen-label="Evidence overview">
+      <div class="sec"><div class="sec-row"><span class="sec-no">B</span>
+        <div><h2>Appendix · evidence overview</h2>
+          <p class="sec-sub">{{ ev.numbers.facts }} facts: {{ ev.numbers.database_facts }} from databases (&#9670;), {{ ev.numbers.paper_facts }} from papers (&#182;).
+            {{ ev.numbers.not_facts }} database records (ids, metadata, empty) and {{ ev.numbers.passages_removed }} removed paper passages are not counted.
+            Every fact, with its passage highlighted, is in the evidence package (zip) from the Knowledge base page.</p></div></div><div class="sec-rule"></div></div>
+      <table class="tbl tbl-evidence">
+        <thead><tr><th>Section</th><th class="num">&#9670; databases</th><th class="num">&#182; papers</th></tr></thead>
+        <tbody>{% for r in ev.by_topic %}<tr><td class="k">{{ r.topic }}</td><td class="num">{{ r.database }}</td><td class="num">{{ r.literature }}</td></tr>{% endfor %}</tbody>
+      </table>
+      <table class="tbl tbl-evidence tbl-prov">
+        <thead><tr><th>Source</th>{% for t in ev.topics %}<th class="num">{{ t }}</th>{% endfor %}<th class="num">Facts</th><th class="num">Not used</th></tr></thead>
+        <tbody>{% for s in ev.sources %}<tr><td class="k">{{ s.label }}</td>{% for c in s.counts %}<td class="num">{{ c or '' }}</td>{% endfor %}<td class="num"><b>{{ s.facts }}</b></td><td class="num">{{ s.not_reaching or '' }}</td></tr>{% endfor %}</tbody>
+      </table>
+      {% if ev.single_source_sections %}<p class="omitted">Sections resting on one source: {{ ev.single_source_sections | join(', ') }}.</p>{% endif %}
+      {% if ev.thin_sources %}<p class="omitted">Sources adding one fact or none: {{ ev.thin_sources | join('; ') }}.</p>{% endif %}
+    </div>
+    {% endif %}
+
     {# ---------- APPENDIX C · REFERENCES + TOOLS/IMAGERY ---------- #}
     {% if report.include.provenance %}
     <div class="section appendix-page" id="sec-sources" data-screen-label="Sources">

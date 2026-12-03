@@ -323,3 +323,12 @@ a{ color:var(--ocean-700); overflow-wrap:anywhere; }
 .toc__row{ display:block; text-decoration:none; color:var(--ink); font-size:11pt; line-height:1.4; padding:8px 0; border-bottom:1px solid var(--line-soft); }
 .toc__row::after{ content:leader('.') target-counter(attr(href), page); font-family:var(--mono); font-size:9pt; color:var(--slate); }
 .toc__no{ font-family:var(--mono); font-size:9pt; letter-spacing:.12em; color:var(--cyan-600); margin-right:14px; }
+
+/* Appendix B · evidence overview (#59): narrow numeric columns, rotated-free headers. */
+.tbl-evidence{ margin-bottom:10px; }
+.tbl-evidence .num{ text-align:right; white-space:nowrap; }
+.tbl-prov th, .tbl-prov td{ font-size:7.5pt; padding-left:6px; padding-right:3px; }
+.tbl-prov thead th{ text-transform:none; letter-spacing:0; font-family:inherit; vertical-align:bottom; }
+.tbl-prov thead th.num{ white-space:normal; text-align:right; hyphens:none; overflow-wrap:normal; }
+.tbl-prov{ table-layout:fixed; width:100%; }
+.tbl-prov thead th:first-child{ width:28%; }
