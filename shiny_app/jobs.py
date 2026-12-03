@@ -60,11 +60,16 @@ class JobRunner:
     # ── Jobs ────────────────────────────────────────────────────────────────
 
     def start(self, workspace_id: str, kind: str, fn: Callable[[Callable[..., None]], Any]) -> Job:
-        """Queue fn(update) for workspace_id. Raises RuntimeError at the workspace cap."""
+        """Queue fn(update) for workspace_id.
+
+        Raises RuntimeError if this kind already runs in the workspace, or at the
+        workspace cap."""
         with self._lock:
             active = [j for j in self._jobs.values() if j.workspace_id == workspace_id and j.status in ACTIVE]
+            if any(j.kind == kind for j in active):
+                raise RuntimeError("This job is already running in this workspace.")
             if len(active) >= self._per_workspace:
-                raise RuntimeError("This workspace already has a job running.")
+                raise RuntimeError("This workspace already runs its maximum number of jobs.")
             job = Job(id=uuid.uuid4().hex, workspace_id=workspace_id, kind=kind)
             self._jobs[job.id] = job
         self.notify(workspace_id)
