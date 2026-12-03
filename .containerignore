@@ -1,0 +1,11 @@
+# Keep the build context small and free of secrets and user data.
+.git
+.claude
+.devcontainer
+.streamlit/secrets.toml
+cache
+tests
+deploy
+**/__pycache__
+**/*.pyc
+functionalities/report_generation/report_renderer/.cache

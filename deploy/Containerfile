@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 The GIAS Authors
+#
+# GIAS Shiny spike (#105): one app copy = one uvicorn process per container.
+# Build from the repo root:  podman build -f deploy/Containerfile -t localhost/gias-shiny:spike .
+# Secrets are never baked in: mount .streamlit/secrets.toml at run time.
+
+FROM docker.io/library/python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app
+
+# System libraries: chromium for kaleido's map export, Pango/Cairo for WeasyPrint.
+COPY packages.txt /tmp/packages.txt
+RUN apt-get update \
+    && xargs -a /tmp/packages.txt apt-get install -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* /tmp/packages.txt
+
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install -r /tmp/requirements.txt "shiny==1.9.0" "shinychat==0.7.2" \
+    && rm /tmp/requirements.txt
+
+# Non-root user. uid 1000 matches the host user under rootless podman's
+# keep-id, so the mounted cache folder stays writable.
+RUN useradd --create-home --uid 1000 gias
+WORKDIR /app
+COPY --chown=gias:gias . /app
+USER gias
+
+EXPOSE 8000
+CMD ["uvicorn", "shiny_app.app:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
