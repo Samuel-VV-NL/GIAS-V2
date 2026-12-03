@@ -21,11 +21,30 @@ from core.cache_layer.categorized_data_helpers import count_topic_stats
 from core.registries.topic_registry import StandardTopicRegistry
 from shiny_app import research_service
 from shiny_app.jobs import ACTIVE
-from shiny_app.research_service import api_label
+from shiny_app.research_service import api_label, has_pdf
 from shiny_app.shell import set_input_js
 
 YEAR_BOUNDS = (1990, 2026)
 YEAR_DEFAULT = (2000, 2026)
+
+ABOUT_DEEP_RESEARCH = """Deep Research finds **additional scientific sources** for your species beyond the six
+biodiversity databases already searched.
+
+**How it works:**
+1. Pick the topics you want to find more evidence for.
+2. Set filters (year range, citation threshold, open access).
+3. Click **Run Research** — GIAS queries academic databases and the web in parallel.
+4. Click a source in the results list to open it, then analyze and extract facts.
+5. After review, merge the extracted facts into your knowledge base."""
+
+ABOUT_EXTRACTION = """When you open a source, GIAS tries to **automatically fetch the PDF** from the publisher.
+If that fails — paywalled or bot-protected — upload it yourself in the source panel.
+
+**Once a PDF is available:**
+1. **Analyze** — AI reads the paper and suggests which topics it can contribute to.
+2. **Extract** — an AI pipeline pulls specific facts from the paper, one topic at a time.
+3. **Review** — extracted facts are shown individually; untick any you want to discard.
+4. **Merge** — accepted facts are added to the knowledge base, filed under their topic and tagged with the paper."""
 
 def topic_label(key: str) -> str:
     topic = StandardTopicRegistry.get_topic(key)
@@ -35,10 +54,6 @@ def topic_label(key: str) -> str:
 def research_sources(research_state: dict) -> dict:
     """Literature and uploaded sources; the six database (DCP) entries are not listed."""
     return {k: v for k, v in research_state.get("all_sources", {}).items() if not v.get("is_dcp_source")}
-
-
-def has_pdf(source: dict) -> bool:
-    return bool(source.get("uploaded_pdf") or source.get("_uploaded_pdf_file"))
 
 
 def status_badge(source: dict) -> tuple[str, str]:
@@ -135,6 +150,69 @@ def filters_ui():
         ui.input_checkbox("research_open_access", "Open access only"),
         col_widths={"sm": (12, 12, 12), "lg": (6, 3, 3)},
     )
+
+
+def filter_ui(sources: dict, selected: dict):
+    """The Filter popover: topics, source type and status facets (only options that occur)."""
+    topics = sorted({t for v in sources.values() for t in v.get("topics", [])})
+    types = [t for t in ("Academic", "Web", "Manual") if any(research_service.source_type(v) == t for v in sources.values())]
+    statuses = [s for s, test in research_service.STATUS_FACETS.items() if any(test(v) for v in sources.values())]
+    if not (topics or types or statuses):
+        return ui.p("No sources to filter yet.", class_="gias-muted small")
+    return ui.div(
+        ui.input_checkbox_group("filter_topics", "Topics", {t: topic_label(t) for t in topics}, selected=selected.get("topics") or []),
+        ui.input_checkbox_group("filter_types", "Source type", types, selected=selected.get("types") or [], inline=True),
+        ui.input_checkbox_group("filter_status", "Status", statuses, selected=selected.get("status") or []),
+        class_="gias-filter",
+    )
+
+
+def custom_topic_ui(state: dict, chat: dict | None, busy: bool):
+    """BETA custom topic: describe it, clarify with the AI, then confirm."""
+    confirmed = [
+        ui.div(
+            ui.div(ui.strong(t), ui.div((state.get("custom_topic_interpretations", {}).get(t) or {}).get("interpretation", ""),
+                                        class_="gias-muted small")),
+            ui.tags.button("Delete", type="button", class_="btn btn-sm btn-outline-danger",
+                           onclick=set_input_js("custom_topic_action", {"action": "delete", "topic": t})),
+            class_="d-flex justify-content-between align-items-start gap-2 py-2 border-bottom",
+        )
+        for t in state.get("custom_topics", [])
+    ]
+    if chat is None:
+        form = ui.div(
+            ui.input_text("custom_topic_text", None, placeholder="Describe a custom topic…", width="100%"),
+            ui.input_action_button("custom_topic_add", "+ Add", class_="btn-sm btn-outline-primary", disabled=busy),
+            class_="d-flex gap-2 align-items-start",
+        )
+    else:
+        done = chat["exchange_count"] >= research_service.MAX_CHAT_EXCHANGES
+        reply = None
+        if done:
+            reply = ui.p("Exchange limit reached. Confirm or cancel.", class_="gias-muted small")
+        else:
+            options = [ui.tags.button(o, type="button", class_="btn btn-sm btn-outline-secondary text-start", disabled=busy or None,
+                                      onclick=set_input_js("custom_topic_action", {"action": "reply", "text": o}))
+                       for o in chat.get("options", [])]
+            reply = ui.div(
+                ui.div(*options, class_="d-grid gap-1 mb-2") if options else None,
+                ui.div(ui.input_text("custom_topic_reply", None, placeholder="Type a reply…", width="100%"),
+                       ui.input_action_button("custom_topic_send", "Send", class_="btn-sm btn-outline-primary", disabled=busy),
+                       class_="d-flex gap-2 align-items-start"),
+            )
+        form = ui.div(
+            ui.strong(chat["topic"]), ui.span(f" · {chat['exchange_count']} / {research_service.MAX_CHAT_EXCHANGES} exchanges", class_="gias-muted small"),
+            ui.div(ui.markdown(chat["ai_text"]), class_="gias-card-paper border rounded-3 p-2 my-2"),
+            ui.p("Thinking…", class_="gias-muted small") if busy else reply,
+            ui.div(
+                ui.tags.button("✓ Confirm", type="button", class_="btn btn-sm btn-primary", disabled=busy or None,
+                               onclick=set_input_js("custom_topic_action", {"action": "confirm"})),
+                ui.tags.button("Cancel", type="button", class_="btn btn-sm btn-outline-secondary",
+                               onclick=set_input_js("custom_topic_action", {"action": "cancel"})),
+                class_="d-flex gap-2",
+            ),
+        )
+    return ui.div(form, ui.div(*confirmed, class_="mt-2") if confirmed else ui.p("No custom topics yet.", class_="gias-muted small mt-2"))
 
 
 def source_row_ui(key: str, source: dict, active: bool, latest_round: str | None = None):
@@ -421,6 +499,8 @@ def study_panel_ui(view: StudyView | None):
         ui.p(f"via {via}", class_="gias-muted small") if via else None,
         _pdf_section(view),
     ]
+    if source.get("is_manual_upload"):
+        body.append(_button("Delete this source", "delete", view.key))
     if source.get("merged"):
         topics = [topic_label(t) for t, r in (source.get("extraction_results") or {}).items() if r.get("extraction_status") == "success"]
         body.append(ui.div(f"✓ {source.get('merged_fact_count') or 0} facts merged into the knowledge base.", class_="alert alert-success py-2"))

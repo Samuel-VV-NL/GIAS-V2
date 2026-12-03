@@ -163,8 +163,12 @@ def source_pdf_path(workspace_folder: Path, source: dict) -> Path | None:
     return path if path and path.is_file() else None
 
 
+def has_pdf(source: dict) -> bool:
+    return bool(source.get("uploaded_pdf") or source.get("_uploaded_pdf_file"))
+
+
 def can_fetch_pdf(source: dict) -> bool:
-    return not (source.get("_uploaded_pdf_file") or source.get("uploaded_pdf") or source.get("is_dcp_source")
+    return not (has_pdf(source) or source.get("is_dcp_source")
                 or source.get("is_manual_upload") or not (source.get("pdf_url") or source.get("url")))
 
 
@@ -456,3 +460,127 @@ def merge_source_job(store, workspace_state, key: str, universal_id: str, update
     # The knowledge base changed: views reload it, the map renders again.
     workspace_state.update(ws, kb_revision=uuid.uuid4().hex[:8])
     return {"added": added_total, "skipped": skipped_total}
+
+
+# ── Find more, manual papers, delete, custom topics (slice 5) ───────────────
+
+MAX_CHAT_EXCHANGES = 8  # custom-topic clarification turns, as in Streamlit
+
+STATUS_FACETS = {
+    "Has PDF": has_pdf,
+    "Analyzed": lambda v: v.get("suggested_topics_analysis") is not None,
+    "Ready to merge": lambda v: bool(v.get("extraction_results")) and not v.get("merged"),
+    "Merged": lambda v: bool(v.get("merged")),
+}
+
+
+def source_type(source: dict) -> str:
+    if source.get("is_manual_upload"):
+        return "Manual"
+    if source.get("content_category") == "web_search" or source.get("source_api") == "tavily":
+        return "Web"
+    return "Academic"
+
+
+def filter_sources(sources: dict, topics: list[str], types: list[str], statuses: list[str]) -> dict:
+    """The Filter menu's three facets; an empty facet does not filter."""
+    return {k: v for k, v in sources.items()
+            if (not topics or any(t in v.get("topics", []) for t in topics))
+            and (not types or source_type(v) in types)
+            and (not statuses or any(STATUS_FACETS[s](v) for s in statuses))}
+
+
+def find_more_job(store, species_name: str, filters: dict, update) -> dict:
+    """Job: the next page of each paginating API for the researched topics.
+
+    The API calls run on a copy of the state (they read and advance the
+    pagination cursors); new sources and cursors are written back under the lock."""
+    from functionalities.source_finding.paginated_fetch import fetch_next_batch
+    ws = get_session_id()
+    state = store.get(ws)
+    topics = state.get("researched_topics") or state.get("anchor_topics", [])
+    name = standardize_species_name(species_name)
+    round_id = uuid.uuid4().hex[:8]
+    store.mutate(ws, lambda s: s.__setitem__("last_round_id", round_id))
+    total = 0
+    for i, topic in enumerate(topics):
+        update(topic=topic, topic_index=i + 1, topic_count=len(topics), new_sources=total)
+        try:
+            result = fetch_next_batch(topic=topic, species_name=name, search_filters=filters,
+                                      existing_sources=state["all_sources"], research_state=state,
+                                      batch_size=8, per_api_limit=2)
+        except Exception:
+            continue
+
+        def save(s: dict, topic=topic, found=result.get("new_sources", [])) -> int:
+            s.setdefault("pagination", {})[topic] = state.get("pagination", {}).get(topic)
+            return merge_found_sources(s, topic, found, round_id)
+
+        total += store.mutate(ws, save)
+        state = store.get(ws) | {"pagination": state.get("pagination", {})}
+    update(topic=None, new_sources=total)
+    return {"new": total, "errors": []}
+
+
+def add_manual_papers(state: dict, files: list[tuple[str, bytes]]) -> list[str]:
+    """Uploaded PDFs as research sources (Streamlit's Add Papers). Returns their keys."""
+    keys = []
+    for name, pdf_bytes in files:
+        key = f"manual_{uuid.uuid4().hex[:8]}"
+        state.setdefault("all_sources", {})[key] = {
+            "id": key, "url": f"manual_upload://{name}", "title": name, "domain": "Manual Upload",
+            "score": 1.0, "topics": [], "search_terms_used": ["Manual Upload"], "approved": True,
+            "is_dcp_source": False, "uploaded_pdf": pdf_bytes, "pdf_filename": name, "is_manual_upload": True,
+        }
+        keys.append(key)
+    return keys
+
+
+def delete_source(state: dict, key: str, workspace_folder: Path) -> None:
+    """Remove a (manual) source: its entry, topic counts and PDF file. The caller
+    clears its extraction cache (delete_source_cache) outside the store lock."""
+    source = state["all_sources"].pop(key, None)
+    if source is None:
+        return
+    if (path := source_pdf_path(workspace_folder, source)):
+        path.unlink()
+    for topic in source.get("topics", []):
+        entry = state.get("topic_sources", {}).get(topic)
+        if not entry:
+            continue
+        if key in entry.get("research_source_urls", []):
+            entry["research_source_urls"].remove(key)
+        entry["research_count"] = max(0, entry.get("research_count", 0) - 1)
+        entry["total_count"] = max(0, entry.get("total_count", 0) - 1)
+
+
+def interpret_turn(topic: str, species_name: str, history: list[dict], questions_asked: int) -> dict:
+    """One clarification turn of the custom-topic interpreter (an LLM call)."""
+    from functionalities.extraction.agents.custom_topic_interpreter import TopicInterpreterAgent
+    turn = TopicInterpreterAgent().run_turn(custom_topic=topic, species_name=standardize_species_name(species_name),
+                                            history=history, questions_asked=questions_asked)
+    text = turn["message"] + (f"\n\n{turn['question']}" if turn.get("question") else "")
+    return {
+        "ai_text": text,
+        "asked_question": bool(turn.get("question")),
+        "options": turn.get("options", []),
+        "interpretation": {k: turn[k] for k in ("interpretation", "key_concepts", "scope_boundaries")},
+    }
+
+
+def add_custom_topic(state: dict, topic: str, interpretation: dict) -> bool:
+    """Commit a negotiated custom topic. False if the name is already a topic."""
+    if topic in state.get("custom_topics", []) or topic in state.get("anchor_topics", []):
+        return False
+    state.setdefault("custom_topic_interpretations", {})[topic] = interpretation
+    state.setdefault("custom_topics", []).append(topic)
+    _topic_entry(state, topic)
+    return True
+
+
+def remove_custom_topic(state: dict, topic: str) -> None:
+    for key in ("custom_topics", "researched_topics"):
+        if topic in state.get(key, []):
+            state[key].remove(topic)
+    state.get("custom_topic_interpretations", {}).pop(topic, None)
+    state.get("topic_sources", {}).pop(topic, None)

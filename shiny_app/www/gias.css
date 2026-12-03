@@ -177,3 +177,6 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-fact-list{ max-height:340px; overflow-y:auto; padding-right:.25rem; }
 .gias-fact{ padding:.35rem 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
 .gias-fact .form-check-label{ display:inline; }
+.gias-beta .accordion-button{ color:#8a5a00; }
+.gias-beta .accordion-item{ border:1.5px dashed var(--gold); background:linear-gradient(135deg,#fffdf5 0%,#fef9ec 100%); }
+.gias-filter .shiny-options-group{ max-height:220px; overflow-y:auto; }

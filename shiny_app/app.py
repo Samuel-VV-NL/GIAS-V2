@@ -20,7 +20,6 @@ import asyncio
 import base64
 import itertools
 import re
-import shutil
 import socket
 import uuid
 from functools import partial
@@ -30,6 +29,7 @@ from urllib.parse import parse_qs, quote
 from shiny import App, reactive, render, req, ui
 from starlette.responses import FileResponse, PlainTextResponse
 
+from core.cache_layer.cache_cleanup import delete_source_cache
 from core.cache_layer.workspace_snapshot import PDF_SUBDIR, serialize_research_state
 from core.cache_layer.workspace_snapshot import STATE_FILENAME as SNAPSHOT_FILENAME
 from core.cache_layer.categorized_data_helpers import (
@@ -62,6 +62,7 @@ REPORT = "report"
 RESEARCH_ROUND = "research_round"
 # One merge per workspace at a time: it rewrites the species' knowledge base.
 MERGE = "merge"
+FIND_MORE = "find_more"
 REFERENCE_STYLES = {
     "numbered": "Numbered [1][2] — inline brackets",
     "apa": "APA 7th (Author, Year)",
@@ -179,8 +180,22 @@ app_ui = ui.page_sidebar(
             ui.nav_panel(
                 "Deep research",
                 ui.output_ui("research_header"),
+                ui.accordion(
+                    ui.accordion_panel("What does Deep Research do?", ui.markdown(research.ABOUT_DEEP_RESEARCH)),
+                    open=False,
+                ),
                 ui.h4("1 · Topics", class_="gias-section-title"),
                 ui.output_ui("research_topics_ui"),
+                ui.accordion(
+                    ui.accordion_panel(
+                        "BETA · Custom topic — last resort",
+                        ui.p("Experimental. Extraction quality for custom topics is not guaranteed. "
+                             "Prefer the predefined topics above where possible.", class_="small text-warning"),
+                        ui.output_ui("custom_topic_ui"),
+                    ),
+                    open=False,
+                    class_="my-2 gias-beta",
+                ),
                 ui.h4("2 · Filters", class_="gias-section-title"),
                 research.filters_ui(),
                 ui.div(
@@ -204,20 +219,32 @@ app_ui = ui.page_sidebar(
                     class_="my-2",
                 ),
                 ui.h4("3 · Sources found", class_="gias-section-title"),
+                ui.accordion(
+                    ui.accordion_panel("How does source extraction work?", ui.markdown(research.ABOUT_EXTRACTION)),
+                    open=False,
+                    class_="mb-2",
+                ),
                 ui.layout_columns(
                     ui.div(
+                        ui.div(
+                            ui.popover(
+                                ui.input_action_button("add_pdf_open", "+ Add PDF", class_="btn-outline-primary btn-sm w-100"),
+                                ui.p("Upload PDFs from trusted sources. Topics are detected after you analyze them.", class_="small"),
+                                ui.input_file("manual_pdfs", None, accept=[".pdf"], multiple=True),
+                                title="Add papers",
+                            ),
+                            ui.popover(
+                                ui.input_action_button("filter_open", "Filter", class_="btn-outline-secondary btn-sm w-100"),
+                                ui.output_ui("research_filter_ui"),
+                                title="Filter sources",
+                            ),
+                            class_="d-grid gap-2 mb-2", style="grid-template-columns:1fr 1fr;",
+                        ),
                         ui.input_switch("research_show_low", "Show low-relevance sources"),
                         ui.output_ui("research_sources_ui"),
-                        ui.accordion(
-                            ui.accordion_panel(
-                                "Add PDF",
-                                ui.input_file("pdf_upload", None, accept=[".pdf"]),
-                                ui.input_select("pdf_view", "Uploaded PDFs", choices=[]),
-                                ui.output_ui("pdf_viewer"),
-                            ),
-                            open=False,
-                            class_="mt-2",
-                        ),
+                        ui.input_action_button("find_more", "Find more sources on the previously selected topics",
+                                               class_="btn-outline-secondary btn-sm w-100 mt-2"),
+                        ui.output_ui("find_more_status"),
                     ),
                     ui.card(ui.output_ui("study_panel")),
                     col_widths={"sm": (12, 12), "lg": (4, 8)},
@@ -304,27 +331,9 @@ def _map_ui(view):
 _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 
 
-def _uploads_dir() -> Path:
-    """The current workspace's upload folder."""
-    return get_session_cache_subdirectory("uploads")
-
-
 def _research_pdf_dir() -> Path:
     """The current workspace's research PDFs (written by the snapshot serializer)."""
     return get_session_cache_subdirectory(PDF_SUBDIR)
-
-
-def _uploaded_pdfs() -> list[str]:
-    return sorted(p.name for p in _uploads_dir().glob("*.pdf"))
-
-
-def _store_upload(temp_path: str, filename: str) -> str:
-    """Copy an upload from Shiny's temp file into the workspace (kept on disk, not in memory)."""
-    safe = _UNSAFE_NAME_CHARS.sub("_", Path(filename).name).strip("._") or "upload"
-    if not safe.lower().endswith(".pdf"):
-        safe += ".pdf"
-    shutil.copyfile(temp_path, _uploads_dir() / safe)
-    return safe
 
 
 def _pdf_handler(folder: Path):
@@ -729,8 +738,137 @@ def server(input, output, session):
     @render.ui
     def research_sources_ui():
         state = research_view()
-        return research.sources_list_ui(research.research_sources(state), active_source(), input.research_show_low(),
-                                        state.get("last_round_id"))
+        sources = research_service.filter_sources(research.research_sources(state), *_filter_choices())
+        return research.sources_list_ui(sources, active_source(), input.research_show_low(), state.get("last_round_id"))
+
+    def _filter_choices() -> tuple[list, list, list]:
+        """The Filter popover's ticks (empty until it has been opened)."""
+        return tuple(list(input[i]() or ()) if i in input else [] for i in ("filter_topics", "filter_types", "filter_status"))
+
+    @render.ui
+    def research_filter_ui():
+        with reactive.isolate():
+            topics, types, status = _filter_choices()
+        return research.filter_ui(research.research_sources(research_view()), {"topics": topics, "types": types, "status": status})
+
+    # ── Deep research slice 5: add papers, find more, custom topics ─────────
+
+    @reactive.effect
+    @reactive.event(input.manual_pdfs)
+    async def _add_manual_pdfs():
+        files = input.manual_pdfs()
+        req(files, selection()[0])
+        ws = workspace_id()
+        universal_id, species_name, _ = selection()
+        papers = [(f["name"], await asyncio.to_thread(Path(f["datapath"]).read_bytes)) for f in files]
+        synonyms = STATE.get(ws).get("synonyms_searched", [])
+
+        def add(s: dict) -> list[str]:
+            research_service.ensure_research_state(s, species_name, universal_id, synonyms)
+            return research_service.add_manual_papers(s, papers)
+
+        keys = await asyncio.to_thread(RESEARCH.mutate, ws, add)
+        active_source.set(keys[0])
+        ui.notification_show(f"Added {len(keys)} paper(s). Analyze each to detect its topics.", type="message")
+
+    @reactive.calc
+    def find_more_job():
+        workspace_version()
+        ws = workspace_id()
+        req(ws)
+        return RUNNER.latest(ws, FIND_MORE)
+
+    @reactive.effect
+    def _sync_find_more():
+        running = any(j is not None and j.status in ACTIVE for j in (find_more_job(), round_job()))
+        ui.update_action_button("find_more", disabled=running)
+
+    @reactive.effect
+    @reactive.event(input.find_more)
+    def _find_more():
+        universal_id, species_name, _ = selection()
+        req(universal_id)
+        years = input.research_years()
+        filters = {"year_min": years[0], "year_max": years[1],
+                   "min_citations": int(input.research_min_citations() or 0),
+                   "open_access_only": bool(input.research_open_access())}
+        try:
+            RUNNER.start(workspace_id(), FIND_MORE, partial(research_service.find_more_job, RESEARCH, species_name, filters))
+        except RuntimeError as exc:
+            ui.notification_show(str(exc), type="warning")
+
+    @render.ui
+    def find_more_status():
+        return research.round_status_ui(find_more_job())
+
+    # Custom-topic clarification draft: per tab, saved only when confirmed.
+    custom_chat = reactive.value(None)
+    custom_busy = reactive.value(False)
+
+    @render.ui
+    def custom_topic_ui():
+        return research.custom_topic_ui(research_view(), custom_chat(), custom_busy())
+
+    async def _chat_turn(chat: dict, reply: str | None) -> None:
+        history = chat["history"] + ([{"role": "user", "text": reply}] if reply else [])
+        custom_busy.set(True)
+        try:
+            turn = await asyncio.to_thread(research_service.interpret_turn, chat["topic"], selection()[1] or "",
+                                           history, chat["questions_asked"])
+        except Exception as exc:
+            ui.notification_show(f"Could not interpret the topic: {exc}", type="error")
+            return
+        finally:
+            custom_busy.set(False)
+        custom_chat.set({
+            **chat,
+            "history": history + [{"role": "ai", "text": turn["ai_text"]}],
+            "questions_asked": chat["questions_asked"] + turn["asked_question"],
+            "exchange_count": chat["exchange_count"] + 1,
+            "options": turn["options"], "ai_text": turn["ai_text"], "interpretation": turn["interpretation"],
+        })
+
+    @reactive.effect
+    @reactive.event(input.custom_topic_add)
+    async def _custom_topic_add():
+        topic = (input.custom_topic_text() or "").strip()
+        state = research_view()
+        if not topic or topic in state.get("custom_topics", []) or topic in state.get("anchor_topics", []):
+            ui.notification_show("Enter a new topic name.", type="warning")
+            return
+        await _chat_turn({"topic": topic, "history": [], "questions_asked": 0, "exchange_count": 0}, None)
+
+    @reactive.effect
+    @reactive.event(input.custom_topic_send)
+    async def _custom_topic_send():
+        reply = (input.custom_topic_reply() or "").strip()
+        if reply and custom_chat() is not None:
+            await _chat_turn(custom_chat(), reply)
+
+    @reactive.effect
+    @reactive.event(input.custom_topic_action)
+    async def _custom_topic_action():
+        action = input.custom_topic_action()
+        ws = workspace_id()
+        chat = custom_chat()
+        if action["action"] == "reply" and chat is not None:
+            await _chat_turn(chat, action["text"])
+        elif action["action"] == "cancel":
+            custom_chat.set(None)
+        elif action["action"] == "confirm" and chat is not None:
+            universal_id, species_name, _ = selection()
+            synonyms = STATE.get(ws).get("synonyms_searched", [])
+
+            def add(s: dict) -> bool:
+                research_service.ensure_research_state(s, species_name, universal_id, synonyms)
+                return research_service.add_custom_topic(s, chat["topic"], chat["interpretation"])
+
+            if await asyncio.to_thread(RESEARCH.mutate, ws, add):
+                custom_chat.set(None)
+            else:
+                ui.notification_show(f"Topic '{chat['topic']}' already exists.", type="warning")
+        elif action["action"] == "delete":
+            RESEARCH.mutate(ws, lambda s: research_service.remove_custom_topic(s, action["topic"]))
 
     # ── Deep research slice 2: the research round ───────────────────────────
 
@@ -869,6 +1007,11 @@ def server(input, output, session):
             _start_source_job("extract", key, partial(research_service.extract_source_job, RESEARCH, key, extra,
                                                        species_name, universal_id,
                                                        STATE.get(ws).get("synonyms_searched", []), folder))
+        elif action == "delete":
+            RESEARCH.mutate(ws, lambda s: research_service.delete_source(s, key, folder))
+            if universal_id:
+                run_in_workspace(ws, delete_source_cache, source_id=key, universal_id=universal_id)
+            active_source.set(None)
         elif action == "merge":
             try:
                 RUNNER.start(ws, MERGE, partial(_merge_with_key, key, universal_id))
@@ -905,23 +1048,7 @@ def server(input, output, session):
             extras["eu_concern"], metrics.get("total_fields", 0), len(data["sources"]),
         )
 
-    @reactive.effect
-    def _list_uploads():
-        ws = workspace_id()
-        req(ws)
-        ui.update_select("pdf_view", choices=run_in_workspace(ws, _uploaded_pdfs))
-
-    @reactive.effect
-    @reactive.event(input.pdf_upload)
-    async def _save_upload():
-        ws = workspace_id()
-        names = [
-            await asyncio.to_thread(run_in_workspace, ws, _store_upload, f["datapath"], f["name"])
-            for f in input.pdf_upload()
-        ]
-        ui.update_select("pdf_view", choices=run_in_workspace(ws, _uploaded_pdfs), selected=names[-1])
-
-    # Per-session URLs that serve this workspace's PDFs (uploads, reports).
+    # Per-session URLs that serve this workspace's PDFs (reports, research papers).
     pdf_routes = reactive.value({})
 
     @reactive.effect
@@ -930,14 +1057,8 @@ def server(input, output, session):
         req(ws)
         pdf_routes.set({
             name: session.dynamic_route(f"{name}_pdf", _pdf_handler(run_in_workspace(ws, folder)))
-            for name, folder in (("uploads", _uploads_dir), ("reports", _reports_dir), ("research", _research_pdf_dir))
+            for name, folder in (("reports", _reports_dir), ("research", _research_pdf_dir))
         })
-
-    @render.ui
-    def pdf_viewer():
-        name, route = input.pdf_view(), pdf_routes().get("uploads")
-        req(name, route)
-        return _pdf_iframe(route, name)
 
     @render.ui
     def search_progress():
