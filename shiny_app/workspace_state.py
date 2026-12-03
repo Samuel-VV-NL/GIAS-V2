@@ -34,10 +34,15 @@ class WorkspaceState:
     other sections as they are on disk; that is how the Shiny app shares the
     Streamlit workspace_snapshot.json ("routing", "research_state")."""
 
-    def __init__(self, on_change: Callable[[str], None], filename: str = FILENAME, section: str | None = None):
+    def __init__(self, on_change: Callable[[str], None], filename: str = FILENAME, section: str | None = None,
+                 serialize: Callable[[dict[str, Any], Path], dict[str, Any]] | None = None):
+        """`serialize(state, folder)` turns the state into its stored form before
+        each save (e.g. PDF bytes to files); the stored form is also what stays
+        in memory."""
         self._on_change = on_change
         self._filename = filename
         self._section = section
+        self._serialize = serialize
         self._lock = threading.Lock()
         self._states: dict[str, dict[str, Any]] = {}
 
@@ -61,6 +66,8 @@ class WorkspaceState:
             state = self._load(workspace_id)
             result = change(state)
             path = self._path(workspace_id)
+            if self._serialize:
+                state = self._states[workspace_id] = self._serialize(state, path.parent)
             if self._section:
                 data = self._read(path)
                 data[self._section] = state

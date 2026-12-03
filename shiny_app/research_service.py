@@ -15,8 +15,10 @@ searches never overwrite each other.
 """
 
 import uuid
+from pathlib import Path
 
 from core.registries.topic_registry import StandardTopicRegistry
+from core.cache_layer.workspace_snapshot import PDF_SUBDIR
 from core.research_state import initialize_research_state_with_dcp_sources
 from core.utils.session_context import get_session_id
 from core.utils.species_name_utils import standardize_species_name
@@ -146,3 +148,128 @@ def run_research_round(store, species_name: str, universal_id: str, synonyms: li
             totals["errors"].append(f"{topic}: {exc}")
     update(topic=None, new_sources=totals["new"])
     return totals
+
+
+# ── Per-source work: PDF, analysis (slice 3) ────────────────────────────────
+
+def pdf_dir(workspace_folder: Path) -> Path:
+    return workspace_folder / PDF_SUBDIR
+
+
+def source_pdf_path(workspace_folder: Path, source: dict) -> Path | None:
+    """Where the source's PDF is on disk, if it has one."""
+    name = source.get("_uploaded_pdf_file")
+    path = pdf_dir(workspace_folder) / name if name else None
+    return path if path and path.is_file() else None
+
+
+def can_fetch_pdf(source: dict) -> bool:
+    return not (source.get("_uploaded_pdf_file") or source.get("uploaded_pdf") or source.get("is_dcp_source")
+                or source.get("is_manual_upload") or not (source.get("pdf_url") or source.get("url")))
+
+
+def auto_pdf_filename(source: dict) -> str:
+    """Readable file name for a fetched PDF: title, else DOI, else id (as Streamlit)."""
+    from core.utils.universal_identifier import sanitize_for_id
+    title, doi = source.get("title") or "", source.get("doi") or ""
+    base = sanitize_for_id(title)[:60] if title else sanitize_for_id(doi) if doi else f"source_{str(source.get('id', '')).replace('-', '')[:8]}"
+    return f"{base}.pdf"
+
+
+def attach_pdf(state: dict, key: str, pdf_bytes: bytes, filename: str) -> None:
+    """Give a source its PDF; the store's serializer writes it to research_pdfs/."""
+    source = state["all_sources"][key]
+    source["uploaded_pdf"] = pdf_bytes
+    source["pdf_filename"] = filename
+
+
+def clear_pdf(state: dict, key: str, workspace_folder: Path) -> None:
+    """Remove a source's PDF and everything derived from it (as Streamlit's Clear PDF).
+
+    The file is deleted too: the serializer writes a source's PDF only once."""
+    source = state["all_sources"][key]
+    if (path := source_pdf_path(workspace_folder, source)):
+        path.unlink()
+    for k in ("uploaded_pdf", "pdf_filename", "_uploaded_pdf_file", "document", "suggested_topics_analysis",
+              "pre_analysis_topics", "context_results", "translated_from", "translation_failed", "translation_note"):
+        source.pop(k, None)
+    source["uploaded_pdf"] = None
+
+
+def fetch_pdf_job(store, key: str, update) -> str:
+    """Job: download the source's PDF (pdf_url, then url)."""
+    from functionalities.source_finding.pdf_fetcher import fetch_pdf_for_source
+    ws = get_session_id()
+    source = store.get(ws)["all_sources"][key]
+    update(stage="Fetching PDF…")
+    pdf_bytes, status, error = fetch_pdf_for_source(pdf_url=source.get("pdf_url"), url=source.get("url"))
+    if status != "done":
+        raise RuntimeError(error or f"PDF not available ({status})")
+    update(stage="Saving PDF…")
+    store.mutate(ws, lambda s: attach_pdf(s, key, pdf_bytes, auto_pdf_filename(source)))
+    return status
+
+
+def source_metadata(source: dict) -> dict:
+    return {k: source.get(k) for k in ("id", "url", "title", "domain", "doi", "publication_year", "journal_name")} | {
+        "authors": source.get("authors", [])}
+
+
+def analyze_source_job(store, key: str, species_name: str, universal_id: str, workspace_folder: Path, update) -> dict:
+    """Job: prepare the document once (OCR/translation), then run the study-context
+    extraction and the topic suggestion in parallel (as Streamlit's analysis worker)."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
+
+    from core.utils.cache_manager import get_extracted_data_dir
+    from functionalities.extraction.pipelines.standard_pipeline import prepare_document, run_context_extraction_for_source
+    from functionalities.extraction.topic_suggestion import analyze_single_source
+
+    ws = get_session_id()
+    state = store.get(ws)
+    source = state["all_sources"][key]
+    path = source_pdf_path(workspace_folder, source)
+    if path is None:
+        raise RuntimeError("This source has no PDF yet.")
+    meta = source_metadata(source)
+    document = source.get("document")
+    if not document or document.get("status") != "success":
+        update(stage="Reading the PDF (OCR)…")
+        document = prepare_document(path.read_bytes(), meta)
+        if document.get("status") != "success":
+            raise RuntimeError(document.get("error_message") or "The PDF could not be read")
+    update(stage="Analyzing study…")
+    species = standardize_species_name(species_name)
+    # Both calls run in threads of their own; copy_context keeps the workspace id.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        context_future = pool.submit(copy_context().run, run_context_extraction_for_source, document=document,
+                                     species_name=species, universal_id=universal_id, save_output=True,
+                                     extracted_data_dir=get_extracted_data_dir(), session_id=ws)
+        suggestion_future = pool.submit(copy_context().run, analyze_single_source, document, state)
+        try:
+            context = context_future.result()
+        except Exception as exc:  # the topic suggestion is still useful without it
+            context = {"context_status": "failed", "error_message": str(exc), "context_results": {},
+                       "context_keys_extracted": [], "total_context_fields": 0}
+        suggestions = suggestion_future.result()
+
+    def apply(s: dict) -> None:
+        src = s["all_sources"][key]
+        src["document"] = document
+        src["context_results"] = context
+        if context.get("translated_from") and "translated_from" not in src:
+            src["translated_from"] = context["translated_from"]
+            src["translation_failed"] = context.get("translation_failed", False)
+            src["translation_note"] = context.get("translation_note", "")
+        src["suggested_topics_analysis"] = suggestions
+        src["pre_analysis_topics"] = list(src.get("topics", []))
+
+    store.mutate(ws, apply)
+    return {"status": suggestions.get("status")}
+
+
+def reset_analysis(state: dict, key: str) -> None:
+    """Re-analyze: drop the analysis so it runs again (the prepared document is kept)."""
+    source = state["all_sources"][key]
+    for k in ("suggested_topics_analysis", "pre_analysis_topics", "context_results"):
+        source.pop(k, None)

@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, quote
 from shiny import App, reactive, render, req, ui
 from starlette.responses import FileResponse, PlainTextResponse
 
+from core.cache_layer.workspace_snapshot import PDF_SUBDIR, serialize_research_state
 from core.cache_layer.workspace_snapshot import STATE_FILENAME as SNAPSHOT_FILENAME
 from core.cache_layer.categorized_data_helpers import (
     MAP_HELPER_FIELDS,
@@ -43,6 +44,7 @@ from core.dashboard.species_data import get_management_data, get_taxonomic_data
 from core.registries.topic_registry import StandardTopicRegistry
 from core.utils.session_context import (
     CLIENT_TOKEN_RE,
+    get_session_cache_base,
     get_session_cache_subdirectory,
     get_session_id,
     run_in_workspace,
@@ -78,7 +80,9 @@ STATE = WorkspaceState(on_change=RUNNER.notify)
 # The Streamlit workspace snapshot file, shared by both apps: research_state
 # is read and written by the Shiny app; routing is only read, to open a
 # workspace that was started in Streamlit.
-RESEARCH = WorkspaceState(on_change=RUNNER.notify, filename=SNAPSHOT_FILENAME, section="research_state")
+RESEARCH = WorkspaceState(on_change=RUNNER.notify, filename=SNAPSHOT_FILENAME, section="research_state",
+                          # PDF bytes and OCR figures go to files next to the snapshot.
+                          serialize=lambda state, folder: serialize_research_state(state, folder / PDF_SUBDIR))
 STREAMLIT_ROUTING = WorkspaceState(on_change=RUNNER.notify, filename=SNAPSHOT_FILENAME, section="routing")
 
 
@@ -294,6 +298,11 @@ _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 def _uploads_dir() -> Path:
     """The current workspace's upload folder."""
     return get_session_cache_subdirectory("uploads")
+
+
+def _research_pdf_dir() -> Path:
+    """The current workspace's research PDFs (written by the snapshot serializer)."""
+    return get_session_cache_subdirectory(PDF_SUBDIR)
 
 
 def _uploaded_pdfs() -> list[str]:
@@ -672,7 +681,13 @@ def server(input, output, session):
     @reactive.effect
     @reactive.event(input.open_source)
     def _open_source():
-        active_source.set(input.open_source())
+        key = input.open_source()
+        active_source.set(key)
+        # Opening a source fetches its PDF (as Streamlit did), unless it has one
+        # or an earlier fetch for it is known.
+        source = research.research_sources(research_view()).get(key)
+        if source and research_service.can_fetch_pdf(source) and _source_job("fetch_pdf", source) is None:
+            _start_source_job("fetch_pdf", key, partial(research_service.fetch_pdf_job, RESEARCH, key))
 
     @render.ui
     def research_header():
@@ -765,10 +780,73 @@ def server(input, output, session):
     def research_round_status():
         return research.round_status_ui(round_job())
 
+    # The opened source's panel model. Deduped: only changes to this source or
+    # its own jobs redraw the panel (and its PDF iframe), not other jobs.
+    study_view = reactive.value(None)
+
+    @reactive.effect
+    def _follow_study():
+        workspace_version()
+        key = active_source()
+        source = research.research_sources(research_view()).get(key) if key else None
+        if source is None:
+            study_view.set(None)
+            return
+        ws = workspace_id()
+        has_file = research_service.source_pdf_path(run_in_workspace(ws, get_session_cache_base), source) is not None
+        route = pdf_routes().get("research")
+        input_id = research.extract_topics_id(source)
+        with reactive.isolate():
+            ticked = list(input[input_id]() or ()) if input_id in input else None
+        study_view.set(research.StudyView(
+            key=key, source=source,
+            pdf_src=f"{route}&file={quote(source['_uploaded_pdf_file'])}" if has_file and route else None,
+            fetch_job=_source_job("fetch_pdf", source), analyze_job=_source_job("analyze", source), ticked=ticked,
+        ))
+
     @render.ui
     def study_panel():
+        return research.study_panel_ui(study_view())
+
+    def _source_job(kind: str, source: dict):
+        """Latest job of this kind for this source (kinds are per source id)."""
+        return RUNNER.latest(workspace_id(), f"{kind}:{source.get('id')}")
+
+    def _start_source_job(kind: str, key: str, fn) -> None:
+        source = research.research_sources(research_view()).get(key)
+        if source is None:
+            return
+        try:
+            RUNNER.start(workspace_id(), f"{kind}:{source.get('id')}", fn)
+        except RuntimeError as exc:
+            ui.notification_show(str(exc), type="warning")
+
+    @reactive.effect
+    @reactive.event(input.study_action)
+    def _study_action():
+        action, key = input.study_action()["action"], input.study_action()["key"]
+        ws = workspace_id()
+        folder = run_in_workspace(ws, get_session_cache_base)
+        universal_id, species_name, _ = selection()
+        if action == "fetch_pdf":
+            _start_source_job("fetch_pdf", key, partial(research_service.fetch_pdf_job, RESEARCH, key))
+        elif action == "clear_pdf":
+            RESEARCH.mutate(ws, lambda s: research_service.clear_pdf(s, key, folder))
+        elif action in ("analyze", "reanalyze"):
+            if action == "reanalyze":
+                RESEARCH.mutate(ws, lambda s: research_service.reset_analysis(s, key))
+            _start_source_job("analyze", key, partial(research_service.analyze_source_job, RESEARCH, key,
+                                                       species_name, universal_id, folder))
+
+    @reactive.effect
+    @reactive.event(input.study_pdf_upload)
+    async def _study_pdf_upload():
         key = active_source()
-        return research.study_panel_ui(research.research_sources(research_view()).get(key) if key else None)
+        files = input.study_pdf_upload()
+        req(key, files)
+        ws = workspace_id()
+        pdf_bytes = await asyncio.to_thread(Path(files[0]["datapath"]).read_bytes)
+        RESEARCH.mutate(ws, lambda s: research_service.attach_pdf(s, key, pdf_bytes, files[0]["name"]))
 
     @render.ui
     async def species_bar():
@@ -809,7 +887,7 @@ def server(input, output, session):
         req(ws)
         pdf_routes.set({
             name: session.dynamic_route(f"{name}_pdf", _pdf_handler(run_in_workspace(ws, folder)))
-            for name, folder in (("uploads", _uploads_dir), ("reports", _reports_dir))
+            for name, folder in (("uploads", _uploads_dir), ("reports", _reports_dir), ("research", _research_pdf_dir))
         })
 
     @render.ui

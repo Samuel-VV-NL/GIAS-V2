@@ -11,10 +11,15 @@ workspace_snapshot.py), kept in its serialized form: PDFs are files
 the server logic stays in app.py.
 """
 
+from dataclasses import dataclass
+from typing import Any
+
 from shiny import ui
 
 from core.cache_layer.categorized_data_helpers import count_topic_stats
 from core.registries.topic_registry import StandardTopicRegistry
+from shiny_app import research_service
+from shiny_app.jobs import ACTIVE
 from shiny_app.research_service import api_label
 from shiny_app.shell import set_input_js
 
@@ -168,9 +173,113 @@ def _meta_line(source: dict):
     return ui.p(" · ".join(parts), class_="gias-muted") if parts else None
 
 
-def study_panel_ui(source: dict | None):
-    if source is None:
+@dataclass
+class StudyView:
+    """What the study panel shows for the opened source."""
+    key: str
+    source: dict
+    pdf_src: str | None = None      # iframe URL of the source's PDF, if it has one
+    fetch_job: Any = None           # latest jobs for this source (shiny_app.jobs.Job)
+    analyze_job: Any = None
+    ticked: list[str] | None = None  # extraction topics the user ticked, kept across redraws
+
+
+def action_js(action: str, key: str) -> str:
+    """onclick for a study-panel button: one event input for every source action."""
+    return set_input_js("study_action", {"action": action, "key": key})
+
+
+def extract_topics_id(source: dict) -> str:
+    """Per-source input id, so one paper's ticks never carry over to another."""
+    return "extract_topics_" + "".join(c for c in str(source.get("id", "")) if c.isalnum())
+
+
+def _running(job) -> bool:
+    return job is not None and job.status in ACTIVE
+
+
+def _button(label: str, action: str, key: str, primary: bool = False, disabled: bool = False):
+    return ui.tags.button(label, type="button", disabled=disabled or None,
+                          class_="btn btn-sm " + ("btn-primary" if primary else "btn-outline-secondary"),
+                          onclick=action_js(action, key))
+
+
+def _pdf_section(view: StudyView):
+    source, key = view.source, view.key
+    if view.pdf_src:
+        return ui.div(
+            ui.div(ui.span("📄 PDF attached", class_="small"), _button("Clear PDF", "clear_pdf", key),
+                   class_="d-flex flex-wrap align-items-center gap-2"),
+            ui.tags.details(
+                ui.tags.summary("View source PDF"),
+                ui.tags.iframe(src=view.pdf_src, title="Source PDF", loading="lazy", style="width:100%;height:75vh;border:0;"),
+                class_="mt-2",
+            ),
+            class_="mb-3",
+        )
+    job = view.fetch_job
+    if _running(job):
+        status = ui.p("⏳ Fetching PDF…", class_="small")
+    elif job is not None and job.status == "failed":
+        status = ui.p(f"⚠ Auto fetch failed — upload the PDF. ({job.error})", class_="small text-warning")
+    else:
+        status = ui.p("No PDF yet." if not source.get("is_dcp_source") else "Database source: no PDF.", class_="small")
+    actions = []
+    if not _running(job) and research_service.can_fetch_pdf(source):
+        actions.append(_button("Fetch PDF" if job is None else "Retry fetch", "fetch_pdf", key))
+    return ui.div(
+        status,
+        ui.div(*actions, class_="d-flex gap-2 mb-2") if actions else None,
+        ui.input_file("study_pdf_upload", "Upload the PDF yourself", accept=[".pdf"]),
+        class_="mb-3",
+    )
+
+
+def _analysis_section(view: StudyView):
+    source, key, job = view.source, view.key, view.analyze_job
+    analysis = source.get("suggested_topics_analysis")
+    if _running(job):
+        return ui.p("⏳ " + (job.progress.get("stage") or "Analyzing study…"), class_="small")
+    failed = ui.p(f"Analysis failed: {job.error}", class_="text-danger small") if job is not None and job.status == "failed" else None
+    if analysis is None:
+        return ui.div(failed, _button("Analyze study", "analyze", key, primary=True, disabled=not view.pdf_src),
+                      ui.p("Upload or fetch a PDF first.", class_="gias-muted small") if not view.pdf_src else None)
+    parts = []
+    if source.get("translated_from"):
+        lang = source["translated_from"]
+        parts.append(ui.p(f"⚠ Translation from {lang} failed — data extracted from the original text. Verify data quality carefully."
+                          if source.get("translation_failed") else f"This document was automatically translated from {lang} before extraction.",
+                          class_="small " + ("text-warning" if source.get("translation_failed") else "gias-muted")))
+    if analysis.get("status") == "failed" or not analysis.get("has_structure"):
+        parts.append(ui.p(f"Analysis: {analysis.get('error_message') or 'Analysis failed'}", class_="small"))
+        parts.append(_button("Re-analyze", "reanalyze", key))
+        return ui.div(*parts)
+    suggestions = analysis.get("suggestions") or {}
+    base = list(source.get("pre_analysis_topics", source.get("topics", [])))
+    ranked = sorted(((t, d) for t, d in suggestions.items() if t not in base), key=lambda kv: -(kv[1].get("score") or 0))
+    if not base and not ranked:
+        parts.append(ui.p("No topics found.", class_="gias-muted small"))
+    else:
+        def confidence(score: float) -> str:
+            return "Strong match" if score >= 0.9 else "Likely" if score >= 0.7 else "Possible"
+        choices = {t: ui.TagList(topic_label(t), " — ", ui.em(confidence(d.get("score") or 0)),
+                                 ui.div(d.get("reasoning", ""), class_="gias-muted small"))
+                   for t, d in ranked}
+        default = [t for t, d in ranked if (d.get("score") or 0) >= 0.9]
+        selected = [t for t in view.ticked if t in choices] if view.ticked is not None else default
+        parts.append(ui.p("Topics to extract — check to include:", class_="small mb-1"))
+        if base:
+            parts.append(ui.p("Always included (research topics): " + ", ".join(topic_label(t) for t in base), class_="gias-muted small"))
+        if choices:
+            parts.append(ui.input_checkbox_group(extract_topics_id(source), None, choices=choices, selected=selected, width="100%"))
+    parts.append(_button("Re-analyze", "reanalyze", key))
+    return ui.div(*parts)
+
+
+def study_panel_ui(view: StudyView | None):
+    if view is None:
         return ui.p("← Select a source from the list to open it here and start analyzing.", class_="gias-muted")
+    source = view.source
     apis = source.get("source_api") or []
     apis = [apis] if isinstance(apis, str) else apis
     via = " · ".join(api_label(a) for a in apis)
@@ -185,7 +294,7 @@ def study_panel_ui(source: dict | None):
         _meta_line(source),
         ui.p(*links) if links else None,
         ui.p(f"via {via}", class_="gias-muted small") if via else None,
-        ui.p("📄 PDF attached" if has_pdf(source) else "No PDF yet.", class_="small"),
+        _pdf_section(view),
     ]
     if source.get("merged"):
         topics = [topic_label(t) for t, r in (source.get("extraction_results") or {}).items() if r.get("extraction_status") == "success"]
@@ -193,20 +302,5 @@ def study_panel_ui(source: dict | None):
         if topics:
             body.append(ui.p("Topics merged: " + ", ".join(topics), class_="gias-muted small"))
     else:
-        analysis = source.get("suggested_topics_analysis") or {}
-        suggestions = analysis.get("suggestions") or {}
-        if suggestions:
-            body.append(ui.strong("Suggested topics"))
-            body.append(ui.tags.ul(*[
-                ui.tags.li(f"{topic_label(t)} — {s.get('score', 0):.0%}", ui.div(s.get("reasoning", ""), class_="gias-muted small"))
-                for t, s in sorted(suggestions.items(), key=lambda kv: -(kv[1].get("score") or 0))
-            ]))
-        results = source.get("extraction_results") or {}
-        if results:
-            body.append(ui.strong("Extracted"))
-            body.append(ui.tags.ul(*[
-                ui.tags.li(f"{topic_label(t)} — {len(r.get('extracted_data') or {})} facts ({r.get('extraction_status')})")
-                for t, r in results.items()
-            ]))
-    body.append(ui.p("Analyze, extract and merge arrive in the next slices.", class_="gias-muted small mt-3"))
+        body.append(_analysis_section(view))
     return ui.div(*body)

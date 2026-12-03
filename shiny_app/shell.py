@@ -58,8 +58,8 @@ def step_icon(key: str, stroke: str, size: int = 22):
     return ui.HTML(_svg_wrap(STEP_ICONS.get(key, ""), stroke=stroke, size=size))
 
 
-def set_input_js(input_id: str, value: str) -> str:
-    """onclick JS that sends `value` to input_id as an event (our own constants only)."""
+def set_input_js(input_id: str, value) -> str:
+    """onclick JS that sends `value` (JSON-able; our own values only) to input_id as an event."""
     return f"Shiny.setInputValue({json.dumps(input_id)}, {json.dumps(value)}, {{priority: 'event'}})"
 
 
