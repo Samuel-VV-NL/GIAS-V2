@@ -28,7 +28,7 @@ from core.cache_layer.categorized_data_helpers import load_categorized_data_by_i
 from functionalities.data_aggregation.api.cabi_sparql import fetch_cabi_compendium_datasheet_urls
 
 # Import language utilities for flag emojis
-from frontend.utils.language_utils import get_language_flag, normalize_language_name
+from frontend.utils.vernacular_utils import group_common_names
 
 # Import conflict detection utilities
 from frontend.utils.conflict_detection import merge_related_fields, collect_rank_values_from_sources, collect_name_variants
@@ -139,32 +139,9 @@ def _render_common_names_panel(tax_data: dict, tax_identity_raw: dict) -> None:
     Render the common-names panel: all vernacular names grouped by language, always visible.
     Shared between the taxonomy column and any future callers.
     """
-    UNCLASSIFIED = "Unclassified language"
+    rows = group_common_names(tax_data, tax_identity_raw)
 
-    # Copy each list too: tax_data may be cached, and the EASIN names below are appended in place (#63).
-    raw_buckets = {lang: list(names) for lang, names in tax_data.get('vernacular_names', {}).items()}
-
-    # EASIN common_names carry no language code → unclassified bucket
-    for entry in tax_identity_raw.get('common_names', []):
-        value = entry.get('value')
-        if isinstance(value, list):
-            for name_dict in value:
-                if isinstance(name_dict, dict) and 'Name' in name_dict:
-                    raw_buckets.setdefault('', []).append(name_dict['Name'])
-
-    # Collapse equivalent language keys, dedup names case-insensitively
-    display_buckets: dict = {}
-    seen: dict = {}
-    for language, names in raw_buckets.items():
-        canonical = normalize_language_name(language) or UNCLASSIFIED
-        bucket = display_buckets.setdefault(canonical, [])
-        bucket_seen = seen.setdefault(canonical, set())
-        for name in names:
-            if name and name.strip().lower() not in bucket_seen:
-                bucket_seen.add(name.strip().lower())
-                bucket.append(name)
-
-    if not any(display_buckets.values()):
+    if not rows:
         st.markdown(
             "<div style='border:1px solid rgba(0,107,166,0.25);border-radius:6px;"
             "padding:10px 12px;background:rgba(242,247,248,0.6);'>"
@@ -177,20 +154,12 @@ def _render_common_names_panel(tax_data: dict, tax_identity_raw: dict) -> None:
         )
         return
 
-    # Collect all rows into one HTML block inside a scrollable container so the
-    # panel never pushes the rest of the page down as names accumulate.
-    rows_html = ""
-    for language in sorted(display_buckets, key=lambda l: (l == UNCLASSIFIED, l)):
-        names = display_buckets[language]
-        if not names:
-            continue
-        flag = "🌐" if language == UNCLASSIFIED else get_language_flag(language)
-        names_str = " · ".join(names)
-        rows_html += (
-            f"<div style='margin-bottom:5px;'>{flag} "
-            f"<span style='font-weight:600;font-size:var(--fs-body);'>{language}</span> "
-            f"<span style='color:#4A5568;font-size:var(--fs-body);'>{names_str}</span></div>"
-        )
+    rows_html = "".join(
+        f"<div style='margin-bottom:5px;'>{flag} "
+        f"<span style='font-weight:600;font-size:var(--fs-body);'>{language}</span> "
+        f"<span style='color:#4A5568;font-size:var(--fs-body);'>{' · '.join(names)}</span></div>"
+        for language, flag, names in rows
+    )
 
     header_html = (
         "<div style='position:sticky;top:0;z-index:1;"
