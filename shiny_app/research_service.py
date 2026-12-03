@@ -36,6 +36,12 @@ def api_label(api: str) -> str:
     return _API_LABELS.get(api, api)
 
 
+def topic_label(key: str) -> str:
+    """The registry's display name ("Distribution & Status"), used by every view."""
+    topic = StandardTopicRegistry.get_topic(key)
+    return topic.display_name if topic else key.replace("_", " ").title()
+
+
 def ensure_research_state(state: dict, species_name: str, universal_id: str, synonyms: list[str]) -> None:
     """First research in a workspace: anchor topics and the six databases as sources."""
     if not state.get("anchor_topics"):

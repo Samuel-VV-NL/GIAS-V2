@@ -21,7 +21,7 @@ from core.cache_layer.categorized_data_helpers import count_topic_stats
 from core.registries.topic_registry import StandardTopicRegistry
 from shiny_app import research_service
 from shiny_app.jobs import ACTIVE
-from shiny_app.research_service import api_label, has_pdf
+from shiny_app.research_service import api_label, has_pdf, topic_label
 from shiny_app.shell import set_input_js
 
 YEAR_BOUNDS = (1990, 2026)
@@ -45,11 +45,6 @@ If that fails — paywalled or bot-protected — upload it yourself in the sourc
 2. **Extract** — an AI pipeline pulls specific facts from the paper, one topic at a time.
 3. **Review** — extracted facts are shown individually; untick any you want to discard.
 4. **Merge** — accepted facts are added to the knowledge base, filed under their topic and tagged with the paper."""
-
-def topic_label(key: str) -> str:
-    topic = StandardTopicRegistry.get_topic(key)
-    return topic.display_name if topic else key.replace("_", " ").title()
-
 
 def research_sources(research_state: dict) -> dict:
     """Literature and uploaded sources; the six database (DCP) entries are not listed."""
@@ -229,7 +224,9 @@ def source_row_ui(key: str, source: dict, active: bool, latest_round: str | None
         ui.div(*badges, class_="d-flex flex-wrap gap-1"),
         type="button",
         class_="gias-source-row" + (" is-active" if active else ""),
-        onclick=set_input_js("open_source", key),
+        # On narrow screens the study panel sits below the list: bring it into view.
+        onclick=set_input_js("open_source", key) + "; if (window.innerWidth < 992) setTimeout(function () "
+                "{ document.getElementById('study_panel').scrollIntoView({behavior: 'smooth'}); }, 300);",
         title=title,
     )
 
@@ -392,10 +389,14 @@ def _topic_facts(view: StudyView, topic: str, result: dict):
     for name, fact in sorted(data.items(), key=lambda kv: (kv[1].get("pdf_page_index") or 10_000) if isinstance(kv[1], dict) else 10_000):
         value = fact.get("value", "") if isinstance(fact, dict) else fact
         page = fact.get("pdf_page_index") if isinstance(fact, dict) else None
+        merged = bool(view.source.get("merged"))
         rows.append(ui.div(
             ui.tags.label(
-                ui.tags.input(type="checkbox", class_="form-check-input me-2", checked=None if name in rejected else True,
-                              onchange=_fact_toggle_js(view.key, topic, name)),
+                # After a merge the facts are history: listed, not tickable.
+                None if merged else ui.tags.input(type="checkbox", class_="form-check-input me-2",
+                                                  checked=None if name in rejected else True,
+                                                  onchange=_fact_toggle_js(view.key, topic, name)),
+                ui.span("✗ ", title="Left out of the merge", class_="text-danger") if merged and name in rejected else None,
                 ui.strong(name.replace("_", " ").title() + ": "), _fact_value_text(value),
                 class_="form-check-label",
             ),
@@ -403,7 +404,8 @@ def _topic_facts(view: StudyView, topic: str, result: dict):
                       class_="small ms-2", title="Open the PDF at this page") if page and view.pdf_src else None,
             class_="gias-fact",
         ))
-    return ui.div(ui.p(f"{len(data)} facts — untick any that are wrong.", class_="gias-muted small"), *rows, class_="gias-fact-list")
+    hint = f"{len(data)} facts" + ("." if view.source.get("merged") else " — untick any that are wrong.")
+    return ui.div(ui.p(hint, class_="gias-muted small"), *rows, class_="gias-fact-list")
 
 
 def _context_summary(context: dict):

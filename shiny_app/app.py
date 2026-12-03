@@ -48,7 +48,6 @@ from core.utils.session_context import (
     get_session_id,
     run_in_workspace,
 )
-from frontend.ui_components.field_structure import humanize_field_name
 from functionalities.report_generation.map_renderer import render_distribution_map_png
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
 from shiny_app import knowledge_base, research, research_service, shell
@@ -1022,7 +1021,7 @@ def server(input, output, session):
         if not deltas.get("total"):
             return None
         total = deltas["total"]
-        per_topic = " · ".join(f"{humanize_field_name(t)} +{n}" for t, n in deltas.get("by_topic", {}).items() if n)
+        per_topic = " · ".join(f"{research_service.topic_label(t)} +{n}" for t, n in deltas.get("by_topic", {}).items() if n)
         return ui.div(
             ui.strong(f"Knowledge base updated — {total} fact{'s' if total != 1 else ''}"),
             f" merged from {' · '.join(deltas.get('sources', [])) or 'research'}.",
@@ -1070,8 +1069,11 @@ def server(input, output, session):
             research_n = sum(1 for vals in data.values() if isinstance(vals, list)
                              for e in vals if isinstance(e, dict) and e.get("is_research_data"))
             counts = f"{points} facts · {sources} src" + (f" · {research_n} deep research" if research_n else "") if points else "no data yet"
-            badge = f"  ▴ +{deltas[key]}" if deltas.get(key) else ""
-            choices[key] = f"{humanize_field_name(key)}{badge} — {counts}"
+            choices[key] = ui.TagList(
+                ui.strong(research_service.topic_label(key)),
+                ui.span(f" ▴ +{deltas[key]}", class_="tag-new ms-1") if deltas.get(key) else None,
+                ui.div(counts, class_="gias-muted small"),
+            )
         # Controls stay usable during a build: the job got its inputs when it
         # started, so changing them cannot restart or break it (Streamlit #102).
         return ui.input_checkbox_group("report_categories", None, choices=choices, selected=list(choices))

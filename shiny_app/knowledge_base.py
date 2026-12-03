@@ -33,6 +33,7 @@ from frontend.utils.conflict_detection import (
 )
 from frontend.utils.vernacular_utils import group_common_names
 from shiny_app.jobs import ACTIVE
+from shiny_app.research_service import topic_label
 from shiny_app.shell import set_input_js
 
 # Categories the Streamlit knowledge base leaves out of the topic grid.
@@ -260,7 +261,7 @@ def topic_card(key: str, topic_data: dict):
     points, sources = count_topic_stats(topic_data)
     summary = f"{points} data points · {sources} sources" if points else "no data yet — run deep research to fill this topic"
     return ui.card(
-        ui.strong(humanize_field_name(key)),
+        ui.strong(topic_label(key)),
         ui.p(summary, class_="gias-muted mb-2"),
         ui.tags.button("↗ inspect", type="button", class_="btn btn-outline-primary btn-sm",
                        onclick=set_input_js("inspect_topic", key)),
@@ -277,7 +278,7 @@ def topic_modal(key: str, topic_data: dict):
         body.append(ui.h5(humanize_field_name(name)))
         body.append(ui.tags.ul(*[ui.tags.li(value_text(e["value"]), ui.span(f" — {e['source']}", class_="text-muted"))
                                  for e in get_all_values_with_sources(values)]))
-    return ui.modal(*body, title=humanize_field_name(key), size="xl", easy_close=True)
+    return ui.modal(*body, title=topic_label(key), size="xl", easy_close=True)
 
 
 # ── Sources and CABI ────────────────────────────────────────────────────────
