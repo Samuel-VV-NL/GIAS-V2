@@ -280,7 +280,7 @@ def _species_meta(species_name: str, cleaned_data: Dict[str, Any]) -> Dict[str, 
 
 
 _TONE_OK = {"LC", "LEAST CONCERN", "NOT LISTED", "NO"}
-_TONE_BAD_HINTS = ("union concern", "established")
+_TONE_BAD_HINTS = ("union concern",)
 
 
 def _verdict_tiles(indicators: List) -> List[Dict[str, str]]:
@@ -301,7 +301,7 @@ def _tone_for(label: str, value: str) -> str:
         return "tone-bad"
     if value.upper() in _TONE_OK or v.startswith("not listed"):
         return "tone-ok"
-    if v.startswith("spreading") or label in ("EICAT", "SEICAT") or v == "yes":
+    if label in ("EICAT", "SEICAT") or v == "yes":
         return "tone-warn"
     return "tone-ink"
 

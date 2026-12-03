@@ -95,7 +95,7 @@ class ReportDataBuilder:
         """Derive the headline risk indicators as (label, value) pairs.
 
         Derives 5 indicators from cleaned_data (the original pre-extractor
-        snapshot): EU Reg. 1143/2014 listing, invasion stage, EICAT, SEICAT,
+        snapshot): EU Reg. 1143/2014 listing, EU presence, EICAT, SEICAT,
         IUCN Red List, Horizon Scanning. Values default to '—' when absent.
         """
         def _best_fact(category: str, field: str):
@@ -131,15 +131,15 @@ class ReportDataBuilder:
             eu_val = "—"
         rows.append(("EU Reg. 1143/2014", eu_val))
 
-        # ── Invasion Stage ───────────────────────────────────────────────
+        # ── EU presence (count of EASIN-listed countries; no code-made stage) ──
         countries_raw = _best_fact('distribution_and_status', 'present_in_countries')
         # EASIN (the only source of this field) always sends a list.
         if isinstance(countries_raw, list):
             country_count = len(countries_raw)
-            stage = f"{'Established' if country_count > 10 else 'Spreading' if country_count > 3 else 'Detected'} ({country_count} countries/territories)"
+            presence = f"Present in {country_count} EU countries (EASIN)"
         else:
-            stage = "—"
-        rows.append(("Invasion Stage", stage))
+            presence = "—"
+        rows.append(("EU presence", presence))
 
         # ── EICAT / SEICAT ───────────────────────────────────────────────
         eicat = (_best_fact('impacts', 'eicat_score')

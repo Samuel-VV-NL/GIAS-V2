@@ -340,7 +340,6 @@ def get_comprehensive_aquanis_data(species_name: str) -> Dict[str, Any]:
       * pathways_aquanis     → AquaNIS-terminology pathway objects (→ introduction_pathways)
       * pathways_easin       → EASIN-harmonised pathway objects (→ introduction_pathways)
     - Native range information
-    - Invasion status and risk assessment
     - Metadata with pathway/source region summary statistics
 
     Args:
@@ -400,9 +399,6 @@ def get_comprehensive_aquanis_data(species_name: str) -> Dict[str, Any]:
 
         # Extracted introduction sub-fields (flat, for direct categorization)
         **intro_subfields,
-        'invasion_status': species_record.get('invasionStatus') or species_record.get('InvasionStatus'),
-        'risk_level': species_record.get('riskLevel') or species_record.get('RiskLevel'),
-        'is_established': species_record.get('isEstablished', False) or species_record.get('IsEstablished', False),
 
         # Metadata
         'metadata': {
