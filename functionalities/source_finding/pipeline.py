@@ -10,8 +10,8 @@ APIs run per search term:
   - Europe PMC:        life sciences + USDA agricultural research
   - OpenAlex:          250M+ works, open-access focused, topic-filtered
   - DOAJ:              AIS-specialist journals (management-core topics only)
-  - Google Scholar:    opt-in via include_google_scholar=True (2 calls/run cap)
-  - Tavily:            grey literature, institutional reports, government sites
+  - Google Scholar:    first 2 search terms of every run only (SerpAPI quota)
+  - Tavily:            one grey-literature call per topic run (not per term)
 """
 
 import logging
@@ -155,7 +155,8 @@ class SearchExecutorComponent:
     and caches results per API.
 
     APIs: Semantic Scholar, Europe PMC, OpenAlex, DOAJ (management-core only),
-    Google Scholar (opt-in, 2-call cap), Tavily (grey literature, disabled by default).
+    Google Scholar (first 2 search terms only) and Tavily (one grey-literature call per
+    run). All of them run on every topic; there is no opt-in.
 
     Results are deduplicated by DOI; papers found by multiple APIs have their
     source_api field merged into a list (e.g. ["semantic_scholar", "openalex"]).
@@ -189,7 +190,7 @@ class SearchExecutorComponent:
         search_filters: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
-        Execute search terms across all three APIs, deduplicate, and cache.
+        Execute search terms across every API (see the class docstring), deduplicate, and cache.
 
         Args:
             search_terms:    List of search terms to execute
@@ -548,7 +549,8 @@ def create_source_finding_pipeline(enable_caching: bool = True) -> Pipeline:
     """
     Create and configure the source finding pipeline.
 
-    Pipeline flow: Search Terms → [Semantic Scholar + Europe PMC + Tavily] → Deduplicated Results
+    Pipeline flow: Search Terms → [Semantic Scholar + Europe PMC + OpenAlex + DOAJ +
+    Google Scholar + Tavily] → Deduplicated Results
     Search terms are provided externally (from registry or AI agent).
 
     Returns:

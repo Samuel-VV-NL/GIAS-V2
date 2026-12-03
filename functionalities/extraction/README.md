@@ -42,8 +42,8 @@ extraction/
 │
 ├── prompts/             # All extraction prompts
 │   ├── templates/                       # CTS: Prompt generation templates
-│   ├── topics/                          # SEP: 13 topic prompts
-│   └── contexts/                        # SEP: 3 context prompts
+│   ├── topics/                          # SEP: one prompt per StandardTopicRegistry topic + shared_rules.md
+│   └── contexts/                        # SEP: one prompt per ContextPromptRegistry context (paper_summary)
 │
 ├── pipelines/           # Extraction pipeline orchestration
 │   ├── standard_pipeline.py             # SEP: Standard topic extraction
@@ -69,7 +69,7 @@ extraction/
 - `DataExtractionAgent` - Core extraction logic
 - `PDFToMarkdownConverter` - Document conversion
 - **Registries** (`core/registries/`):
-  - `StandardTopicRegistry` - 13 predefined research topics (used by extraction, data_aggregation, frontend, report_generation)
+  - `StandardTopicRegistry` - the predefined research topics (see `core/registries/topic_registry.py`) (used by extraction, data_aggregation, frontend, report_generation)
   - `ContextPromptRegistry` - 3 always-run context prompts
 - Cache utilities (`session_context.py`, `cache_manager.py`)
 - **NEW:** Output saving (`output_saver.py`)
@@ -81,7 +81,7 @@ extraction/
 
 Only used by Standard Extraction Pipeline:
 - `ExtractionVerificationAgent` - Removes hallucinated fields
-- Predefined extraction prompts (13 topics + 3 contexts)
+- Predefined extraction prompts (one per registry topic, plus the paper_summary context)
 
 ### CTS-Specific Components
 
@@ -100,7 +100,7 @@ Only used by Custom Topic System:
 **Order of precedence:**
 1. **Memory cache** - Previously loaded prompts (fastest)
 2. **Session cache** - Custom topic prompts (user-generated)
-3. **Topic registry** - Standard anchor topics (13 predefined)
+3. **Topic registry** - Standard anchor topics (`StandardTopicRegistry.TOPICS`)
 4. **Context registry** - Always-run context prompts (3 standard)
 
 ```python
@@ -351,7 +351,7 @@ See the full plan document for comprehensive testing strategy covering:
 2. **"Photocopy machine" principle** - extract only what's in the document
 3. **Empty `{}` is valid** when document has no relevant information
 4. **Context extractions get `context_` prefix** in filename
-5. **One context extraction round per source** (3 prompts) + N topic extractions
+5. **One context extraction round per source** (paper_summary) + N topic extractions
 
 ---
 
