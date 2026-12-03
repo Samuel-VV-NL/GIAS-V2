@@ -142,3 +142,30 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
   margin-top:2.5rem; padding-top:1.2rem; border-top:1px solid var(--line); color:var(--slate);
 }
 .gias-credit img{ max-height:56px; width:auto; }
+
+/* ============ DEEP RESEARCH ============ */
+/* Topic checkboxes as a responsive card grid */
+#research_topics .shiny-options-group{
+  display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:.6rem;
+}
+#research_topics .checkbox{
+  border:1px solid var(--line); border-radius:9px; background:var(--surface);
+  padding:.6rem .75rem; margin:0; min-width:0; transition:border-color .15s;
+}
+#research_topics .checkbox:hover{ border-color:var(--cyan); }
+/* Sources list: scrolling column of click-to-open rows */
+.gias-source-list{
+  display:flex; flex-direction:column; gap:.5rem; max-height:70vh; overflow-y:auto;
+  padding:4px; border:1px solid var(--line); border-radius:10px;
+  scrollbar-width:thin; scrollbar-color:var(--cyan-600) var(--cyan-wash);
+}
+.gias-source-row{
+  display:flex; flex-direction:column; gap:.35rem; text-align:left; width:100%; min-width:0;
+  background:var(--surface); border:1px solid var(--line); border-radius:9px; padding:.6rem .75rem;
+}
+.gias-source-row:hover{ border-color:var(--cyan); }
+.gias-source-row.is-active{ border-color:var(--ocean); box-shadow:0 0 0 2px var(--cyan-soft); }
+.gias-source-title{
+  font-weight:600; color:var(--ink); min-width:0;
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+}

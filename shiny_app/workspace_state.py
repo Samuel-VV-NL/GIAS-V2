@@ -27,13 +27,21 @@ FILENAME = "shiny_workspace.json"
 
 
 class WorkspaceState:
-    def __init__(self, on_change: Callable[[str], None]):
+    """One JSON file per workspace, or one `section` of it.
+
+    With `section`, the store owns only data[section] and keeps the file's
+    other sections as they are on disk; that is how the Shiny app shares the
+    Streamlit workspace_snapshot.json ("routing", "research_state")."""
+
+    def __init__(self, on_change: Callable[[str], None], filename: str = FILENAME, section: str | None = None):
         self._on_change = on_change
+        self._filename = filename
+        self._section = section
         self._lock = threading.Lock()
         self._states: dict[str, dict[str, Any]] = {}
 
     def get(self, workspace_id: str) -> dict[str, Any]:
-        """A copy of the workspace's state ({} for a new workspace)."""
+        """A shallow copy of the workspace's state ({} if none). Treat nested values as read-only."""
         with self._lock:
             return dict(self._load(workspace_id))
 
@@ -41,16 +49,25 @@ class WorkspaceState:
         with self._lock:
             state = self._load(workspace_id)
             state.update(changes)
-            write_json_atomic(self._path(workspace_id), state)
+            path = self._path(workspace_id)
+            if self._section:
+                data = self._read(path)
+                data[self._section] = state
+            else:
+                data = state
+            write_json_atomic(path, data)
         self._on_change(workspace_id)
 
     def _load(self, workspace_id: str) -> dict[str, Any]:
         """Cached state, read from disk on first use. Caller holds the lock."""
         if workspace_id not in self._states:
-            path = self._path(workspace_id)
-            self._states[workspace_id] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            data = self._read(self._path(workspace_id))
+            self._states[workspace_id] = data.get(self._section) or {} if self._section else data
         return self._states[workspace_id]
 
     @staticmethod
-    def _path(workspace_id: str) -> Path:
-        return run_in_workspace(workspace_id, get_session_cache_base) / FILENAME
+    def _read(path: Path) -> dict[str, Any]:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+    def _path(self, workspace_id: str) -> Path:
+        return run_in_workspace(workspace_id, get_session_cache_base) / self._filename

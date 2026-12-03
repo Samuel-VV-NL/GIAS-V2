@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, quote
 from shiny import App, reactive, render, req, ui
 from starlette.responses import FileResponse, PlainTextResponse
 
+from core.cache_layer.workspace_snapshot import STATE_FILENAME as SNAPSHOT_FILENAME
 from core.cache_layer.categorized_data_helpers import (
     MAP_HELPER_FIELDS,
     count_topic_stats,
@@ -49,7 +50,7 @@ from core.utils.session_context import (
 from frontend.ui_components.field_structure import humanize_field_name
 from functionalities.report_generation.map_renderer import render_distribution_map_png
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
-from shiny_app import shell
+from shiny_app import research, shell
 from shiny_app.jobs import ACTIVE, JobRunner
 from shiny_app.species_search import species_search_job
 from shiny_app.workspace_state import WorkspaceState
@@ -72,6 +73,11 @@ RUNNER = JobRunner(max_workers=4, per_workspace=2, grace_seconds=600)
 # One subscription per session covers jobs and state: the store announces
 # changes through the runner.
 STATE = WorkspaceState(on_change=RUNNER.notify)
+# The Streamlit workspace snapshot file, shared by both apps: research_state
+# is read and written by the Shiny app; routing is only read, to open a
+# workspace that was started in Streamlit.
+RESEARCH = WorkspaceState(on_change=RUNNER.notify, filename=SNAPSHOT_FILENAME, section="research_state")
+STREAMLIT_ROUTING = WorkspaceState(on_change=RUNNER.notify, filename=SNAPSHOT_FILENAME, section="routing")
 
 
 def _search_and_select(species_name: str, update) -> dict:
@@ -158,11 +164,31 @@ app_ui = ui.page_sidebar(
             ui.nav_panel("Knowledge base", ui.output_ui("knowledge_base"), value="knowledge_base"),
             ui.nav_panel(
                 "Deep research",
-                ui.h2("Deep research"),
-                ui.p("Not ported yet. Add PDF (upload your own paper) already works:", class_="gias-muted"),
-                ui.input_file("pdf_upload", "Add PDF", accept=[".pdf"]),
-                ui.input_select("pdf_view", "Uploaded PDFs", choices=[]),
-                ui.output_ui("pdf_viewer"),
+                ui.output_ui("research_header"),
+                ui.h4("1 · Topics", class_="gias-section-title"),
+                ui.output_ui("research_topics_ui"),
+                ui.h4("2 · Filters", class_="gias-section-title"),
+                research.filters_ui(),
+                ui.p("Run Research arrives in the next slice.", class_="gias-muted small"),
+                ui.h4("3 · Sources found", class_="gias-section-title"),
+                ui.layout_columns(
+                    ui.div(
+                        ui.input_switch("research_show_low", "Show low-relevance sources"),
+                        ui.output_ui("research_sources_ui"),
+                        ui.accordion(
+                            ui.accordion_panel(
+                                "Add PDF",
+                                ui.input_file("pdf_upload", None, accept=[".pdf"]),
+                                ui.input_select("pdf_view", "Uploaded PDFs", choices=[]),
+                                ui.output_ui("pdf_viewer"),
+                            ),
+                            open=False,
+                            class_="mt-2",
+                        ),
+                    ),
+                    ui.card(ui.output_ui("study_panel")),
+                    col_widths={"sm": (12, 12), "lg": (4, 8)},
+                ),
                 value="research",
             ),
             ui.nav_panel(
@@ -443,6 +469,17 @@ def server(input, output, session):
         session.on_ended(unsubscribe)
         _bump()  # show jobs that were already running when this tab opened
 
+    @reactive.effect
+    def _adopt_streamlit_workspace():
+        """A workspace started in Streamlit: take over its species selection once."""
+        ws = workspace_id()
+        req(ws)
+        if STATE.get(ws).get("universal_id"):
+            return
+        routing = STREAMLIT_ROUTING.get(ws)
+        if routing.get("universal_id"):
+            STATE.update(ws, **{k: routing[k] for k in ("selected_species", "universal_id", "synonyms_searched") if k in routing})
+
     @reactive.calc
     def search_job():
         workspace_version()
@@ -596,6 +633,53 @@ def server(input, output, session):
         if silhouette:
             src = "data:image/png;base64," + base64.b64encode(Path(silhouette["path"]).read_bytes()).decode()
         return {"silhouette": src, "eu_concern": bool(management.get("is_eu_concern"))}
+
+    # ── Deep research (slice 1: read-only) ──────────────────────────────────
+
+    # The workspace's research_state, deduped so job progress elsewhere does
+    # not redraw the sources list.
+    research_view = reactive.value({})
+    active_source = reactive.value(None)
+
+    @reactive.effect
+    def _follow_research():
+        workspace_version()
+        ws = workspace_id()
+        req(ws)
+        research_view.set(RESEARCH.get(ws))
+
+    @reactive.effect
+    @reactive.event(input.open_source)
+    def _open_source():
+        active_source.set(input.open_source())
+
+    @render.ui
+    def research_header():
+        species_name = selection()[1]
+        if not species_name:
+            return ui.p("No species loaded yet. Start by searching for a species.")
+        return ui.h2("Deep research: ", ui.em(species_name))
+
+    @render.ui
+    async def research_topics_ui():
+        req(selection()[0])
+        fields = (await kb_data())["fields"]
+        # Before the first draw the input does not exist, and reading it would
+        # stop this render silently.
+        with reactive.isolate():
+            ticked = (input.research_topics() or ()) if "research_topics" in input else ()
+        # A workspace without research yet still lists the standard topics.
+        state = research_view() or {"anchor_topics": [k for k in StandardTopicRegistry.get_all_topic_keys() if k != "taxonomic_identity"]}
+        return research.topics_ui(state, fields, list(ticked))
+
+    @render.ui
+    def research_sources_ui():
+        return research.sources_list_ui(research.research_sources(research_view()), active_source(), input.research_show_low())
+
+    @render.ui
+    def study_panel():
+        key = active_source()
+        return research.study_panel_ui(research.research_sources(research_view()).get(key) if key else None)
 
     @render.ui
     async def species_bar():

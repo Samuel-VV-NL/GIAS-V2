@@ -9,6 +9,7 @@ Layout and copy follow the Streamlit app (see the wiki's Shiny Flow Map).
 """
 
 import json
+from pathlib import Path
 from urllib.parse import quote
 
 from shiny import ui
@@ -35,7 +36,9 @@ HEAD = ui.head_content(
         rel="stylesheet",
         href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500;1,600&display=swap",
     ),
-    ui.tags.link(rel="stylesheet", href="www/gias.css"),
+    # Versioned by modification time so browsers fetch a changed stylesheet
+    # after a deploy instead of using a cached copy.
+    ui.tags.link(rel="stylesheet", href=f"www/gias.css?v={int((Path(__file__).parent / 'www' / 'gias.css').stat().st_mtime)}"),
 )
 
 # (view value, label, icon key in STEP_ICONS)
