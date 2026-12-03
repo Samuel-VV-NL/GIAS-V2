@@ -15,6 +15,8 @@ searches never overwrite each other.
 """
 
 import uuid
+# Module level, so the test harness can make research pools serial while recording.
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from core.registries.topic_registry import StandardTopicRegistry
@@ -263,7 +265,6 @@ def source_metadata(source: dict) -> dict:
 def analyze_source_job(store, key: str, species_name: str, universal_id: str, workspace_folder: Path, update) -> dict:
     """Job: prepare the document once (OCR/translation), then run the study-context
     extraction and the topic suggestion in parallel (as Streamlit's analysis worker)."""
-    from concurrent.futures import ThreadPoolExecutor
     from contextvars import copy_context
 
     from core.utils.cache_manager import get_extracted_data_dir
@@ -371,7 +372,6 @@ def extract_source_job(store, key: str, extra_topics: list[str], species_name: s
                        synonyms: list[str], workspace_folder: Path, update) -> dict:
     """Job: extract the source's topics without results, up to 4 in parallel; each
     topic's result is saved as soon as it is done."""
-    from concurrent.futures import ThreadPoolExecutor, as_completed
     from contextvars import copy_context
 
     from core.utils.cache_manager import get_extracted_data_dir
