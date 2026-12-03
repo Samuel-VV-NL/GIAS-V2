@@ -19,7 +19,6 @@ Run from the repo root:  PYTHONPATH=. shiny run shiny_app/app.py
 import asyncio
 import base64
 import itertools
-import json
 import re
 import shutil
 import socket
@@ -38,7 +37,8 @@ from core.cache_layer.categorized_data_helpers import (
     load_categorized_data_by_id,
 )
 from core.dashboard.image_fetchers import get_species_image_url
-from core.dashboard.species_data import get_taxonomic_data
+from core.dashboard.overview_metrics import compute_overview_metrics
+from core.dashboard.species_data import get_management_data, get_taxonomic_data
 from core.registries.topic_registry import StandardTopicRegistry
 from core.utils.session_context import (
     CLIENT_TOKEN_RE,
@@ -48,11 +48,12 @@ from core.utils.session_context import (
 )
 from frontend.ui_components.field_structure import humanize_field_name
 from functionalities.report_generation.map_renderer import render_distribution_map_png
+from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
+from shiny_app import shell
 from shiny_app.jobs import ACTIVE, JobRunner
 from shiny_app.species_search import species_search_job
 from shiny_app.workspace_state import WorkspaceState
 
-VIEWS = ["Deep research"]
 SEARCH = "species_search"
 REPORT = "report"
 REFERENCE_STYLES = {
@@ -130,47 +131,74 @@ def _build_report(species_name: str, universal_id: str, categories: list[str], r
     return report
 
 
-app_ui = ui.page_navbar(
-    ui.nav_panel(
-        "Home",
-        ui.p(ui.output_text("workspace_label", inline=True)),
-        # Which app copy serves this session: shows nginx's routing by workspace.
-        ui.p(f"Served by {socket.gethostname()}", class_="text-muted"),
-        ui.h5("Upload a PDF", class_="mt-4"),
-        ui.input_file("pdf_upload", "PDF file", accept=[".pdf"]),
-        ui.input_select("pdf_view", "Uploaded PDFs", choices=[]),
-        ui.output_ui("pdf_viewer"),
-    ),
-    ui.nav_panel(
-        "Search",
-        ui.input_text("species", "Species name", placeholder="e.g. Myriophyllum aquaticum"),
-        ui.div(
-            ui.input_action_button("search", "Search", class_="btn-primary"),
-            ui.input_action_button("cancel", "Cancel", disabled=True),
-            class_="d-flex flex-wrap gap-2 mb-3",
-        ),
-        ui.output_ui("search_progress"),
-    ),
-    ui.nav_panel("Knowledge base", ui.output_ui("knowledge_base")),
-    *[ui.nav_panel(view, ui.p("Not ported yet.")) for view in VIEWS],
-    ui.nav_panel(
-        "Report",
-        ui.layout_columns(
-            ui.div(
-                ui.output_ui("report_topics"),
-                ui.input_radio_buttons("report_style", "Reference style", choices=REFERENCE_STYLES),
+app_ui = ui.page_sidebar(
+    # "Served by" names the app copy, which shows nginx's routing by workspace.
+    shell.sidebar(served_by=socket.gethostname()),
+    shell.HEAD,
+    ui.div(
+        ui.output_ui("species_bar"),
+        # Hidden tabs: the sidebar spine is the navigation.
+        ui.navset_hidden(
+            ui.nav_panel("Home", shell.home_ui(), value="home"),
+            ui.nav_panel(
+                "Search",
+                ui.h2("Search"),
                 ui.div(
-                    ui.input_action_button("report_build", "Build report", class_="btn-primary"),
-                    ui.input_action_button("report_cancel", "Cancel", disabled=True),
-                    class_="d-flex flex-wrap gap-2",
+                    ui.input_text("species", "Species name", placeholder="e.g. Myriophyllum aquaticum", width="100%"),
+                    ui.div(
+                        ui.input_action_button("search", "Fetch species data", class_="btn-primary"),
+                        ui.input_action_button("cancel", "Cancel", disabled=True),
+                        class_="d-flex flex-wrap gap-2 mb-3",
+                    ),
+                    style="max-width:640px;",
                 ),
+                ui.output_ui("search_progress"),
+                value="search",
             ),
-            ui.div(ui.output_ui("report_status"), ui.output_ui("report_stale"), ui.output_ui("report_ready")),
-            col_widths=(4, 8),
+            ui.nav_panel("Knowledge base", ui.output_ui("knowledge_base"), value="knowledge_base"),
+            ui.nav_panel(
+                "Deep research",
+                ui.h2("Deep research"),
+                ui.p("Not ported yet. Add PDF (upload your own paper) already works:", class_="gias-muted"),
+                ui.input_file("pdf_upload", "Add PDF", accept=[".pdf"]),
+                ui.input_select("pdf_view", "Uploaded PDFs", choices=[]),
+                ui.output_ui("pdf_viewer"),
+                value="research",
+            ),
+            ui.nav_panel(
+                "Report",
+                ui.h2("Build report"),
+                ui.layout_columns(
+                    ui.div(
+                        ui.card(ui.card_header("1 · Topics in report"), ui.output_ui("report_topics"), class_="gias-card-paper"),
+                        ui.card(
+                            ui.card_header("2 · Reference style"),
+                            ui.input_radio_buttons("report_style", None, choices=REFERENCE_STYLES),
+                            class_="gias-card-paper",
+                        ),
+                    ),
+                    ui.card(
+                        ui.card_header("Preview & generate"),
+                        ui.div(
+                            ui.input_action_button("report_build", "Build report", class_="btn-primary"),
+                            ui.input_action_button("report_cancel", "Cancel", disabled=True),
+                            class_="d-flex flex-wrap gap-2",
+                        ),
+                        ui.output_ui("report_status"),
+                        ui.output_ui("report_stale"),
+                        ui.output_ui("report_ready"),
+                    ),
+                    col_widths={"sm": (12, 12), "lg": (5, 7)},
+                ),
+                value="report",
+            ),
+            id="view",
+            selected="home",
         ),
+        class_="gias-main",
     ),
-    id="view",
-    title="GIAS",
+    theme=shell.THEME,
+    window_title="GIAS · GuardIAS Intelligence Analyst System",
 )
 
 
@@ -295,12 +323,12 @@ def _identity_ui(species_name: str, tax_data: dict, image_url: str | None):
 def _topic_card(key: str, topic_data: dict):
     points, sources = count_topic_stats(topic_data)
     summary = f"{points} data point(s) · {sources} source(s)" if points else "no data yet — run deep research to fill this topic"
-    # Our own registry key, JSON-encoded; htmltools escapes the attribute.
-    inspect = f"Shiny.setInputValue('inspect_topic', {json.dumps(key)}, {{priority: 'event'}})"
     return ui.card(
         ui.strong(humanize_field_name(key)),
-        ui.p(summary, class_="text-muted mb-2"),
-        ui.tags.button("↗ inspect", type="button", class_="btn btn-outline-primary btn-sm", onclick=inspect),
+        ui.p(summary, class_="gias-muted mb-2"),
+        ui.tags.button("↗ inspect", type="button", class_="btn btn-outline-primary btn-sm",
+                       onclick=shell.set_input_js("inspect_topic", key)),
+        class_="gias-topic-card",
     )
 
 
@@ -331,29 +359,53 @@ def _search_progress_ui(job):
             "cancelled": "Cancelled",
         }[job.status]
 
-    lines = [ui.p(ui.strong(status), f" — search for “{progress.get('query', '')}”")]
-    if progress.get("corrected_name"):
-        lines.append(ui.p("Resolved to ", ui.em(progress["corrected_name"])))
-    if progress.get("synonyms"):
-        lines.append(ui.p(f"{len(progress['synonyms'])} variant(s): " + " · ".join(progress["synonyms"])))
-    synonym = progress.get("synonym")
-    if synonym and job.status in ACTIVE:
-        lines.append(ui.p(f"Querying variant {synonym['current']} of {synonym['total']}: ", ui.em(synonym["name"])))
+    synonyms = progress.get("synonyms") or []
+    synonym = progress.get("synonym") or {}
     databases = progress.get("databases", {})
-    if databases:
-        lines.append(
-            ui.tags.table(
-                ui.tags.thead(ui.tags.tr(ui.tags.th("Database"), ui.tags.th("Queried"), ui.tags.th("Found"), ui.tags.th("Last"))),
-                ui.tags.tbody(
-                    *[
-                        ui.tags.tr(ui.tags.td(name), ui.tags.td(row["queried"]), ui.tags.td(row["found"]), ui.tags.td(row["last"]))
-                        for name, row in databases.items()
-                    ]
-                ),
-                class_="table table-sm",
-            )
+    total = len(synonyms) or 1
+    queried_all = bool(databases) and all(row["queried"] >= total for row in databases.values())
+    stage = progress.get("stage")
+
+    def state(done: bool, running: bool) -> str:
+        return "done" if done else "running" if running and job.status in ACTIVE else "queued"
+
+    stages = [
+        ("Resolve species name", state(bool(progress.get("corrected_name")), stage == "resolve"), progress.get("corrected_name", "")),
+        ("Expand synonyms", state(bool(synonyms), False), f"{len(synonyms)} variant(s): " + " · ".join(synonyms) if synonyms else ""),
+        ("Query databases", state(queried_all, stage == "query"),
+         f"synonym {synonym['current']} of {synonym['total']}: {synonym['name']}" if synonym and not queried_all else ""),
+        ("Categorize fields", state(stage == "done", queried_all), ""),
+    ]
+    pipeline = ui.div(
+        ui.strong("Pipeline"),
+        *[
+            ui.div(ui.span(class_="gias-stage-dot"), ui.div(ui.div(label), ui.div(detail, class_="gias-stage-detail") if detail else None),
+                   class_=f"gias-stage is-{st}")
+            for label, st, detail in stages
+        ],
+    )
+
+    def db_row(name: str, row: dict):
+        final = row["queried"] >= total
+        if final and row["found"]:
+            text, cls = f"✓ found ({row['found']}/{total})", "is-found"
+        elif final and row["last"] == "fail":
+            text, cls = "✗ failed", "is-fail"
+        elif final:
+            text, cls = "— no data", ""
+        else:
+            text, cls = f"querying {synonym.get('name', '')}…", ""
+        pct = min(row["queried"] / total, 1.0) * 100
+        return ui.div(
+            ui.div(ui.strong(name), ui.span(text, class_=f"gias-db-status {cls}"), class_="d-flex justify-content-between gap-2 flex-wrap"),
+            ui.div(ui.div(class_="progress-bar", role="progressbar", style=f"width:{pct:.0f}%"), class_="progress"),
+            class_="gias-db-row",
         )
-    return ui.div(*lines)
+
+    sources = ui.div(ui.strong("Database sources"), *[db_row(n, r) for n, r in databases.items()])
+    header = ui.p(ui.strong(status), f" — “{progress.get('query', '')}”",
+                  *([" → ", ui.em(progress["corrected_name"], class_="gias-species", style="font-size:1.6rem;")] if progress.get("corrected_name") else []))
+    return ui.div(header, ui.layout_columns(ui.card(pipeline), ui.card(sources), col_widths={"sm": (12, 12), "md": (7, 5)}))
 
 
 def server(input, output, session):
@@ -413,7 +465,7 @@ def server(input, output, session):
         elif job is not None and job.id == watched_search["id"]:
             watched_search["id"] = None
             if job.status == "done":
-                ui.update_navset("view", selected="Knowledge base")
+                ui.update_navset("view", selected="knowledge_base")
 
     @reactive.calc
     def workspace_state():
@@ -444,7 +496,12 @@ def server(input, output, session):
             asyncio.to_thread(run_in_workspace, ws, get_taxonomic_data, species_name, universal_id),
             asyncio.to_thread(run_in_workspace, ws, get_species_image_url, species_name, universal_id),
         )
-        return {"fields": (data or {}).get("categorized_fields", {}), "tax_data": tax_data, "image_url": image_url}
+        return {
+            "fields": (data or {}).get("categorized_fields", {}),
+            "sources": (data or {}).get("sources", []),
+            "tax_data": tax_data,
+            "image_url": image_url,
+        }
 
     @reactive.effect
     @reactive.event(input.inspect_topic)
@@ -497,10 +554,62 @@ def server(input, output, session):
             RUNNER.cancel(job.id)
             _bump()
 
-    @render.text
-    def workspace_label():
-        req(workspace_id())
-        return f"Workspace {workspace_id()}"
+    # ── Shell: spine navigation, Home, species context bar ──────────────────
+
+    @render.ui
+    def spine():
+        view = input.view() or "home"
+        has_species = bool(selection()[0])
+        states = shell.step_states(view, has_species, has_merged=False, has_report=last_report() is not None)
+        return shell.spine_ui(states, view, has_species)
+
+    def _go(view: str) -> None:
+        if view in shell.OPEN_STEPS or selection()[0]:
+            ui.update_navset("view", selected=view)
+
+    @reactive.effect
+    @reactive.event(input.nav_to)
+    def _nav_to():
+        _go(input.nav_to())
+
+    @reactive.effect
+    @reactive.event(input.home_start)
+    def _home_start():
+        _go("search")
+
+    @reactive.effect
+    @reactive.event(input.step_info)
+    def _step_info():
+        ui.modal_show(shell.step_modal(input.step_info()))
+
+    @reactive.calc
+    async def species_extras():
+        """Silhouette and EU flag for the context bar (network/disk: in a thread)."""
+        universal_id, species_name, _ = selection()
+        req(universal_id)
+        ws = workspace_id()
+        silhouette, management = await asyncio.gather(
+            asyncio.to_thread(fetch_silhouette, species_name),
+            asyncio.to_thread(run_in_workspace, ws, get_management_data, species_name, universal_id),
+        )
+        src = None
+        if silhouette:
+            src = "data:image/png;base64," + base64.b64encode(Path(silhouette["path"]).read_bytes()).decode()
+        return {"silhouette": src, "eu_concern": bool(management.get("is_eu_concern"))}
+
+    @render.ui
+    async def species_bar():
+        universal_id, species_name, _ = selection()
+        if not universal_id:
+            return None
+        data, extras = await kb_data(), await species_extras()
+        state = STATE.get(workspace_id())
+        synonyms = state.get("synonyms_searched", [])
+        metrics = compute_overview_metrics(data["fields"], synonyms, data["sources"])
+        return shell.species_bar_ui(
+            species_name, state.get("original_query", ""), len(synonyms), extras["silhouette"],
+            extras["eu_concern"], metrics.get("total_fields", 0), len(data["sources"]),
+        )
 
     @reactive.effect
     def _list_uploads():
@@ -570,7 +679,7 @@ def server(input, output, session):
             choices[key] = f"{humanize_field_name(key)} — {points} facts · {sources} src" if points else f"{humanize_field_name(key)} — no data yet"
         # Controls stay usable during a build: the job got its inputs when it
         # started, so changing them cannot restart or break it (Streamlit #102).
-        return ui.input_checkbox_group("report_categories", "Topics in report", choices=choices, selected=list(choices))
+        return ui.input_checkbox_group("report_categories", None, choices=choices, selected=list(choices))
 
     @reactive.effect
     def _sync_report_buttons():
@@ -651,5 +760,13 @@ def server(input, output, session):
         )
 
 
-app = App(app_ui, server)
+_ROOT = Path(__file__).resolve().parent.parent
+app = App(
+    app_ui,
+    server,
+    static_assets={
+        "/www": _ROOT / "shiny_app" / "www",
+        "/images": _ROOT / "frontend" / "images",
+    },
+)
 app.on_shutdown(RUNNER.shutdown)

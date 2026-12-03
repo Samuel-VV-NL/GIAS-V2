@@ -1,0 +1,144 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright 2026 The GIAS Authors */
+
+/* GIAS Shiny stylesheet (#105). Ported from assets/shell.css; the Bootstrap
+   theme (colours, font, radii) is set in app.py with ui.Theme. Plain class
+   hooks only: no framework-internal selectors to drift between releases. */
+
+:root{
+  --ocean:#136BAE; --ocean-700:#0E5589; --ocean-900:#0B3A60;
+  --cyan:#46B6CB; --cyan-600:#2E9DB5; --cyan-soft:#CFEAF0; --cyan-wash:#EAF6F9;
+  --kelp:#2E9E8B; --kelp-soft:#DCEFE9; --gold:#DDA033; --gold-soft:#F6EBD2;
+  --coral:#D9544A; --coral-soft:#F6DEDB;
+  --ink:#102A38; --ink-2:#3C5867; --slate:#6A828F; --slate-2:#93A7B1;
+  --line:#DBE6EA; --paper:#F2F7F8; --surface:#FFFFFF;
+  --fs-body: clamp(0.9rem, .85rem + .15vw, 1rem);
+}
+
+/* ============ THE OCEAN RAIL ============ */
+.gias-rail{
+  background:linear-gradient(185deg,#2389C4 0%,#136BAE 46%,#0F5C96 100%) !important;
+  color:#fff;
+}
+.gias-rail .sidebar-content{ display:flex; flex-direction:column; gap:1rem; min-height:100%; }
+.gias-logo{ display:block; max-width:180px; margin:0 auto; }
+.gias-sublabel{
+  font-size:13px; color:rgba(255,255,255,.6); letter-spacing:.06em;
+  text-transform:uppercase; text-align:center;
+}
+
+/* Journey spine: icon colour is the only state signal. */
+.gias-spine{ display:flex; flex-direction:column; }
+.gias-step{
+  display:flex; align-items:center; gap:.75rem; min-width:0;
+  padding:.45rem .6rem; border-radius:7px;
+  color:#fff; font-size:1.1rem; font-weight:500; text-decoration:none;
+}
+.gias-step span{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
+.gias-step.is-current{ background:rgba(255,255,255,.12); }
+.gias-step.is-locked{ color:rgba(255,255,255,.3); cursor:default; }
+.gias-step-gap{ width:1px; height:12px; background:rgba(255,255,255,.18); margin-left:1.3rem; }
+
+.gias-disclaimer{
+  background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.14);
+  border-radius:9px; padding:.75rem .85rem; font-size:.82rem; line-height:1.45;
+  color:rgba(255,255,255,.85);
+}
+.gias-disclaimer strong{ color:#fff; }
+.gias-disclaimer ul{ padding-left:1rem; margin:.4rem 0 0; }
+.gias-credit-rail{ margin-top:auto; text-align:center; font-size:.85rem; color:rgba(255,255,255,.65); }
+.gias-credit-rail strong{ color:rgba(255,255,255,.9); }
+.gias-credit-rail img{ max-width:120px; margin-top:.6rem; }
+.gias-served-by{ font-size:.7rem; color:rgba(255,255,255,.4); }
+
+/* ============ MAIN CANVAS ============ */
+.gias-main{ max-width:1180px; width:100%; margin:0 auto; padding-bottom:3rem; }
+.gias-main p, .gias-main li{ font-size:var(--fs-body); }
+.gias-muted{ color:var(--slate); }
+
+/* Species context bar */
+.gias-species-bar{
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:1rem; padding-bottom:1rem; margin-bottom:1.25rem; border-bottom:1px solid var(--line);
+}
+.gias-species-id{ display:flex; align-items:center; gap:.9rem; min-width:0; }
+.gias-species-id img{ width:48px; height:auto; flex-shrink:0; }
+.gias-species{
+  font-style:italic; font-weight:500; color:var(--cyan-600);
+  font-size:clamp(1.8rem, 1.2rem + 2vw, 3rem); line-height:1.12;
+  overflow-wrap:anywhere;
+}
+.gias-species-sub{ color:var(--slate); font-size:1rem; margin:0; }
+.gias-species-meta{ display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; }
+.gias-eu-badge{
+  background:var(--coral); color:#fff; font-size:.8rem; font-weight:700;
+  padding:.35rem .7rem; border-radius:20px; white-space:nowrap;
+}
+.gias-stat{
+  background:var(--surface); border:1px solid var(--line); border-radius:7px;
+  padding:.3rem .8rem; text-align:center; min-width:76px;
+}
+.gias-stat-label{ font-size:.62rem; letter-spacing:.06em; text-transform:uppercase; color:var(--slate); }
+.gias-stat-value{ font-size:1rem; color:var(--ocean-900); }
+
+/* Section headings: numbered steps ("1 · Topics") */
+.gias-section-title{ font-weight:500; color:var(--ink); margin:1.5rem 0 .75rem; }
+
+/* Cards */
+.card{ border-color:var(--line); }
+.gias-card-paper{ background:var(--paper); }
+.gias-topic-card{ transition:border-color .15s; }
+.gias-topic-card:hover{ border-color:var(--cyan); }
+
+/* Provenance chip (mono pill, coloured dot) */
+.src{
+  font-size:11px; color:var(--ocean-700); background:var(--cyan-wash);
+  border:1px solid var(--cyan-soft); border-radius:5px; padding:1px 6px;
+  display:inline-flex; align-items:center; gap:5px; white-space:nowrap;
+}
+.src::before{ content:""; width:5px; height:5px; border-radius:50%; background:var(--ocean); flex-shrink:0; }
+.src.is-iucn::before{ background:var(--kelp) }
+.src.is-gbif::before{ background:var(--ocean) }
+.src.is-easin::before{ background:#7E86C8 }
+.src.is-cabi::before{ background:var(--gold) }
+.src.is-wrims::before{ background:var(--cyan-600) }
+.src.is-paper::before{ background:var(--coral) }
+.src.is-aquanis::before{ background:#9B8FBF }
+
+/* Scroll boxes (identity columns) */
+.gias-scroll{
+  max-height:400px; overflow-y:auto; border:1px solid rgba(0,107,166,.25);
+  border-radius:6px; padding:10px 12px; background:rgba(242,247,248,.6);
+  scrollbar-width:thin; scrollbar-color:rgba(0,107,166,.35) rgba(0,0,0,.04);
+}
+
+/* Search: pipeline stages and database rows */
+.gias-stage{ display:flex; align-items:flex-start; gap:.6rem; padding:.35rem 0; }
+.gias-stage-dot{ width:.7rem; height:.7rem; border-radius:50%; margin-top:.45rem; flex-shrink:0; background:var(--line); }
+.gias-stage.is-running .gias-stage-dot{ background:var(--cyan-600); }
+.gias-stage.is-done .gias-stage-dot{ background:var(--kelp); }
+.gias-stage-detail{ color:var(--slate); font-size:.9rem; overflow-wrap:anywhere; }
+.gias-db-row{ padding:.35rem 0; }
+.gias-db-row .progress{ height:.45rem; }
+.gias-db-status{ font-size:.9rem; color:var(--slate); }
+.gias-db-status.is-found{ color:var(--kelp); }
+.gias-db-status.is-fail{ color:var(--coral); }
+
+/* Home */
+.gias-hero{ max-width:760px; margin:2rem auto 1.5rem; text-align:center; padding:0 1rem; }
+.gias-wordmark{ font-weight:600; color:var(--ocean-900); font-size:clamp(3.2rem, 2rem + 5vw, 5.5rem); line-height:1; letter-spacing:-.02em; }
+.gias-hero-sub{ font-size:.95rem; color:var(--slate); letter-spacing:.04em; text-transform:uppercase; margin:.6rem 0; }
+.gias-hero .tagline{ color:var(--ink-2); line-height:1.6; margin-bottom:1.5rem; }
+.gias-eyebrow{ font-size:.8rem; font-weight:600; color:var(--slate); letter-spacing:.1em; text-transform:uppercase; margin:2rem 0 1rem; }
+.gias-step-card .card-body{ display:flex; gap:1rem; align-items:flex-start; }
+.gias-thumb{
+  border:1.5px dashed var(--line); border-radius:8px; display:flex; align-items:center;
+  justify-content:center; width:72px; min-width:72px; height:64px; background:var(--paper);
+}
+.gias-step-card h5{ font-weight:500; margin:0 0 .35rem; }
+.gias-credit{
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:1.5rem;
+  margin-top:2.5rem; padding-top:1.2rem; border-top:1px solid var(--line); color:var(--slate);
+}
+.gias-credit img{ max-height:56px; width:auto; }
