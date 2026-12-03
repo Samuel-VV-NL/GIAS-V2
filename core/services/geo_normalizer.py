@@ -35,6 +35,7 @@ from core.cache_layer.categorized_data_helpers import (
 )
 from core.utils.country_codes import ISO2_TO_ISO3, ISO3_TO_ISO2
 from core.utils.json_io import write_json_atomic
+from core.utils.us_states import US_STATES
 
 _PROMPT_FILE = Path(__file__).parent / "prompts" / "geo_normalization_prompt.md"
 _NORMALIZATION_PROMPT = _PROMPT_FILE.read_text(encoding="utf-8")
@@ -43,7 +44,8 @@ _NORMALIZATION_PROMPT = _PROMPT_FILE.read_text(encoding="utf-8")
 # size and each chunk is normalized separately, then the results are unioned.
 _CHUNK_CHAR_BUDGET = 3000
 
-# Single-status precedence when unioning chunk results for the same country.
+# Single-status precedence when unioning chunk results for the same country
+# (except NATIVE + INTRODUCED, which become UNCERTAIN).
 _STATUS_PRIORITY = {"NATIVE": 3, "INTRODUCED": 2, "UNCERTAIN": 1}
 
 # The LLM decides each country's status, but it misses countries named outright
@@ -81,17 +83,34 @@ def _country_name_pattern() -> "re.Pattern":
     return re.compile(r"(?<![A-Za-z])(?:" + "|".join(map(re.escape, alternatives)) + r")(?![A-Za-z])")
 
 
+# US states are matched before countries: "New Mexico" must not name Mexico, and a
+# state must read as US, not as the country sharing its name or postal code (#47).
+def _state_pattern(states) -> "re.Pattern":
+    return re.compile(r"(?<![A-Za-z])(?:" + "|".join(map(re.escape, sorted(states, key=len, reverse=True))) + r")(?![A-Za-z])")
+
+
+_US_STATES_PATTERN = _state_pattern(US_STATES)
+_US_STATES_NO_GEORGIA = _state_pattern(set(US_STATES) - {"Georgia"})
+_US_CONTEXT = re.compile(r"(?<![A-Za-z])(?:USA|U\.S\.|United States)(?![A-Za-z])")
+
+
 def _named_countries(text: str) -> set:
-    """ISO-2 codes of the countries named in the text."""
+    """ISO-2 codes of the countries named in the text. US states count as US."""
     names = _country_names()
-    return {names[m] for m in _country_name_pattern().findall(_WATER_BODY.sub(" ", text))}
+    text = _WATER_BODY.sub(" ", text)
+    # "Georgia" is the state when the text names another state or the US; else the country.
+    georgia_is_state = bool(_US_STATES_NO_GEORGIA.search(text) or _US_CONTEXT.search(text))
+    text = (_US_STATES_PATTERN if georgia_is_state else _US_STATES_NO_GEORGIA).sub(" USA ", text)
+    return {names[m] for m in _country_name_pattern().findall(text)}
 
 
 def _check_countries(result: List[Dict[str, str]], text: str) -> List[Dict[str, str]]:
-    """Drop non-country codes; add named countries the model left out, as UNCERTAIN."""
-    checked = [r for r in result if r["iso2"] in ISO2_TO_ISO3]
+    """Keep model codes whose country is named in the text; add named countries the
+    model left out, as UNCERTAIN. Codes not named (Illinois -> IL) are dropped (#47)."""
+    named = _named_countries(text)
+    checked = [r for r in result if r["iso2"] in ISO2_TO_ISO3 and r["iso2"] in named]
     returned = {r["iso2"] for r in checked}
-    for iso2 in sorted(_named_countries(text) - returned):
+    for iso2 in sorted(named - returned):
         checked.append({"iso2": iso2, "status": "UNCERTAIN"})
     return checked
 
@@ -259,14 +278,14 @@ class GeoNormalizationService:
     def _run_normalization_chunked(self, parts: List[str]) -> List[Dict[str, str]]:
         """Normalize text parts losslessly: chunk under the per-call budget, run each chunk,
         and union the results per country (higher-priority status wins). Never truncates."""
-        merged: Dict[str, str] = {}
+        seen: Dict[str, set] = {}
         for chunk in _chunk_texts(parts):
             for item in self._run_normalization(chunk):
-                iso2, status = item['iso2'], item['status']
-                current = merged.get(iso2)
-                if current is None or _STATUS_PRIORITY[status] > _STATUS_PRIORITY[current]:
-                    merged[iso2] = status
-        return [{'iso2': iso2, 'status': status} for iso2, status in merged.items()]
+                seen.setdefault(item['iso2'], set()).add(item['status'])
+        # NATIVE in one chunk and INTRODUCED in another is a disagreement, not NATIVE (#47).
+        return [{'iso2': iso2, 'status': 'UNCERTAIN' if {'NATIVE', 'INTRODUCED'} <= statuses
+                 else max(statuses, key=_STATUS_PRIORITY.get)}
+                for iso2, statuses in seen.items()]
 
     def normalize_distribution(self, universal_id: str) -> bool:
         """
