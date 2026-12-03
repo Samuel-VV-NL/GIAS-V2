@@ -3,29 +3,41 @@
 
 """Build, store and load the fact memory of one species in one workspace (#53).
 
-The memory is derived: `load_memory` rebuilds it whenever an input file is
-newer than the last build, so a search or a merge never has to remember to
-update it, and it can never drift from its inputs. Files are replaced
-atomically, so a reader never sees half a build.
+The memory is derived: `load_memory` rebuilds it whenever its inputs differ
+from the last build (a fingerprint of input paths, sizes and mtimes, the paper
+markdown and the build code version), so a search, a merge or a deleted
+source never has to remember to update it. Builds and reads of one species
+in one workspace hold a lock, so a reader in this process never sees half a
+build.
 """
 
+import hashlib
 import json
-import os
-import tempfile
+import threading
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Iterable, List
 
 from core.cache_layer.raw_data_store import RawDataStore
 from core.cache_layer.workspace_snapshot import STATE_FILENAME
-from core.fact_memory.database import database_evidence, database_observations
+from core.fact_memory.database import MAPPING_FILE, database_evidence, database_observations
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.literature import literature_evidence, passage_occurrences
 from core.fact_memory.tags import apply_tags
-from core.utils.json_io import write_json_atomic
+from core.utils.json_io import write_json_atomic, write_text_atomic
 
-FILES = ("evidence.jsonl", "observations.jsonl", "sources.json", "build_log.json")
+# Bump when the build logic or its tables (field kinds, gazetteer, topic
+# mapping) change, so existing memories are rebuilt.
+BUILD_VERSION = 1
+
+_LOCKS: dict = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _lock(workspace: Path, uid: str) -> threading.Lock:
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault((str(Path(workspace).resolve()), uid), threading.Lock())
 
 
 def memory_dir(workspace: Path, universal_id: str) -> Path:
@@ -37,11 +49,23 @@ def _inputs(workspace: Path, uid: str) -> Iterable[Path]:
         folder = workspace / sub / uid
         if folder.is_dir():
             yield from (p for p in folder.rglob("*") if p.is_file())
-    if (workspace / STATE_FILENAME).is_file():
-        yield workspace / STATE_FILENAME
     resolution = _resolution_path(workspace, uid)
     if resolution.is_file():
         yield resolution
+    yield MAPPING_FILE
+
+
+def _fingerprint(workspace: Path, uid: str, markdown: dict) -> str:
+    """Changes when an input file is added, removed or rewritten, or the paper
+    markdown or the build code changes. The workspace snapshot is rewritten on
+    every navigation, so only the markdown read from it counts, not its mtime."""
+    h = hashlib.sha1(f"v{BUILD_VERSION}".encode())
+    for p in sorted(_inputs(workspace, uid)):
+        st = p.stat()
+        h.update(f"{p}|{st.st_size}|{st.st_mtime_ns}".encode())
+    for key in sorted(markdown):
+        h.update(key.encode() + hashlib.sha1(markdown[key].encode()).digest())
+    return h.hexdigest()
 
 
 def _resolution_path(workspace: Path, uid: str) -> Path:
@@ -49,11 +73,7 @@ def _resolution_path(workspace: Path, uid: str) -> Path:
 
 
 def _write_jsonl_atomic(path: Path, rows: List[dict]) -> None:
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        for row in rows:
-            f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
-    os.replace(tmp, path)
+    write_text_atomic(path, "".join(json.dumps(r, ensure_ascii=False, default=str) + "\n" for r in rows))
 
 
 def _read_jsonl(path: Path) -> List[dict]:
@@ -96,6 +116,13 @@ def latest_runlog(workspace: Path, uid: str) -> List[dict]:
 def build_memory(workspace: Path, universal_id: str) -> dict:
     """Rebuild both layers from the inputs on disk and write them. Returns the build log."""
     workspace = Path(workspace)
+    with _lock(workspace, universal_id):
+        return _build(workspace, universal_id, paper_markdown(workspace))
+
+
+def _build(workspace: Path, universal_id: str, markdown: dict) -> dict:
+    # Taken before reading: an input written during the build makes the next load rebuild.
+    fingerprint = _fingerprint(workspace, universal_id, markdown)
     resolution = {}
     if _resolution_path(workspace, universal_id).is_file():
         with open(_resolution_path(workspace, universal_id), encoding="utf-8") as f:
@@ -108,7 +135,7 @@ def build_memory(workspace: Path, universal_id: str) -> dict:
         workspace / "extracted_data" / universal_id,
         workspace / "categorized_data" / universal_id,
         workspace / "research_pdfs",
-        paper_markdown(workspace))
+        markdown)
     evidence = db_evidence + lit_evidence
     observations = database_observations(db_evidence) + passage_occurrences(lit_evidence)
     apply_tags(evidence, observations)
@@ -128,6 +155,7 @@ def build_memory(workspace: Path, universal_id: str) -> dict:
         "by_field_kind": dict(Counter(e["field_kind"] for e in evidence)),
         "drop_reasons": dict(Counter(e["drop_reason"] for e in evidence if e["drop_reason"])),
         "observations_by_kind": dict(Counter(o["kind"] for o in observations)),
+        "fingerprint": fingerprint,
     }
     out = memory_dir(workspace, universal_id)
     out.mkdir(parents=True, exist_ok=True)
@@ -139,34 +167,32 @@ def build_memory(workspace: Path, universal_id: str) -> dict:
     return log
 
 
-def _is_stale(workspace: Path, uid: str) -> bool:
-    marker = memory_dir(workspace, uid) / "build_log.json"
-    if not marker.is_file():
-        return True
-    built = marker.stat().st_mtime
-    return any(p.stat().st_mtime > built for p in _inputs(workspace, uid))
-
-
-def load_memory(workspace: Path, universal_id: str, rebuild: Optional[bool] = None) -> dict:
+def load_memory(workspace: Path, universal_id: str, rebuild: bool = False) -> dict:
     """The memory of one species: evidence, observations, sources, run log, resolution.
 
-    Rebuilds first when an input is newer than the last build (or `rebuild=True`).
+    Rebuilds first when the inputs changed since the last build (or `rebuild=True`).
     """
     workspace = Path(workspace)
-    if rebuild or (rebuild is None and _is_stale(workspace, universal_id)):
-        build_memory(workspace, universal_id)
     out = memory_dir(workspace, universal_id)
-    with open(out / "sources.json", encoding="utf-8") as f:
-        sources = json.load(f)
-    with open(out / "build_log.json", encoding="utf-8") as f:
-        log = json.load(f)
+    with _lock(workspace, universal_id):
+        log = None
+        if (out / "build_log.json").is_file():
+            with open(out / "build_log.json", encoding="utf-8") as f:
+                log = json.load(f)
+        markdown = paper_markdown(workspace)
+        if rebuild or not log or log.get("fingerprint") != _fingerprint(workspace, universal_id, markdown):
+            log = _build(workspace, universal_id, markdown)
+        with open(out / "sources.json", encoding="utf-8") as f:
+            sources = json.load(f)
+        evidence = _read_jsonl(out / "evidence.jsonl")
+        observations = _read_jsonl(out / "observations.jsonl")
     resolution = {}
     if _resolution_path(workspace, universal_id).is_file():
         with open(_resolution_path(workspace, universal_id), encoding="utf-8") as f:
             resolution = json.load(f)
     return {
-        "evidence": _read_jsonl(out / "evidence.jsonl"),
-        "observations": _read_jsonl(out / "observations.jsonl"),
+        "evidence": evidence,
+        "observations": observations,
         "sources": sources,
         "build_log": log,
         "runlog": latest_runlog(workspace, universal_id),

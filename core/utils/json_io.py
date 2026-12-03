@@ -21,11 +21,16 @@ from typing import Any, Union
 
 def write_json_atomic(path: Union[str, Path], data: Any, *, indent: int = 2,
                       ensure_ascii: bool = False) -> None:
+    write_text_atomic(path, json.dumps(data, indent=indent, ensure_ascii=ensure_ascii))
+
+
+def write_text_atomic(path: Union[str, Path], text: str) -> None:
+    """Write text (JSON, JSONL) to path atomically: readers see the old or the new file."""
     path = Path(path)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=indent, ensure_ascii=ensure_ascii)
+            f.write(text)
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, 0o644)  # mkstemp creates 0600; keep the usual file mode

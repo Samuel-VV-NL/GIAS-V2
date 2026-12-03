@@ -5,11 +5,11 @@
 
 A fact keeps one primary topic; its observations add tags by a fixed table,
 never by an LLM. "Introduced to Japan in 1927", filed under pathways, also
-belongs to distribution. Counts use the primary topic only; a chapter shows
-tagged facts as cross-references.
+belongs to distribution. Counts use the primary topic only; a chapter can show
+tagged facts as cross-references once the report reads the memory.
 """
 
-from typing import Dict, List, Tuple
+from typing import Dict, List
 
 KIND_TOPICS = {
     "introduction_event": ("introduction_pathways", "distribution_and_status"),
@@ -33,11 +33,3 @@ def apply_tags(evidence: List[dict], observations: List[dict]) -> None:
                     rec["tags"].append(topic)
     for rec in evidence:
         rec["tags"].sort()
-
-
-def facts_for_topic(evidence: List[dict], topic: str) -> Tuple[List[dict], List[dict]]:
-    """(primary, cross-references) for a chapter: facts filed under the topic, and
-    facts filed elsewhere but tagged with it."""
-    primary = [e for e in evidence if e["topic"] == topic]
-    tagged = [e for e in evidence if e["topic"] != topic and topic in e["tags"]]
-    return primary, tagged

@@ -83,9 +83,9 @@ def _source_record(meta: dict, local_id: str, pdf_dir: Path) -> dict:
 
 def literature_evidence(extracted_dir: Path, categorized_dir: Path, pdf_dir: Path,
                         markdown_by_id: Dict[str, str]) -> Tuple[list, list]:
-    evidence, sources = [], []
+    evidence, sources, ids = [], {}, set()
     if not extracted_dir.is_dir():
-        return evidence, sources
+        return evidence, []
     in_kb = _research_values(categorized_dir)
     sources_meta = {}
     if (extracted_dir / "sources_metadata.json").is_file():
@@ -103,7 +103,11 @@ def literature_evidence(extracted_dir: Path, categorized_dir: Path, pdf_dir: Pat
         src = _source_record(meta, local_id, pdf_dir)
         markdown = markdown_by_id.get(local_id) or None
         src["has_markdown"] = bool(markdown)
-        sources.append(src)
+        # The same paper re-found under a new uuid is the same source (same DOI).
+        src = sources.setdefault(src["source_id"], src)
+        if src["local_id"] != local_id:
+            # Offsets would point into this copy's markdown, which the package does not show.
+            markdown = None
 
         def add(topic: str, field: str, item: dict, status: str, reason: Optional[str]):
             quote = item.get("source_quote") or item.get("candidate_source_quote")
@@ -113,8 +117,12 @@ def literature_evidence(extracted_dir: Path, categorized_dir: Path, pdf_dir: Pat
             locator = f"page {page}" + (f", chars {offsets[0]}-{offsets[1]}" if offsets
                                         else f", quote {short_hash(quote or field)}")
             value = item.get("value")
+            fid = fact_id("literature", src["source_id"], f"{topic}|{locator}")
+            if fid in ids:  # one passage under two field names (or kept and removed)
+                fid = fact_id("literature", src["source_id"], f"{topic}|{locator}|{status}|{field}")
+            ids.add(fid)
             evidence.append({
-                "fact_id": fact_id("literature", src["source_id"], f"{topic}|{locator}"),
+                "fact_id": fid,
                 "source_id": src["source_id"], "source_type": "literature", "db": None,
                 "found_by_names": [], "also_in_sources": [], "locator": locator,
                 "field": field, "field_kind": "content",
@@ -140,7 +148,7 @@ def literature_evidence(extracted_dir: Path, categorized_dir: Path, pdf_dir: Pat
             for field, item in (_read(path).get("removed_fields") or {}).items():
                 if isinstance(item, dict):
                     add(topic, field, item, "removed", item.get("removal_reason") or "unverified")
-    return evidence, sources
+    return evidence, list(sources.values())
 
 
 def passage_occurrences(evidence: List[dict]) -> List[dict]:

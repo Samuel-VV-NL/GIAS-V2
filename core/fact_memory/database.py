@@ -22,7 +22,7 @@ from core.fact_memory.field_kinds import FACT_KINDS, field_kind, is_empty
 from core.fact_memory.ids import database_source_id, fact_id, observation_id
 from core.services.gazetteer import country_iso2, find_places
 
-_MAPPING_FILE = (Path(__file__).resolve().parents[2] / "functionalities" / "data_aggregation"
+MAPPING_FILE = (Path(__file__).resolve().parents[2] / "functionalities" / "data_aggregation"
                  / "tools" / "database_field_mapping.json")
 
 # Native record id per database: the key that identifies the taxon record.
@@ -60,7 +60,7 @@ _DEFAULT_TOPIC = "needs_review"
 
 
 def _load_mapping() -> dict:
-    with open(_MAPPING_FILE, encoding="utf-8") as f:
+    with open(MAPPING_FILE, encoding="utf-8") as f:
         return json.load(f)["databases"]
 
 
