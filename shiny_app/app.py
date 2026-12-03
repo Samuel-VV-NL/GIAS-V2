@@ -52,8 +52,15 @@ from shiny_app.jobs import ACTIVE, JobRunner
 from shiny_app.species_search import species_search_job
 from shiny_app.workspace_state import WorkspaceState
 
-VIEWS = ["Deep research", "Report"]
+VIEWS = ["Deep research"]
 SEARCH = "species_search"
+REPORT = "report"
+REFERENCE_STYLES = {
+    "numbered": "Numbered [1][2] — inline brackets",
+    "apa": "APA 7th (Author, Year)",
+    "harvard": "Harvard (Author Year)",
+    "vancouver_superscript": "Vancouver superscript¹",
+}
 # Categories the Streamlit knowledge base leaves out of the topic grid.
 _NOT_TOPICS = ("taxonomic_identity", "data_metadata", "needs_review")
 
@@ -83,6 +90,46 @@ def _search_and_select(species_name: str, update) -> dict:
     )
     return result
 
+
+def _reports_dir() -> Path:
+    """The current workspace's report folder."""
+    return get_session_cache_subdirectory("shiny_reports")
+
+
+def _build_report(species_name: str, universal_id: str, categories: list[str], reference_style: str, update) -> dict:
+    """Report job: the report pipeline, PDF saved in the workspace.
+
+    The PDF and its build inputs go into workspace state, so a refresh, a second
+    tab or a restart still finds the last report (the Streamlit #94 refresh loss).
+    The pipeline reports progress only at 2 % and 85 %, so a cancel lands just
+    before the PDF render, after the AI narrative calls."""
+    from functionalities.report_generation.pipeline import run_report_generation_pipeline
+
+    update(fraction=0.0, message="Starting…")
+    result = run_report_generation_pipeline(
+        species_name=species_name,
+        universal_id=universal_id,
+        # The AI needs taxonomic context even though it is no topic choice
+        # (same rule as Streamlit's generate_report_content).
+        selected_categories=["taxonomic_identity", *categories],
+        reference_style=reference_style,
+        progress_callback=lambda fraction, message: update(fraction=fraction, message=message),
+    )
+    if not result.get("success"):
+        raise RuntimeError(result.get("error", "Report generation failed"))
+    filename = _UNSAFE_NAME_CHARS.sub("_", result["report_filename"]).strip("._") or "report.pdf"
+    (_reports_dir() / filename).write_bytes(result["pdf_bytes"])
+    report = {
+        "filename": filename,
+        "universal_id": universal_id,
+        "categories": list(categories),
+        "reference_style": reference_style,
+        "categories_included": result.get("categories_included", []),
+    }
+    STATE.update(get_session_id(), report=report)
+    return report
+
+
 app_ui = ui.page_navbar(
     ui.nav_panel(
         "Home",
@@ -106,6 +153,22 @@ app_ui = ui.page_navbar(
     ),
     ui.nav_panel("Knowledge base", ui.output_ui("knowledge_base")),
     *[ui.nav_panel(view, ui.p("Not ported yet.")) for view in VIEWS],
+    ui.nav_panel(
+        "Report",
+        ui.layout_columns(
+            ui.div(
+                ui.output_ui("report_topics"),
+                ui.input_radio_buttons("report_style", "Reference style", choices=REFERENCE_STYLES),
+                ui.div(
+                    ui.input_action_button("report_build", "Build report", class_="btn-primary"),
+                    ui.input_action_button("report_cancel", "Cancel", disabled=True),
+                    class_="d-flex flex-wrap gap-2",
+                ),
+            ),
+            ui.div(ui.output_ui("report_status"), ui.output_ui("report_stale"), ui.output_ui("report_ready")),
+            col_widths=(4, 8),
+        ),
+    ),
     id="view",
     title="GIAS",
 )
@@ -169,6 +232,26 @@ def _store_upload(temp_path: str, filename: str) -> str:
         safe += ".pdf"
     shutil.copyfile(temp_path, _uploads_dir() / safe)
     return safe
+
+
+def _pdf_handler(folder: Path):
+    """Dynamic-route handler serving ?file=<name>.pdf from one workspace folder.
+
+    Only a plain file name inside that folder; ?download=1 asks the browser to save it."""
+
+    def serve(request):
+        name = request.query_params.get("file", "")
+        path = folder / name
+        if Path(name).name != name or not name.endswith(".pdf") or not path.is_file():
+            return PlainTextResponse("Not found", status_code=404)
+        disposition = "attachment" if request.query_params.get("download") else "inline"
+        return FileResponse(path, media_type="application/pdf", filename=name, content_disposition_type=disposition)
+
+    return serve
+
+
+def _pdf_iframe(route: str, name: str):
+    return ui.tags.iframe(src=f"{route}&file={quote(name)}", title=name, style="width:100%;height:80vh;border:0;")
 
 
 def _value_text(value) -> str:
@@ -435,34 +518,116 @@ def server(input, output, session):
         ]
         ui.update_select("pdf_view", choices=run_in_workspace(ws, _uploaded_pdfs), selected=names[-1])
 
-    # Per-session URL that serves this workspace's uploaded PDFs to the iframe.
-    pdf_route = reactive.value(None)
+    # Per-session URLs that serve this workspace's PDFs (uploads, reports).
+    pdf_routes = reactive.value({})
 
     @reactive.effect
-    def _register_pdf_route():
+    def _register_pdf_routes():
         ws = workspace_id()
         req(ws)
-        folder = run_in_workspace(ws, _uploads_dir)
-
-        def serve(request):
-            name = request.query_params.get("file", "")
-            path = folder / name
-            # Only a plain file name inside this workspace's upload folder.
-            if Path(name).name != name or not name.endswith(".pdf") or not path.is_file():
-                return PlainTextResponse("Not found", status_code=404)
-            return FileResponse(path, media_type="application/pdf")
-
-        pdf_route.set(session.dynamic_route("uploaded_pdf", serve))
+        pdf_routes.set({
+            name: session.dynamic_route(f"{name}_pdf", _pdf_handler(run_in_workspace(ws, folder)))
+            for name, folder in (("uploads", _uploads_dir), ("reports", _reports_dir))
+        })
 
     @render.ui
     def pdf_viewer():
-        name, route = input.pdf_view(), pdf_route()
+        name, route = input.pdf_view(), pdf_routes().get("uploads")
         req(name, route)
-        return ui.tags.iframe(src=f"{route}&file={quote(name)}", title=name, style="width:100%;height:80vh;border:0;")
+        return _pdf_iframe(route, name)
 
     @render.ui
     def search_progress():
         return _search_progress_ui(search_job())
+
+    # ── Report ──────────────────────────────────────────────────────────────
+
+    @reactive.calc
+    def report_job():
+        workspace_version()
+        ws = workspace_id()
+        req(ws)
+        return RUNNER.latest(ws, REPORT)
+
+    # The workspace's last built report for the selected species. Deduped like
+    # `selection`, so job progress does not reload the PDF iframe.
+    last_report = reactive.value(None)
+
+    @reactive.effect
+    def _follow_report():
+        report = workspace_state().get("report")
+        last_report.set(report if report and report.get("universal_id") == selection()[0] else None)
+
+    @render.ui
+    async def report_topics():
+        universal_id = selection()[0]
+        if not universal_id:
+            return ui.p("No species loaded yet. Start by searching for a species.")
+        fields = (await kb_data())["fields"]
+        choices = {}
+        for key in _topic_keys(fields):
+            points, sources = count_topic_stats(fields.get(key, {}))
+            choices[key] = f"{humanize_field_name(key)} — {points} facts · {sources} src" if points else f"{humanize_field_name(key)} — no data yet"
+        # Controls stay usable during a build: the job got its inputs when it
+        # started, so changing them cannot restart or break it (Streamlit #102).
+        return ui.input_checkbox_group("report_categories", "Topics in report", choices=choices, selected=list(choices))
+
+    @reactive.effect
+    def _sync_report_buttons():
+        job = report_job()
+        running = job is not None and job.status in ACTIVE
+        ui.update_action_button("report_build", disabled=running)
+        ui.update_action_button("report_cancel", disabled=not running or job.stop.is_set())
+
+    @reactive.effect
+    @reactive.event(input.report_build)
+    def _start_report():
+        universal_id, species_name, _ = selection()
+        req(universal_id)
+        build = partial(_build_report, species_name, universal_id, list(input.report_categories() or ()), input.report_style())
+        try:
+            RUNNER.start(workspace_id(), REPORT, build)
+        except RuntimeError as exc:
+            ui.notification_show(str(exc), type="warning")
+
+    @reactive.effect
+    @reactive.event(input.report_cancel)
+    def _cancel_report():
+        job = report_job()
+        if job is not None and job.status in ACTIVE:
+            RUNNER.cancel(job.id)
+            _bump()
+
+    @render.ui
+    def report_status():
+        job = report_job()
+        if job is not None and job.status in ACTIVE:
+            fraction = job.progress.get("fraction", 0.0)
+            label = "Cancelling… (stops before the PDF render)" if job.stop.is_set() else job.progress.get("message", "Starting…")
+            return ui.div(ui.p(label), ui.tags.progress(value=f"{fraction:.2f}", max="1", style="width:100%;"), class_="mb-3")
+        if job is not None and job.status == "failed":
+            return ui.p(f"Report generation failed: {job.error}", class_="text-danger")
+        if job is not None and job.status == "cancelled":
+            return ui.p("Report build cancelled.")
+        return None
+
+    @render.ui
+    def report_stale():
+        report = last_report()
+        if report and (list(input.report_categories() or ()), input.report_style()) != (report["categories"], report["reference_style"]):
+            return ui.p("Selections changed since this report was built — rebuild to apply.", class_="text-warning")
+        return None
+
+    @render.ui
+    def report_ready():
+        report, route = last_report(), pdf_routes().get("reports")
+        if not (report and route):
+            return ui.p("Tick the topics, choose a reference style and build the report.")
+        return ui.div(
+            ui.p(ui.strong("Report ready"), f" · {len(report['categories_included'])} topic(s) · {REFERENCE_STYLES[report['reference_style']]}"),
+            ui.tags.a("Download PDF", href=f"{route}&file={quote(report['filename'])}&download=1", class_="btn btn-outline-primary mb-2"),
+            _pdf_iframe(route, report["filename"]),
+        )
 
     @render.ui
     async def knowledge_base():
