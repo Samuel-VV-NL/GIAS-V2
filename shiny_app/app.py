@@ -20,12 +20,16 @@ import asyncio
 import base64
 import itertools
 import json
+import re
+import shutil
+import socket
 import uuid
 from functools import partial
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from shiny import App, reactive, render, req, ui
+from starlette.responses import FileResponse, PlainTextResponse
 
 from core.cache_layer.categorized_data_helpers import (
     MAP_HELPER_FIELDS,
@@ -80,7 +84,16 @@ def _search_and_select(species_name: str, update) -> dict:
     return result
 
 app_ui = ui.page_navbar(
-    ui.nav_panel("Home", ui.output_text("workspace_label")),
+    ui.nav_panel(
+        "Home",
+        ui.p(ui.output_text("workspace_label", inline=True)),
+        # Which app copy serves this session: shows nginx's routing by workspace.
+        ui.p(f"Served by {socket.gethostname()}", class_="text-muted"),
+        ui.h5("Upload a PDF", class_="mt-4"),
+        ui.input_file("pdf_upload", "PDF file", accept=[".pdf"]),
+        ui.input_select("pdf_view", "Uploaded PDFs", choices=[]),
+        ui.output_ui("pdf_viewer"),
+    ),
     ui.nav_panel(
         "Search",
         ui.input_text("species", "Species name", placeholder="e.g. Myriophyllum aquaticum"),
@@ -135,6 +148,27 @@ def _map_ui(view):
     if status == "done":
         return ui.p("No distribution data to map.")
     return None  # not started yet; the next pass starts it
+
+
+_UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _uploads_dir() -> Path:
+    """The current workspace's upload folder."""
+    return get_session_cache_subdirectory("uploads")
+
+
+def _uploaded_pdfs() -> list[str]:
+    return sorted(p.name for p in _uploads_dir().glob("*.pdf"))
+
+
+def _store_upload(temp_path: str, filename: str) -> str:
+    """Copy an upload from Shiny's temp file into the workspace (kept on disk, not in memory)."""
+    safe = _UNSAFE_NAME_CHARS.sub("_", Path(filename).name).strip("._") or "upload"
+    if not safe.lower().endswith(".pdf"):
+        safe += ".pdf"
+    shutil.copyfile(temp_path, _uploads_dir() / safe)
+    return safe
 
 
 def _value_text(value) -> str:
@@ -384,6 +418,47 @@ def server(input, output, session):
     def workspace_label():
         req(workspace_id())
         return f"Workspace {workspace_id()}"
+
+    @reactive.effect
+    def _list_uploads():
+        ws = workspace_id()
+        req(ws)
+        ui.update_select("pdf_view", choices=run_in_workspace(ws, _uploaded_pdfs))
+
+    @reactive.effect
+    @reactive.event(input.pdf_upload)
+    async def _save_upload():
+        ws = workspace_id()
+        names = [
+            await asyncio.to_thread(run_in_workspace, ws, _store_upload, f["datapath"], f["name"])
+            for f in input.pdf_upload()
+        ]
+        ui.update_select("pdf_view", choices=run_in_workspace(ws, _uploaded_pdfs), selected=names[-1])
+
+    # Per-session URL that serves this workspace's uploaded PDFs to the iframe.
+    pdf_route = reactive.value(None)
+
+    @reactive.effect
+    def _register_pdf_route():
+        ws = workspace_id()
+        req(ws)
+        folder = run_in_workspace(ws, _uploads_dir)
+
+        def serve(request):
+            name = request.query_params.get("file", "")
+            path = folder / name
+            # Only a plain file name inside this workspace's upload folder.
+            if Path(name).name != name or not name.endswith(".pdf") or not path.is_file():
+                return PlainTextResponse("Not found", status_code=404)
+            return FileResponse(path, media_type="application/pdf")
+
+        pdf_route.set(session.dynamic_route("uploaded_pdf", serve))
+
+    @render.ui
+    def pdf_viewer():
+        name, route = input.pdf_view(), pdf_route()
+        req(name, route)
+        return ui.tags.iframe(src=f"{route}&file={quote(name)}", title=name, style="width:100%;height:80vh;border:0;")
 
     @render.ui
     def search_progress():
