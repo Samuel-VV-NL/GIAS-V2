@@ -20,6 +20,7 @@ import asyncio
 import os
 import base64
 import itertools
+import logging
 import re
 import socket
 import uuid
@@ -93,6 +94,7 @@ RUNNER = JobRunner(max_workers=8, per_workspace=4, grace_seconds=600, describe=_
 # One subscription per session covers jobs and state: the store announces
 # changes through the runner.
 STATE = WorkspaceState(on_change=RUNNER.notify)
+logger = logging.getLogger(__name__)
 # The Streamlit workspace snapshot file, shared by both apps: research_state
 # is read and written by the Shiny app; routing is only read, to open a
 # workspace that was started in Streamlit.
@@ -1374,10 +1376,12 @@ def server(input, output, session):
 
     @render.ui
     async def kb_insights():
+        req(selection()[0])
         try:
             data = await insights_data()
-        except Exception as exc:  # the knowledge base above stays usable
-            return ui.p(f"Insights could not be built: {exc}", class_="text-warning small")
+        except Exception:  # the knowledge base above stays usable; details go to the log
+            logger.exception("Insights could not be built")
+            return ui.p("Insights could not be built for this species.", class_="text-warning small")
         return insights.insights_ui(data, insights.package_ui(ui.output_ui("evidence_package_action")))
 
     @render.ui
@@ -1396,9 +1400,15 @@ def server(input, output, session):
         try:
             name = await asyncio.to_thread(run_in_workspace, ws, _build_evidence_package, universal_id,
                                            report["filename"] if report else None, input.evidence_full_text())
-            evidence_package.set((name, False, None))
-        except Exception as exc:
-            evidence_package.set((None, False, f"Could not build the package: {exc}"))
+        except Exception:
+            logger.exception("Evidence package failed")
+            name, error = None, "Could not build the package."
+        else:
+            error = None
+        # The user may have opened another species while it built: keep that one's state.
+        with reactive.isolate():
+            if selection()[0] == universal_id:
+                evidence_package.set((name, False, error))
 
 _ROOT = Path(__file__).resolve().parent.parent
 app = App(

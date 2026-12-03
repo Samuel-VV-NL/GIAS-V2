@@ -22,7 +22,7 @@ def facts(memory: dict) -> List[dict]:
     return [e for e in memory["evidence"] if e["status"] == "kept" and e["field_kind"] in FACT_KINDS]
 
 
-def _source_labels(memory: dict) -> Dict[str, str]:
+def source_labels(memory: dict) -> Dict[str, str]:
     labels = {}
     for s in memory["sources"]:
         if s["source_type"] == "database":
@@ -77,7 +77,7 @@ def synonym_grid(memory: dict) -> dict:
         if name and name.lower() not in seen:
             names.append(name)
             seen.add(name.lower())
-    status = {(r["name"], r["db"]): r["status"] for r in memory["runlog"]}
+    status = {(r["name"].lower(), r["db"]): r["status"] for r in memory["runlog"]}
     n_facts, only = Counter(), Counter()
     for e in facts(memory):
         if e["source_type"] == "database":
@@ -91,7 +91,7 @@ def synonym_grid(memory: dict) -> dict:
     for name in names:
         cells = []
         for db in dbs:
-            st = status.get((name, db)) or ("data" if (name.lower(), db) in found else "not logged")
+            st = status.get((name.lower(), db)) or ("data" if (name.lower(), db) in found else "not logged")
             cells.append({"db": db, "status": st, "facts": n_facts[(name.lower(), db)],
                           "only_this_name": only[(name.lower(), db)]})
         rows.append({"name": name, "cells": cells})
@@ -128,7 +128,7 @@ def evidence_map(memory: dict) -> List[dict]:
 
 def introductions(memory: dict) -> List[dict]:
     """Introduction events with a year, oldest first (AquaNIS, EASIN)."""
-    labels = _source_labels(memory)
+    labels = source_labels(memory)
     rows = []
     for o in memory["observations"]:
         s = o["slots"]
@@ -149,7 +149,7 @@ def impacts(memory: dict) -> List[dict]:
 def pathways(memory: dict) -> List[dict]:
     """Pathway categories with how many records name each, and from which databases."""
     counts = defaultdict(lambda: {"n": 0, "sources": set()})
-    labels = _source_labels(memory)
+    labels = source_labels(memory)
     for o in memory["observations"]:
         if o["kind"] == "pathway":
             key = (o["slots"].get("category"), o["slots"].get("subcategory"))
@@ -166,7 +166,7 @@ def provenance(memory: dict) -> dict:
     - sections resting on a single source;
     - facts that never reach the report (removed passages, dropped records).
     """
-    labels = _source_labels(memory)
+    labels = source_labels(memory)
     table = defaultdict(Counter)
     for e in facts(memory):
         if e["topic"] not in NOT_CHAPTERS:

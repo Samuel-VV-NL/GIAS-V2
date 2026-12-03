@@ -31,14 +31,16 @@ import csv
 import html
 import io
 import json
+import os
 import re
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.store import load_memory, paper_markdown
-from core.fact_memory.views import key_numbers
+from core.fact_memory.views import key_numbers, source_labels
 
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -144,7 +146,7 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
 def _index(memory: dict, links: Dict[str, str], has_report: bool) -> str:
     numbers = key_numbers(memory)
     species = memory["build_log"].get("species_name") or memory["build_log"]["universal_id"]
-    labels = {s["source_id"]: s.get("label") or s["source_id"] for s in memory["sources"]}
+    labels = source_labels(memory)
     rows = []
     for e in memory["evidence"]:
         if e["field_kind"] not in FACT_KINDS:
@@ -202,7 +204,9 @@ def build_package(workspace: Path, universal_id: str, out_path: Path,
     markdown = paper_markdown(workspace)
     links: Dict[str, str] = {}
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out_path.with_suffix(".zip.tmp")
+    # A unique temp file: two tabs building the same package never write one file.
+    fd, tmp = tempfile.mkstemp(dir=out_path.parent, prefix=f".{out_path.name}.", suffix=".tmp")
+    os.close(fd)
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
         raw_dir = workspace / "raw_api_data" / universal_id
         for src in memory["sources"]:
@@ -236,5 +240,6 @@ def build_package(workspace: Path, universal_id: str, out_path: Path,
             z.write(report_pdf, "report.pdf")
         z.writestr("README.txt", _README.format(
             full_text_note=" (this package: full text of every paper, by the user's choice)" if full_text else ""))
-    tmp.replace(out_path)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, out_path)
     return out_path
