@@ -10,6 +10,7 @@ Preserves original API data structure before flattening and SQL processing.
 import json
 import os
 import glob
+import threading
 from datetime import datetime
 from typing import Dict, Any, Optional, List
 from core.utils.json_io import write_json_atomic
@@ -297,6 +298,29 @@ class RawDataStore:
                     files_by_source[source] = source_files
 
         return files_by_source
+
+    # Parallel _run_one threads append to the same file; the lock keeps lines whole.
+    _runlog_lock = threading.Lock()
+
+    def _runlog_path(self, universal_id: str) -> str:
+        # A plain file next to the source dirs: every reader of this folder either
+        # filters on isdir() or globs *.json, so a .jsonl file is invisible to them.
+        return os.path.join(self.cache_dir, universal_id, "_runlog.jsonl")
+
+    def append_runlog(self, entry: Dict[str, Any]) -> None:
+        """Append one (name, database) run record to raw_api_data/{universal_id}/_runlog.jsonl."""
+        path = self._runlog_path(self.universal_id)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with self._runlog_lock, open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    def load_runlog(self, universal_id: str) -> List[Dict[str, Any]]:
+        """Return all run records for a universal ID (oldest first); [] if none were logged."""
+        path = self._runlog_path(universal_id)
+        if not os.path.exists(path):
+            return []
+        with open(path, "r", encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
 
 
 # ============================================================================

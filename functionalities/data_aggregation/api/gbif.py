@@ -11,7 +11,6 @@ from the GBIF API. Wrapped for Haystack integration.
 import requests
 from core.utils.http_client import http_get
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextvars import copy_context
 from typing import Dict, List, Any, Optional
 from haystack.tools import Tool
 import json
@@ -20,6 +19,7 @@ import sys
 from core.services.locality_blob_splitter import split_locality_blob
 from core.utils.species_name_utils import get_binomial_name, get_author_string
 from core.utils.config_loader import get_contact_email
+from core.utils.subrequest_failures import record_failure, submit_in_context
 
 # ============================================================================
 # GBIF API CONFIGURATION
@@ -53,6 +53,7 @@ def _get_gbif_species_match(species_name: str) -> Optional[Dict[str, Any]]:
 
     except requests.exceptions.RequestException as e:
         print(f"Error matching species '{species_name}': {e}")
+        record_failure("match")
         return None
 
 # ============================================================================
@@ -99,6 +100,7 @@ def get_species_distributions(usage_key: int) -> list:
 
         return distributions
     except requests.exceptions.RequestException:
+        record_failure("distributions")
         return []
 
 def get_habitat_from_profiles(usage_key: int) -> str:
@@ -126,6 +128,7 @@ def get_habitat_from_profiles(usage_key: int) -> str:
         return ", ".join(sorted(list(unique_habitats)))
 
     except requests.exceptions.RequestException:
+        record_failure("habitat")
         return "Could not fetch habitat details."
 
 def get_species_synonyms(usage_key: int) -> list:
@@ -139,6 +142,7 @@ def get_species_synonyms(usage_key: int) -> list:
         return [s.get("scientificName") for s in synonyms_data if s.get("scientificName")]
     
     except requests.exceptions.RequestException:
+        record_failure("synonyms")
         return []
 
 def get_vernacular_names(usage_key: int) -> list:
@@ -159,6 +163,7 @@ def get_vernacular_names(usage_key: int) -> list:
         return names_list
     
     except requests.exceptions.RequestException:
+        record_failure("vernacular_names")
         return []
 
 def get_occurrence_sample(usage_key: int, limit: int = 50) -> list:
@@ -217,6 +222,7 @@ def get_occurrence_sample(usage_key: int, limit: int = 50) -> list:
         return occurrences
 
     except requests.exceptions.RequestException:
+        record_failure("occurrence_sample")
         return []
 
 def get_species_descriptions(usage_key: int) -> list:
@@ -240,6 +246,7 @@ def get_species_descriptions(usage_key: int) -> list:
         return descriptions
 
     except requests.exceptions.RequestException:
+        record_failure("descriptions")
         return []
 
 def get_species_media(usage_key: int) -> list:
@@ -268,6 +275,7 @@ def get_species_media(usage_key: int) -> list:
         return media
 
     except requests.exceptions.RequestException:
+        record_failure("media")
         return []
 
 def get_species_references(usage_key: int) -> list:
@@ -291,6 +299,7 @@ def get_species_references(usage_key: int) -> list:
         return references
 
     except requests.exceptions.RequestException:
+        record_failure("references")
         return []
 
 def get_type_specimens(usage_key: int) -> list:
@@ -316,6 +325,7 @@ def get_type_specimens(usage_key: int) -> list:
         return specimens
 
     except requests.exceptions.RequestException:
+        record_failure("type_specimens")
         return []
 
 def get_species_children(usage_key: int) -> list:
@@ -340,6 +350,7 @@ def get_species_children(usage_key: int) -> list:
         return children
 
     except requests.exceptions.RequestException:
+        record_failure("children_taxa")
         return []
 
 # ============================================================================
@@ -378,10 +389,10 @@ def get_core_species_data(species_name: str) -> Dict[str, Any]:
     }
 
     results = {}
-    # copy_context: workers keep the job's workspace and run id (#125).
+    # submit_in_context: workers keep the job's workspace, run id (#125) and failure scope.
     with ThreadPoolExecutor(max_workers=6) as executor:
         future_to_key = {
-            executor.submit(copy_context().run, fn, arg): key
+            submit_in_context(executor, fn, arg): key
             for key, (fn, arg) in fetch_tasks.items()
         }
         for future in as_completed(future_to_key):
@@ -389,6 +400,7 @@ def get_core_species_data(species_name: str) -> Dict[str, Any]:
             try:
                 results[key] = future.result()
             except Exception:
+                record_failure(key)
                 results[key] = [] if key != 'habitat' else "Could not fetch habitat details."
 
     return {

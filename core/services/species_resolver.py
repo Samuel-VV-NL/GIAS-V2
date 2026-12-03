@@ -28,7 +28,8 @@ Usage:
     #   "gbif_key": 2227868,
     #   "confidence": "high",
     #   "original_input": "Red Swamp Crayfish",
-    #   "synonym_sources_failed": []
+    #   "synonym_sources_failed": [],
+    #   "synonym_origin": {"Cambarus clarkii": ["GBIF", "WoRMS"], "Astacus clarkii": ["GBIF"]}
     # }
 """
 
@@ -61,6 +62,7 @@ def resolve_species(
             - gbif_key: GBIF usageKey integer
             - confidence: "high", "medium", or "low"
             - original_input: The raw user input
+            - synonym_origin: {name: [sources]} — which of GBIF/WoRMS reported each synonym
             - synonym_sources_failed: list of sources whose synonym fetch errored
               (empty = synonym_list is complete; non-empty = it may be incomplete)
     """
@@ -113,11 +115,13 @@ def _build_resolution(user_input: str) -> Dict[str, Any]:
     print(f"  GBIF key: {gbif_key}")
 
     # Step 3: Fetch synonyms from GBIF and WoRMS
-    raw_synonyms, sources_failed = _fetch_db_synonyms(corrected_name, gbif_key, get_gbif_synonyms)
+    raw_by_source, sources_failed = _fetch_db_synonyms(corrected_name, gbif_key, get_gbif_synonyms)
+    raw_synonyms = [name for names in raw_by_source.values() for name in names]
+
+    from functionalities.data_aggregation.agents.synonym_cleaner_agent import SynonymCleanerAgent
 
     # Step 4: Clean synonyms — strip author strings and discard non-latin-binomial entries
     if raw_synonyms:
-        from functionalities.data_aggregation.agents.synonym_cleaner_agent import SynonymCleanerAgent
         print(f"  Cleaning {len(raw_synonyms)} raw synonyms...")
         cleaned_synonyms = SynonymCleanerAgent().run(raw_synonyms=raw_synonyms)["cleaned_synonyms"]
     else:
@@ -133,6 +137,15 @@ def _build_resolution(user_input: str) -> Dict[str, Any]:
             synonym_list.append(syn)
 
     print(f"  Final synonym list ({len(synonym_list)} names): {synonym_list}")
+    # Which database(s) reported each name, keyed by the cleaned name as it appears in
+    # synonym_list (cleaning strips authors, so match on the cleaned form).
+    synonym_origin: Dict[str, List[str]] = {}
+    for source, names in raw_by_source.items():
+        for raw in names:
+            cleaned = SynonymCleanerAgent._clean_one(raw)
+            if cleaned and source not in synonym_origin.setdefault(cleaned, []):
+                synonym_origin[cleaned].append(source)
+
     if sources_failed:
         print(f"  ⚠ Synonym list may be incomplete — fetch failed for: {sources_failed}")
 
@@ -142,6 +155,7 @@ def _build_resolution(user_input: str) -> Dict[str, Any]:
         "gbif_key": gbif_key,
         "confidence": confidence,
         "original_input": user_input,
+        "synonym_origin": synonym_origin,
         # Sources whose synonym fetch raised an error (network/API failure). Empty list
         # means every source was reached — so an empty synonym_list is then a genuine
         # "this species has no synonyms", not a silent outage. Non-empty means the
@@ -165,13 +179,14 @@ def _fetch_db_synonyms(corrected_name: str, gbif_key: int, get_gbif_synonyms) ->
 
     Returns:
         Tuple of:
-        - raw_synonyms: combined raw synonym strings from both sources (may contain authors)
+        - raw_by_source: {"GBIF": [...], "WoRMS": [...]} raw synonym strings (may contain authors);
+          a source with no synonyms is absent
         - sources_failed: list of "<Source>: <error>" strings for sources whose fetch
           raised. Empty when every source was reached successfully.
     """
     from functionalities.data_aggregation.api.wrims import get_aphia_id, get_species_synonyms as get_worms_synonyms
 
-    raw_synonyms = []
+    raw_by_source: Dict[str, List[str]] = {}
     sources_failed = []
 
     # GBIF synonyms
@@ -179,7 +194,7 @@ def _fetch_db_synonyms(corrected_name: str, gbif_key: int, get_gbif_synonyms) ->
         gbif_synonyms = get_gbif_synonyms(gbif_key)
         if gbif_synonyms:
             print(f"  GBIF: {len(gbif_synonyms)} synonyms")
-            raw_synonyms.extend(gbif_synonyms)
+            raw_by_source["GBIF"] = list(gbif_synonyms)
         else:
             print("  GBIF: no synonyms returned")
     except Exception as e:
@@ -199,7 +214,7 @@ def _fetch_db_synonyms(corrected_name: str, gbif_key: int, get_gbif_synonyms) ->
             ]
             if worms_synonyms:
                 print(f"  WoRMS: {len(worms_synonyms)} synonyms")
-                raw_synonyms.extend(worms_synonyms)
+                raw_by_source["WoRMS"] = worms_synonyms
             else:
                 print("  WoRMS: no synonyms returned")
         else:
@@ -209,4 +224,4 @@ def _fetch_db_synonyms(corrected_name: str, gbif_key: int, get_gbif_synonyms) ->
         print(f"  ⚠ WoRMS synonym fetch failed: {e}")
         sources_failed.append(f"WoRMS: {e}")
 
-    return raw_synonyms, sources_failed
+    return raw_by_source, sources_failed

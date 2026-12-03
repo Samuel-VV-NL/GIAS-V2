@@ -8,6 +8,8 @@ A Haystack Pipeline for extracting species information from multiple databases.
 
 import json
 import logging
+import time
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import copy_context
 from typing import Dict, Any, Optional
@@ -30,6 +32,7 @@ from core.services.species_resolver import resolve_species
 from core.utils.universal_identifier import generate_cache_id
 from core.cache_layer.raw_data_store import RawDataStore
 from core.utils.config_loader import get_api_key
+from core.utils.subrequest_failures import collect
 
 # Import Streamlit for caching (if available)
 try:
@@ -88,14 +91,38 @@ class ParallelAPIComponent:
         self.db_progress_callback = None
 
     def _run_one(self, name: str, comp, species_name: str) -> str:
-        """Run a single DB component, return its mapped bar status."""
-        try:
-            result = comp.run(species_name=species_name, raw_store=self.raw_store)
-            cache_status = result.get("cache_status", "error")
-        except Exception as e:
-            print(f"Error in {name} parallel run: {str(e)}")
-            cache_status = "error"
-        return _DB_STATUS_MAP.get(cache_status, "fail")
+        """Run a single DB component, log the outcome, return its mapped bar status."""
+        started = time.monotonic()
+        error = None
+        with collect() as failed_subrequests:
+            try:
+                result = comp.run(species_name=species_name, raw_store=self.raw_store)
+                cache_status = result.get("cache_status", "error")
+            except Exception as e:
+                print(f"Error in {name} parallel run: {str(e)}")
+                cache_status = "error"
+                error = str(e)
+        status = _DB_STATUS_MAP.get(cache_status, "fail")
+        self._log_run(name, species_name, status, started, error, failed_subrequests)
+        return status
+
+    def _log_run(self, db: str, species_name: str, status: str, started: float,
+                 error: Optional[str], failed_subrequests: list) -> None:
+        """Append one line to the run log so "no data" can be told apart from "endpoint failed"."""
+        n_records = 0
+        if status == "found":
+            data = self.raw_store.load_raw_data(species_name, db) or {}
+            n_records = sum(len(v) for v in data.values() if isinstance(v, list))
+        self.raw_store.append_runlog({
+            "name": species_name,
+            "db": db,
+            "status": {"found": "data", "no_data": "no_data", "fail": "error"}[status],
+            "n_records": n_records,
+            "elapsed_s": round(time.monotonic() - started, 2),
+            "error": error,
+            "failed_subrequests": failed_subrequests,
+            "ts": datetime.now().isoformat(),
+        })
 
     @component.output_types(species_name=str, ready=bool)
     def run(self, species_name: str) -> Dict[str, Any]:
