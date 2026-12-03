@@ -29,7 +29,7 @@ from shiny_app.jobs import JobCancelled
 
 _API_LABELS = {
     "semantic_scholar": "Semantic Scholar", "openalex": "OpenAlex", "europe_pmc": "Europe PMC",
-    "doaj": "DOAJ", "google_scholar": "Google Scholar", "tavily": "Tavily",
+    "doaj": "DOAJ", "google_scholar": "Google Scholar", "tavily": "Web search",
 }
 
 

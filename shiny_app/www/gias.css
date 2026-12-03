@@ -223,8 +223,8 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 
 /* Sidebar scrolls on its own, beside the page (phones keep bslib's overlay). */
 @media (min-width: 576px){
-  .bslib-page-sidebar .bslib-sidebar-layout > .sidebar{ position:sticky; top:0; height:100vh; max-height:100vh; align-self:start; }
-  .bslib-page-sidebar .bslib-sidebar-layout > .sidebar > .sidebar-content{ overflow-y:auto; height:100%; scrollbar-width:thin; }
+  .bslib-sidebar-layout > .sidebar.gias-rail{ position:sticky; top:0; height:100vh; max-height:100vh; align-self:start; }
+  .bslib-sidebar-layout > .sidebar.gias-rail > .sidebar-content{ overflow-y:auto; height:100%; scrollbar-width:thin; }
 }
 
 /* Search: query and resolved name at one size. */
@@ -232,3 +232,43 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-query{ color:var(--slate); }
 .gias-arrow{ color:var(--cyan-600); }
 .gias-resolved{ color:var(--ink); font-weight:500; overflow-wrap:anywhere; }
+
+/* ============ NATIVE SHINY REDESIGN ============ */
+.gias-help{ color:var(--cyan-600); cursor:help; font-size:.85em; }
+.gias-identity .gias-species-photo{ width:100%; max-height:420px; aspect-ratio:4/3; object-fit:cover; border-radius:10px; }
+.gias-rank-grid{ display:grid; grid-template-columns:auto 1fr; column-gap:1.25rem; row-gap:.35rem; align-items:baseline; }
+.gias-rank-grid .gias-eyebrow-sm{ grid-column:1 / -1; }
+.gias-rank-row{ display:contents; }
+.gias-rank-label{ color:var(--slate); font-size:.9rem; }
+.gias-conflict-badge{
+  display:inline-block; font-size:.72rem; color:#8a5a00; background:var(--gold-soft);
+  border:1px solid #f0d49a; border-radius:20px; padding:0 .45rem; cursor:help;
+}
+.gias-map{ width:100%; height:auto; }
+.gias-topic-tile .value-box-value{ color:var(--ocean-900); }
+.gias-topic-tile.is-empty .value-box-value{ color:var(--slate-2); }
+.gias-topic-tile .value-box-value{ font-size:2.2rem; font-weight:600; line-height:1.1; }
+#distribution_map{ margin-top:1.5rem; }
+.gias-research-sidebar{ background:var(--surface); border:1px solid var(--line); border-radius:11px; }
+.gias-side-title{ font-weight:600; color:var(--ink); margin-top:.25rem; }
+/* Topics in the narrow research sidebar: one column. */
+.gias-research-sidebar #research_topics .shiny-options-group,
+.gias-research-sidebar .gias-topic-grid{ grid-template-columns:1fr; }
+.gias-study-card{ min-height:420px; }
+.gias-report-preview{ min-height:70vh; }
+.gias-report-preview iframe{ height:75vh !important; }
+.bslib-full-screen .gias-report-preview iframe, .bslib-full-screen iframe{ height:calc(100vh - 160px) !important; }
+.gias-db-tile .value-box-value{ font-size:1.05rem; font-weight:600; }
+.gias-thin-progress{ height:.35rem; margin-top:.35rem; }
+.gias-db-tile.is-found{ background:var(--kelp-soft) !important; border-color:#8ecfc5 !important; }
+.gias-db-tile.is-found .value-box-value{ color:#1a6b5e; }
+.gias-db-tile.is-nodata{ background:var(--paper) !important; }
+.gias-db-tile.is-nodata .value-box-value{ color:var(--slate); }
+.gias-db-tile.is-failed{ background:var(--coral-soft) !important; }
+.gias-db-tile.is-failed .value-box-value{ color:#a2342c; }
+/* Phones: two topic tiles per row instead of one tall column. */
+@media (max-width: 575.98px){
+  .gias-topic-wrap{ grid-template-columns:repeat(2, minmax(0, 1fr)) !important; gap:.5rem !important; }
+  .gias-topic-tile .value-box-area{ padding:.75rem !important; }
+  .gias-topic-tile .value-box-value{ font-size:1.6rem; }
+}

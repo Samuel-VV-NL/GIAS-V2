@@ -82,6 +82,11 @@ class JobRunner:
         if job is not None:
             job.stop.set()
 
+    def recent(self, workspace_id: str) -> list[Job]:
+        """Light snapshots (status, result, error; no progress) of the workspace's jobs."""
+        with self._lock:
+            return [replace(j, progress={}) for j in self._jobs.values() if j.workspace_id == workspace_id]
+
     def latest(self, workspace_id: str, kind: str) -> Job | None:
         """Snapshot of the newest job of this kind in the workspace."""
         with self._lock:

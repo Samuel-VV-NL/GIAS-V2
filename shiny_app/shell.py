@@ -59,6 +59,15 @@ def step_icon(key: str, stroke: str, size: int = 22):
     return ui.HTML(_svg_wrap(STEP_ICONS.get(key, ""), stroke=stroke, size=size))
 
 
+def help_icon(text: str, placement: str = "auto"):
+    """A small ⓘ with the explanation in a tooltip (Streamlit's help= texts)."""
+    return ui.tooltip(ui.span("ⓘ", class_="gias-help", tabindex="0", aria_label="Help"), text, placement=placement)
+
+
+def with_help(label, text: str):
+    return ui.span(label, " ", help_icon(text))
+
+
 def set_input_js(input_id: str, value) -> str:
     """onclick JS that sends `value` (JSON-able; our own values only) to input_id as an event."""
     return f"Shiny.setInputValue({json.dumps(input_id)}, {json.dumps(value)}, {{priority: 'event'}})"

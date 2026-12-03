@@ -116,6 +116,26 @@ def _search_and_select(species_name: str, update) -> dict:
     return result
 
 
+def _job_notice(job) -> tuple[str | None, str]:
+    """(message, notification type) for a finished job; None for quiet kinds."""
+    kind = job.kind.split(":")[0]
+    if job.status == "failed":
+        quiet = kind in ("distribution_map", "fetch_pdf")  # their panels show the error
+        return (None if quiet else f"{kind.replace('_', ' ').capitalize()} failed: {job.error}", "error")
+    if job.status == "cancelled":
+        return (None if kind == "distribution_map" else "Stopped.", "message")
+    result = job.result or {}
+    return {
+        "species_search": (f"Search finished: {result.get('corrected_name', '')}", "message"),
+        "research_round": (f"Research complete: {result.get('new', 0)} new source(s).", "message"),
+        "find_more": (f"Found {result.get('new', 0)} more source(s).", "message"),
+        "analyze": ("Analysis finished — pick the topics to extract.", "message"),
+        "extract": ("Extraction finished — review the facts, then merge.", "message"),
+        "merge": (f"Merged {result.get('added', 0)} facts into the knowledge base.", "message"),
+        "report": ("Report ready.", "message"),
+    }.get(kind, (None, "message"))
+
+
 def _merge_with_key(key: str, universal_id: str, update) -> dict:
     """Merge job; records which source it merges so only that source's panel shows it."""
     update(key=key)
@@ -196,74 +216,74 @@ app_ui = ui.page_sidebar(
             ui.nav_panel(
                 "Deep research",
                 ui.output_ui("research_header"),
-                ui.accordion(
-                    ui.accordion_panel("What does Deep Research do?", ui.markdown(research.ABOUT_DEEP_RESEARCH)),
-                    open=False,
-                ),
-                ui.h4("1 · Topics", class_="gias-section-title"),
-                ui.output_ui("research_topics_ui"),
-                ui.accordion(
-                    ui.accordion_panel(
-                        "BETA · Custom topic — last resort",
-                        ui.p("Experimental. Extraction quality for custom topics is not guaranteed. "
-                             "Prefer the predefined topics above where possible.", class_="small text-warning"),
-                        ui.output_ui("custom_topic_ui"),
+                ui.layout_sidebar(
+                    ui.sidebar(
+                        ui.div("1 · Topics", class_="gias-side-title"),
+                        ui.output_ui("research_topics_ui"),
+                        ui.accordion(
+                            ui.accordion_panel(
+                                "BETA · Custom topic",
+                                ui.p("Last resort: extraction quality for custom topics is not guaranteed. "
+                                     "Prefer the predefined topics where possible.", class_="small text-warning"),
+                                ui.output_ui("custom_topic_ui"),
+                            ),
+                            open=False, class_="gias-beta",
+                        ),
+                        ui.div("2 · Filters", class_="gias-side-title"),
+                        research.filters_ui(),
+                        ui.div(
+                            ui.input_action_button("research_run", "Run Research", class_="btn-primary flex-grow-1"),
+                            ui.input_action_button("research_stop", "Stop", disabled=True),
+                            class_="d-flex gap-2",
+                        ),
+                        ui.p("Finds sources for the ticked topics. For topics already researched, use Find more sources.",
+                             class_="gias-muted small mb-1"),
+                        ui.output_ui("research_round_status"),
+                        ui.popover(
+                            ui.tags.button("Source finding hit errors? Reset", type="button", class_="btn btn-link btn-sm p-0 text-start"),
+                            ui.p("Only use this if source finding hit errors (e.g. ran out of API credits). It re-searches your "
+                                 "researched topics from scratch and adds any new results.", class_="small"),
+                            ui.input_action_button("research_reset", "Reset & retry search", class_="btn-outline-secondary btn-sm"),
+                            title="Reset & retry",
+                        ),
+                        width=340, open="desktop", gap="0.75rem", class_="gias-research-sidebar",
                     ),
-                    open=False,
-                    class_="my-2 gias-beta",
-                ),
-                ui.h4("2 · Filters", class_="gias-section-title"),
-                research.filters_ui(),
-                ui.div(
-                    ui.input_action_button("research_run", "Run Research", class_="btn-primary"),
-                    ui.input_action_button("research_stop", "Stop", disabled=True),
-                    class_="d-flex flex-wrap gap-2 my-2",
-                ),
-                ui.p("Select topics above and click Run Research to find an initial set of sources. "
-                     "To keep digging on topics you've already researched, use Find more sources below.",
-                     class_="gias-muted small"),
-                ui.output_ui("research_round_status"),
-                ui.accordion(
-                    ui.accordion_panel(
-                        "Source-finding ran into errors? Reset here",
-                        ui.p("Only use this if source-finding hit errors (e.g. ran out of API credits). "
-                             "Re-searches your already-searched topics from scratch and adds any new results.",
-                             class_="small"),
-                        ui.input_action_button("research_reset", "Reset & retry search", class_="btn-outline-secondary btn-sm"),
-                    ),
-                    open=False,
-                    class_="my-2",
-                ),
-                ui.h4("3 · Sources found", class_="gias-section-title"),
-                ui.accordion(
-                    ui.accordion_panel("How does source extraction work?", ui.markdown(research.ABOUT_EXTRACTION)),
-                    open=False,
-                    class_="mb-2",
-                ),
-                ui.layout_columns(
                     ui.div(
                         ui.div(
-                            ui.popover(
-                                ui.input_action_button("add_pdf_open", "+ Add PDF", class_="btn-outline-primary btn-sm w-100"),
-                                ui.p("Upload PDFs from trusted sources. Topics are detected after you analyze them.", class_="small"),
-                                ui.input_file("manual_pdfs", None, accept=[".pdf"], multiple=True),
-                                title="Add papers",
-                            ),
-                            ui.popover(
-                                ui.input_action_button("filter_open", "Filter", class_="btn-outline-secondary btn-sm w-100"),
-                                ui.output_ui("research_filter_ui"),
-                                title="Filter sources",
-                            ),
-                            class_="d-grid gap-2 mb-2", style="grid-template-columns:1fr 1fr;",
+                            ui.h4("3 · Sources found", class_="mb-0"),
+                            ui.popover(ui.tags.button("How does source extraction work?", type="button", class_="btn btn-link btn-sm"),
+                                       ui.markdown(research.ABOUT_EXTRACTION), placement="bottom"),
+                            class_="d-flex flex-wrap align-items-center gap-2 mb-2",
                         ),
-                        ui.input_switch("research_show_low", "Show low-relevance sources"),
-                        ui.output_ui("research_sources_ui"),
-                        ui.input_action_button("find_more", "Find more sources on the previously selected topics",
-                                               class_="btn-outline-secondary btn-sm w-100 mt-2"),
-                        ui.output_ui("find_more_status"),
+                        ui.layout_columns(
+                            ui.div(
+                                ui.div(
+                                    ui.popover(
+                                        ui.input_action_button("add_pdf_open", "+ Add PDF", class_="btn-outline-primary btn-sm w-100"),
+                                        ui.p("Upload PDFs from trusted sources. Topics are detected after you analyze them.", class_="small"),
+                                        ui.input_file("manual_pdfs", None, accept=[".pdf"], multiple=True),
+                                        title="Add papers",
+                                    ),
+                                    ui.popover(
+                                        ui.input_action_button("filter_open", "Filter", class_="btn-outline-secondary btn-sm w-100"),
+                                        ui.output_ui("research_filter_ui"),
+                                        title="Filter sources",
+                                    ),
+                                    class_="d-grid gap-2 mb-2", style="grid-template-columns:1fr 1fr;",
+                                ),
+                                ui.input_switch("research_show_low", shell.with_help(
+                                    "Show low-relevance sources",
+                                    "GIAS's relevance check found these papers mostly unrelated to the species or topic.")),
+                                ui.output_ui("research_sources_ui"),
+                                ui.input_action_button("find_more", "Find more sources on the researched topics",
+                                                       class_="btn-outline-secondary btn-sm w-100 mt-2"),
+                                ui.output_ui("find_more_status"),
+                            ),
+                            ui.card(ui.output_ui("study_panel"), full_screen=True, class_="gias-study-card"),
+                            col_widths={"sm": (12, 12), "lg": (5, 7)},
+                        ),
                     ),
-                    ui.card(ui.output_ui("study_panel")),
-                    col_widths={"sm": (12, 12), "lg": (4, 8)},
+                    fillable=False, border=False, bg="transparent",
                 ),
                 value="research",
             ),
@@ -273,31 +293,29 @@ app_ui = ui.page_sidebar(
                 ui.p(ui.tags.a("← Knowledge base", href="#", onclick=shell.set_input_js("nav_to", "knowledge_base") + "; return false;"),
                      " — to inspect data extracted during Deep Research, open the Knowledge base.", class_="gias-muted"),
                 ui.output_ui("report_merge_banner"),
-                ui.accordion(
-                    ui.accordion_panel("What can you do on this page?", ui.markdown(REPORT_HELP)),
-                    open=False, class_="mb-3",
-                ),
-                ui.layout_columns(
-                    ui.div(
-                        ui.card(ui.card_header("1 · Topics in report"), ui.output_ui("report_topics"), class_="gias-card-paper"),
-                        ui.card(
-                            ui.card_header("2 · Reference style"),
-                            ui.input_radio_buttons("report_style", None, choices=REFERENCE_STYLES),
-                            class_="gias-card-paper",
-                        ),
-                    ),
-                    ui.card(
-                        ui.card_header("Preview & generate"),
+                ui.popover(ui.tags.button("What can you do on this page?", type="button", class_="btn btn-link btn-sm p-0 mb-3"),
+                           ui.markdown(REPORT_HELP), placement="bottom"),
+                ui.layout_sidebar(
+                    ui.sidebar(
+                        ui.div("1 · Topics in report", class_="gias-side-title"),
+                        ui.output_ui("report_topics"),
+                        ui.div("2 · Reference style", class_="gias-side-title"),
+                        ui.input_radio_buttons("report_style", None, choices=REFERENCE_STYLES),
                         ui.div(
-                            ui.input_action_button("report_build", "Build report", class_="btn-primary"),
+                            ui.input_action_button("report_build", "Build report", class_="btn-primary flex-grow-1"),
                             ui.input_action_button("report_cancel", "Cancel", disabled=True),
-                            class_="d-flex flex-wrap gap-2",
+                            class_="d-flex gap-2",
                         ),
                         ui.output_ui("report_status"),
                         ui.output_ui("report_stale"),
-                        ui.output_ui("report_ready"),
+                        width=340, open="desktop", gap="0.75rem", class_="gias-research-sidebar",
                     ),
-                    col_widths={"sm": (12, 12), "lg": (5, 7)},
+                    ui.card(
+                        ui.card_header("Preview"),
+                        ui.output_ui("report_ready"),
+                        full_screen=True, class_="gias-report-preview",
+                    ),
+                    fillable=False, border=False, bg="transparent",
                 ),
                 value="report",
             ),
@@ -402,24 +420,23 @@ def _search_progress_ui(job):
         ],
     )
 
-    def db_row(name: str, row: dict):
+    def db_tile(name: str, row: dict):
+        """One stat tile per database: its outcome so far across the name variants."""
         final = row["queried"] >= total
-        if final and row["found"]:
-            text, cls = f"✓ found ({row['found']}/{total})", "is-found"
+        if row["found"]:
+            value, state = f"found in {row['found']}/{total}", "found"
         elif final and row["last"] == "fail":
-            text, cls = "✗ failed", "is-fail"
+            value, state = "failed", "failed"
         elif final:
-            text, cls = "— no data", ""
+            value, state = "no data", "nodata"
         else:
-            text, cls = f"querying {synonym.get('name', '')}…", ""
-        pct = min(row["queried"] / total, 1.0) * 100
-        return ui.div(
-            ui.div(ui.strong(name), ui.span(text, class_=f"gias-db-status {cls}"), class_="d-flex justify-content-between gap-2 flex-wrap"),
-            ui.div(ui.div(class_="progress-bar", role="progressbar", style=f"width:{pct:.0f}%"), class_="progress"),
-            class_="gias-db-row",
-        )
+            value, state = f"querying {row['queried'] + 1}/{total}…", "querying"
+        return ui.value_box(name, value, ui.div(ui.div(class_="progress-bar", style=f"width:{min(row['queried'] / total, 1.0) * 100:.0f}%"),
+                                                class_="progress gias-thin-progress"),
+                            theme="light", class_=f"gias-db-tile is-{state}")
 
-    sources = ui.div(ui.strong("Database sources"), *[db_row(n, r) for n, r in databases.items()])
+    sources = ui.layout_column_wrap(*[db_tile(n, r) for n, r in databases.items()], width="180px", fill=False) if databases else \
+        ui.p("Database results appear here as each one answers.", class_="gias-muted")
     header = ui.div(
         ui.div(ui.span(f"“{progress.get('query', '')}”", class_="gias-query"),
                *([ui.span("→", class_="gias-arrow"), ui.em(progress["corrected_name"], class_="gias-resolved")]
@@ -427,7 +444,7 @@ def _search_progress_ui(job):
                class_="gias-resolve-line"),
         ui.p(status, class_="gias-muted small mb-2"),
     )
-    return ui.div(header, ui.layout_columns(ui.card(pipeline), ui.card(sources), col_widths={"sm": (12, 12), "md": (7, 5)}))
+    return ui.div(header, ui.layout_columns(ui.card(pipeline), sources, col_widths={"sm": (12, 12), "lg": (4, 8)}))
 
 
 def server(input, output, session):
@@ -464,6 +481,23 @@ def server(input, output, session):
         unsubscribe = RUNNER.subscribe(ws, _notify)
         session.on_ended(unsubscribe)
         _bump()  # show jobs that were already running when this tab opened
+
+    # Jobs this tab saw running: when one ends, a short notice says so.
+    watched_jobs: set[str] = set()
+
+    @reactive.effect
+    def _job_notices():
+        workspace_version()
+        ws = workspace_id()
+        req(ws)
+        for job in RUNNER.recent(ws):
+            if job.status in ACTIVE:
+                watched_jobs.add(job.id)
+            elif job.id in watched_jobs:
+                watched_jobs.discard(job.id)
+                message, kind = _job_notice(job)
+                if message:
+                    ui.notification_show(message, type=kind, duration=6)
 
     @reactive.effect
     def _adopt_streamlit_workspace():
@@ -571,8 +605,8 @@ def server(input, output, session):
         map_view.set((job.status if job else None, job.error if job else "", files))
 
     @render.ui
-    def distribution_map():
-        return knowledge_base.map_ui(map_view())
+    async def distribution_map():
+        return knowledge_base.map_ui(map_view(), (await kb_extras())["distribution"])
 
     @reactive.effect
     @reactive.event(input.search)
@@ -668,7 +702,12 @@ def server(input, output, session):
         species_name = selection()[1]
         if not species_name:
             return ui.p("No species loaded yet. Start by searching for a species.")
-        return ui.h2("Deep research: ", ui.em(species_name))
+        return ui.div(
+            ui.h2("Deep research: ", ui.em(species_name), class_="mb-0"),
+            ui.popover(ui.tags.button("What does Deep Research do?", type="button", class_="btn btn-link btn-sm"),
+                       ui.markdown(research.ABOUT_DEEP_RESEARCH), placement="bottom"),
+            class_="d-flex flex-wrap align-items-center gap-2 mb-3",
+        )
 
     @render.ui
     async def research_topics_ui():
@@ -1137,10 +1176,13 @@ def server(input, output, session):
     def report_ready():
         report, route = last_report(), pdf_routes().get("reports")
         if not (report and route):
-            return ui.p("Tick the topics, choose a reference style and build the report.")
+            return ui.p("Tick the topics, choose a reference style and build the report. The PDF appears here.", class_="gias-muted")
         return ui.div(
-            ui.p(ui.strong("Report ready"), f" · {len(report['categories_included'])} topic(s) · {REFERENCE_STYLES[report['reference_style']]}"),
-            ui.tags.a("Download PDF", href=f"{route}&file={quote(report['filename'])}&download=1", class_="btn btn-outline-primary mb-2"),
+            ui.div(
+                ui.span(ui.strong("Report ready"), f" · {len(report['categories_included'])} topic(s) · {REFERENCE_STYLES[report['reference_style']]}"),
+                ui.tags.a("⬇ Download PDF", href=f"{route}&file={quote(report['filename'])}&download=1", class_="btn btn-primary btn-sm"),
+                class_="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2",
+            ),
             _pdf_iframe(route, report["filename"]),
         )
 
@@ -1180,20 +1222,24 @@ def server(input, output, session):
         custom = research_view().get("custom_topics", [])
         return ui.div(
             knowledge_base.identity_ui(species_name, data["tax_data"], data["image_url"], fields, ext),
-            ui.p(
-                f"Synonym lookup was incomplete — {', '.join(s.split(':')[0] for s in failed)} could not be reached. "
+            ui.div(
+                f"⚠ Synonym lookup was incomplete — {', '.join(s.split(':')[0] for s in failed)} could not be reached. "
                 "Results may be missing name variants. Re-run the search to retry.",
-                class_="text-warning",
+                class_="alert alert-warning py-2 mt-3",
             ) if failed else None,
-            ui.output_ui("distribution_map", class_="mt-3"),
+            ui.output_ui("distribution_map", class_="mt-4"),
             ui.output_ui("kb_distribution_details"),
-            ui.h4("Topic details", class_="gias-section-title"),
-            ui.accordion(ui.accordion_panel("What is this page?", ui.markdown(knowledge_base.ABOUT)), open=False, class_="mb-2"),
-            ui.p(f"Including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,
+            ui.div(
+                ui.h4("Topic details", class_="mb-0"),
+                ui.popover(ui.tags.button("What is this page?", type="button", class_="btn btn-link btn-sm"),
+                           ui.markdown(knowledge_base.ABOUT), placement="bottom"),
+                ui.span(f"· including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,
+                class_="d-flex flex-wrap align-items-center gap-2 gias-section-title",
+            ),
             ui.layout_column_wrap(*[knowledge_base.topic_card(key, fields.get(key, {}))
-                                    for key in knowledge_base.topic_keys(fields, custom)], width="320px"),
-            ui.div(knowledge_base.sources_ui(ext), class_="mt-4"),
-            ui.output_ui("kb_cabi_card"),
+                                    for key in knowledge_base.topic_keys(fields, custom)], width="240px", fill=False,
+                                   class_="gias-topic-wrap"),
+            ui.div(knowledge_base.sources_ui(ext, ui.output_ui("kb_cabi_card")), class_="mt-4"),
         )
 
 _ROOT = Path(__file__).resolve().parent.parent

@@ -22,6 +22,7 @@ from core.registries.topic_registry import StandardTopicRegistry
 from shiny_app import research_service
 from shiny_app.jobs import ACTIVE
 from shiny_app.research_service import api_label, has_pdf, topic_label
+from shiny_app import shell
 from shiny_app.shell import set_input_js
 
 YEAR_BOUNDS = (1990, 2026)
@@ -99,7 +100,9 @@ def topics_ui(research_state: dict, fields: dict, selected: list[str]):
             done.append(ui.div(ui.strong(topic_label(key)), ui.div("✓ researched — use Find more sources below", class_="gias-muted small"),
                                class_="gias-topic-done"))
         else:
-            choices[key] = ui.TagList(ui.strong(topic_label(key)), ui.div(counts, class_="gias-muted small"))
+            description = StandardTopicRegistry.get_short_descriptions().get(key)
+            choices[key] = ui.TagList(ui.strong(topic_label(key)), " ", shell.help_icon(description) if description else None,
+                                      ui.div(counts, class_="gias-muted small"))
     return ui.TagList(
         ui.input_checkbox_group("research_topics", None, choices=choices, selected=[s for s in selected if s in choices], width="100%"),
         ui.div(*done, class_="gias-topic-grid mt-2") if done else None,
@@ -137,13 +140,15 @@ def round_status_ui(job):
 
 
 def filters_ui():
-    """2 · Filters for Run Research."""
-    return ui.layout_columns(
+    """2 · Filters for Run Research (stacked: they live in the research sidebar)."""
+    return ui.div(
         ui.input_slider("research_years", "Publication year", min=YEAR_BOUNDS[0], max=YEAR_BOUNDS[1],
-                        value=YEAR_DEFAULT, sep=""),
-        ui.input_numeric("research_min_citations", "Min citations", value=0, min=0),
-        ui.input_checkbox("research_open_access", "Open access only"),
-        col_widths={"sm": (12, 12, 12), "lg": (6, 3, 3)},
+                        value=YEAR_DEFAULT, sep="", width="100%"),
+        ui.input_numeric("research_min_citations", shell.with_help(
+            "Min citations", "Only show papers with at least this many citations. Papers with no citation data always pass through."),
+            value=0, min=0, width="100%"),
+        ui.input_checkbox("research_open_access", shell.with_help(
+            "Open access only", "Only return papers with a freely available PDF (Semantic Scholar) or marked Open Access (Europe PMC).")),
     )
 
 
@@ -287,10 +292,12 @@ def _running(job) -> bool:
     return job is not None and job.status in ACTIVE
 
 
-def _button(label: str, action: str, key: str, primary: bool = False, disabled: bool = False):
-    return ui.tags.button(label, type="button", disabled=disabled or None,
-                          class_="btn btn-sm " + ("btn-primary" if primary else "btn-outline-secondary"),
-                          onclick=action_js(action, key))
+def _button(label: str, action: str, key: str, primary: bool = False, disabled: bool = False, tip: str | None = None):
+    button = ui.tags.button(label, type="button", disabled=disabled or None,
+                            class_="btn btn-sm " + ("btn-primary" if primary else "btn-outline-secondary"),
+                            onclick=action_js(action, key))
+    # Disabled buttons get no pointer events, so the tooltip sits on a wrapper.
+    return ui.tooltip(ui.span(button, class_="d-inline-block", tabindex="0"), tip) if tip else button
 
 
 def _pdf_section(view: StudyView):
@@ -331,7 +338,9 @@ def _analysis_section(view: StudyView):
         return ui.p("⏳ " + (job.progress.get("stage") or "Analyzing study…"), class_="small")
     failed = ui.p(f"Analysis failed: {job.error}", class_="text-danger small") if job is not None and job.status == "failed" else None
     if analysis is None:
-        return ui.div(failed, _button("Analyze study", "analyze", key, primary=True, disabled=not view.pdf_src),
+        return ui.div(failed, _button("Analyze study", "analyze", key, primary=True, disabled=not view.pdf_src,
+                                      tip="Upload a PDF first" if not view.pdf_src else
+                                      "Scans the document for relevant topics and extracts the study context"),
                       ui.p("Upload or fetch a PDF first.", class_="gias-muted small") if not view.pdf_src else None)
     parts = []
     if source.get("translated_from"):
@@ -355,9 +364,10 @@ def _analysis_section(view: StudyView):
                                  ui.div(d.get("reasoning", ""), class_="gias-muted small"))
                    for t, d in ranked}
         selected = [t for t in view.ticked if t in choices] if view.ticked is not None else default_ticks(source)
-        parts.append(ui.p("Topics to extract — check to include:", class_="small mb-1"))
+        parts.append(ui.p(shell.with_help("Topics to extract — check to include:", CONFIDENCE_HELP), class_="small mb-1"))
         if base:
-            parts.append(ui.p("Always included (research topics): " + ", ".join(topic_label(t) for t in base), class_="gias-muted small"))
+            parts.append(ui.p(shell.with_help("Always included: " + ", ".join(topic_label(t) for t in base),
+                                              "Selected as research topics in step 1"), class_="gias-muted small"))
         if choices:
             parts.append(ui.input_checkbox_group(extract_topics_id(source), None, choices=choices, selected=selected, width="100%"))
     parts.append(_button("Re-analyze", "reanalyze", key))
@@ -461,7 +471,8 @@ def _extract_section(view: StudyView):
     n = len(set(pending) | {t for t in ticked if t not in source.get("topics", [])})
     if n == 0:
         return failed
-    return ui.div(failed, _button(f"Extract data for {n} topic{'s' if n != 1 else ''}", "extract", key, primary=True), class_="my-2")
+    return ui.div(failed, _button(f"Extract data for {n} topic{'s' if n != 1 else ''}", "extract", key, primary=True,
+                                  tip="Run AI extraction for these topics using this source's PDF"), class_="my-2")
 
 
 def _merge_section(view: StudyView):
@@ -477,7 +488,39 @@ def _merge_section(view: StudyView):
         failed,
         ui.div(f"{n} fact{'s' if n != 1 else ''} proposed by AI · review the tabs above and untick what's wrong, then merge.",
                class_="alert alert-info py-2 small"),
-        _button("✓ Merge into knowledge base", "merge", key, primary=True, disabled=_running(view.extract_job)),
+        _button("✓ Merge into knowledge base", "merge", key, primary=True, disabled=_running(view.extract_job),
+                tip="Merge becomes available once all topics are extracted" if _running(view.extract_job)
+                else "Add the ticked facts from this source to the knowledge base"),
+    )
+
+
+CONFIDENCE_HELP = ("Confidence is an AI estimate of how likely each topic is covered, based on the document's table of "
+                   "contents. Strong match: the section is named after or explicitly covers the topic. Likely: the section "
+                   "clearly relates to it. Possible: only a tangential mention is likely. Always review extracted facts before merging.")
+
+
+def _provenance(source: dict, via: str):
+    """How the source was found: APIs (search terms on hover), and for web results
+    the badges and search relevance Streamlit showed."""
+    if not via:
+        return None
+    apis = source.get("source_api") or []
+    is_web = "tavily" in ([apis] if isinstance(apis, str) else apis)
+    terms = list(dict.fromkeys(t for t in source.get("search_terms_used", []) if t))
+    line = (ui.p(shell.with_help(f"via {via}", "Search terms: " + " · ".join(terms)), class_="gias-muted small")
+            if terms and not is_web else ui.p(f"via {via}", class_="gias-muted small"))
+    if not is_web:
+        return line
+    score = source.get("score") or 0
+    institution = source.get("journal_name") or source.get("domain") or "institutional source"
+    return ui.div(
+        line,
+        ui.div(ui.span("Web search result", class_="badge text-bg-info fw-normal"),
+               ui.span("From GuardIAS", class_="badge text-bg-warning fw-normal") if "guardias.eu" in (source.get("domain") or "") else None,
+               class_="d-flex gap-1 mb-1"),
+        ui.div(f"Search relevance: {int(score * 100)}% ", shell.help_icon(
+            f"Found via AI-powered web search on institutional sources ({institution}). The score reflects how closely "
+            "this document matched the web search query for this topic."), class_="small gias-muted mb-2") if score > 0 else None,
     )
 
 
@@ -498,7 +541,7 @@ def study_panel_ui(view: StudyView | None):
         ui.h4(source.get("title") or "Untitled source"),
         _meta_line(source),
         ui.p(*links) if links else None,
-        ui.p(f"via {via}", class_="gias-muted small") if via else None,
+        _provenance(source, via),
         _pdf_section(view),
     ]
     if source.get("is_manual_upload"):
