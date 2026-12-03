@@ -210,7 +210,10 @@ def _occurrence(rec, country, place, status, **extra):
     if not country and place:
         found = find_places(place)
         countries = {p["iso2"] for p in found if p["iso2"]}
-        if len(countries) == 1:
+        if any(p["ambiguous"] for p in found):
+            # A bare "Georgia" (country or US state?) is left for the judge, not mapped.
+            slots["unmapped"] = "ambiguous name"
+        elif len(countries) == 1:
             slots["country"] = countries.pop()
             slots["admin1"] = next((p["admin1"] for p in found if p["admin1"]), None)
             slots["mapped_by"] = "gazetteer"

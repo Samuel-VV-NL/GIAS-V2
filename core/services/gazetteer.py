@@ -121,8 +121,10 @@ def find_places(text: str) -> List[dict]:
             iso2, code = admin1[name]
         elif kind == "country":
             iso2 = country_names()[name]
+        # Georgia settled by US context is not ambiguous; alone it is (country or state?).
+        ambiguous = name in AMBIGUOUS and not (name == "Georgia" and georgia_is_state)
         places.append({"start": start, "end": end, "name": name, "type": kind,
-                       "iso2": iso2, "admin1": code, "ambiguous": name in AMBIGUOUS})
+                       "iso2": iso2, "admin1": code, "ambiguous": ambiguous})
         taken_until = end
     return places
 
