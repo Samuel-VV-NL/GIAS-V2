@@ -29,7 +29,7 @@ from core.utils.config_loader import get_project_root
 # The client token becomes a cache folder name (cache/<token>/) that
 # clear_session_cache() deletes with rmtree, so only accept what uuid4().hex
 # makes. A URL like ?gias_cid=.. would otherwise point that delete outside cache/.
-_CLIENT_TOKEN_RE = re.compile(r"[0-9a-f]{32}")
+CLIENT_TOKEN_RE = re.compile(r"[0-9a-f]{32}")
 
 # Workspace id for non-Streamlit frontends (Shiny). A workspace, not a browser
 # connection, owns the cache folder, so accounts can later map user → workspaces.
@@ -96,7 +96,7 @@ def get_session_id() -> str:
             token = st.session_state.get('_gias_client_token')
             if not token:
                 token = st.query_params.get('gias_cid')
-                if not _CLIENT_TOKEN_RE.fullmatch(token or ''):
+                if not CLIENT_TOKEN_RE.fullmatch(token or ''):
                     import uuid
                     token = uuid.uuid4().hex
                     st.query_params['gias_cid'] = token
