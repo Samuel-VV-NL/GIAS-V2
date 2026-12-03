@@ -9,7 +9,8 @@ fact memory (#53) instead of the raw topic cards.
 - which name variant found what in which database;
 - countries by who reports them;
 - introduction events, impacts by sector, pathways;
-- the section x source table (provenance).
+- the section x source table (provenance);
+- the evidence package download.
 
 `load()` runs in a worker thread inside the workspace; the rest are UI
 builders. Every value goes in as data (tags escape it), never as raw HTML (#19).
@@ -190,7 +191,39 @@ def provenance_ui(p: dict):
     )
 
 
-def insights_ui(data: dict):
+def package_ui(action):
+    """Evidence package (#57) card; `action` is the output holding the button and link,
+    so rebuilding it does not reset the full-text switch."""
+    return ui.card(
+        ui.card_header("Evidence package (zip)"),
+        ui.p("Every fact with its source: a table of facts and typed observations (CSV and JSONL), the database "
+             "replies as received, each paper with its extracted passages highlighted, and the report if built. "
+             "Unzip, then open index.html.", class_="small"),
+        ui.input_switch("evidence_full_text", "Include the full text of every paper (for your own use)", value=False),
+        ui.p("Off: full text only for papers you uploaded; for other papers the package holds the citation, page "
+             "and extracted passages, because GIAS does not know their licence yet.", class_="gias-muted small"),
+        action,
+    )
+
+
+def package_action_ui(ready: str | None, route: str | None, busy: bool, error: str | None):
+    from urllib.parse import quote
+    link = None
+    if ready and route:
+        link = ui.tags.a("⬇ Download evidence package", href=f"{route}&file={quote(ready)}&download=1",
+                         class_="btn btn-primary btn-sm")
+    return ui.div(
+        ui.div(
+            ui.input_action_button("build_evidence", "Building…" if busy else "Build evidence package",
+                                   class_="btn-outline-primary btn-sm", disabled=busy),
+            link,
+            class_="d-flex flex-wrap gap-2 align-items-center",
+        ),
+        ui.p(error, class_="text-danger small mt-2") if error else None,
+    )
+
+
+def insights_ui(data: dict, package):
     sec = shell.section_title
     return ui.div(
         sec("Insights", shell.help_icon(
@@ -210,4 +243,5 @@ def insights_ui(data: dict):
         ),
         ui.card(ui.card_header("Which sources each section rests on"), provenance_ui(data["provenance"]),
                 full_screen=True, class_="mt-3"),
+        ui.div(package, class_="mt-3"),
     )

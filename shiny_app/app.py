@@ -50,6 +50,7 @@ from core.utils.session_context import (
 )
 from functionalities.report_generation.map_renderer import render_distribution_map_png
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
+from core.fact_memory.evidence_package import build_package
 from shiny_app import insights, knowledge_base, research, research_service, searches, shell
 from shiny_app.jobs import ACTIVE, JobRunner
 from shiny_app.species_search import species_search_job
@@ -152,6 +153,14 @@ def _merge_with_key(key: str, universal_id: str, update) -> dict:
 def _reports_dir() -> Path:
     """The current workspace's report folder."""
     return get_session_cache_subdirectory("shiny_reports")
+
+
+def _build_evidence_package(universal_id: str, report_filename: str | None, full_text: bool) -> str:
+    """Evidence package zip (#57) in the workspace's report folder; returns its file name."""
+    name = f"{_UNSAFE_NAME_CHARS.sub('_', universal_id)}_evidence.zip"
+    report = _reports_dir() / report_filename if report_filename else None
+    build_package(get_session_cache_base(create=False), universal_id, _reports_dir() / name, report, full_text)
+    return name
 
 
 def _build_report(species_name: str, universal_id: str, categories: list[str], reference_style: str, update) -> dict:
@@ -372,11 +381,11 @@ def _research_pdf_dir() -> Path:
     return get_session_cache_subdirectory(PDF_SUBDIR)
 
 
-_SERVED_TYPES = {".pdf": "application/pdf"}
+_SERVED_TYPES = {".pdf": "application/pdf", ".zip": "application/zip"}
 
 
 def _file_handler(folder: Path):
-    """Dynamic-route handler serving ?file=<name>.pdf from one workspace folder.
+    """Dynamic-route handler serving ?file=<name>.pdf (or the evidence .zip) from one workspace folder.
 
     Only a plain file name inside that folder; ?download=1 asks the browser to save it."""
 
@@ -1345,7 +1354,16 @@ def server(input, output, session):
             ui.output_ui("kb_insights", class_="mt-4"),
         )
 
-    # Insights (#56, #59) from the fact memory.
+    # Insights (#56, #59) from the fact memory, and the evidence package (#57).
+    # (file name, building, error) of the selected species' package.
+    evidence_package = reactive.value((None, False, None))
+
+    @reactive.effect
+    def _reset_evidence_package():
+        selection()
+        kb_revision()
+        evidence_package.set((None, False, None))
+
     @reactive.calc
     async def insights_data():
         universal_id = selection()[0]
@@ -1360,8 +1378,27 @@ def server(input, output, session):
             data = await insights_data()
         except Exception as exc:  # the knowledge base above stays usable
             return ui.p(f"Insights could not be built: {exc}", class_="text-warning small")
-        return insights.insights_ui(data)
+        return insights.insights_ui(data, insights.package_ui(ui.output_ui("evidence_package_action")))
 
+    @render.ui
+    def evidence_package_action():
+        ready, busy, error = evidence_package()
+        return insights.package_action_ui(ready, pdf_routes().get("reports"), busy, error)
+
+    @reactive.effect
+    @reactive.event(input.build_evidence)
+    async def _build_evidence():
+        universal_id = selection()[0]
+        req(universal_id)
+        ws = workspace_id()
+        report = last_report()
+        evidence_package.set((None, True, None))
+        try:
+            name = await asyncio.to_thread(run_in_workspace, ws, _build_evidence_package, universal_id,
+                                           report["filename"] if report else None, input.evidence_full_text())
+            evidence_package.set((name, False, None))
+        except Exception as exc:
+            evidence_package.set((None, False, f"Could not build the package: {exc}"))
 
 _ROOT = Path(__file__).resolve().parent.parent
 app = App(
