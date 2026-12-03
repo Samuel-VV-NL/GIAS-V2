@@ -1,0 +1,213 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 The GIAS Authors
+
+"""
+Insights section of the knowledge base (#56, #59, #57): overviews read from the
+fact memory (#53) instead of the raw topic cards.
+
+- where the facts come from (databases vs papers, per topic);
+- which name variant found what in which database;
+- countries by who reports them;
+- introduction events, impacts by sector, pathways;
+- the section x source table (provenance).
+
+`load()` runs in a worker thread inside the workspace; the rest are UI
+builders. Every value goes in as data (tags escape it), never as raw HTML (#19).
+"""
+
+from pathlib import Path
+
+from shiny import ui
+
+from core.fact_memory import load_memory
+from core.fact_memory import views
+from core.utils.session_context import get_session_cache_base
+from shiny_app import shell
+from shiny_app.research_service import topic_label
+
+_STATUS_CLASS = {"data": "is-found", "no_data": "is-nodata", "error": "is-failed", "not logged": "is-unknown"}
+_STATUS_TEXT = {"data": "data", "no_data": "no data", "error": "error", "not logged": "not logged"}
+_LEVEL_CLASS = {"HIGH": "is-high", "MEDIUM": "is-medium", "LOW": "is-low"}
+
+
+def load(universal_id: str) -> dict:
+    """All overviews for one species (worker thread, inside the workspace)."""
+    memory = load_memory(get_session_cache_base(create=False), universal_id)
+    return {
+        "numbers": views.key_numbers(memory),
+        "overview": views.source_overview(memory),
+        "synonyms": views.synonym_grid(memory),
+        "countries": views.evidence_map(memory),
+        "introductions": views.introductions(memory),
+        "impacts": views.impacts(memory),
+        "pathways": views.pathways(memory),
+        "provenance": views.provenance(memory),
+    }
+
+
+def _country_name(iso2: str) -> str:
+    from frontend.ui_components.distribution_map import _iso2_to_name
+    return _iso2_to_name(iso2) or iso2
+
+
+def _stat(label: str, value, tip: str):
+    return ui.tooltip(ui.div(ui.div(label, class_="gias-tile-label"), ui.div(str(value), class_="gias-tile-value"),
+                             class_="gias-topic-tile gias-insight-stat"), tip, placement="top")
+
+
+def numbers_ui(n: dict):
+    return ui.div(
+        _stat("Facts", n["facts"], "Kept records that say something about the species, counted once under their topic."),
+        _stat("From databases", n["database_facts"], f"From {n['databases']} databases, all name variants merged."),
+        _stat("From papers", n["paper_facts"], f"Verified passages from {n['papers']} paper(s)."),
+        _stat("Not counted", n["not_facts"] + n["passages_removed"],
+              f"{n['not_facts']} database records that are ids, metadata or empty, and "
+              f"{n['passages_removed']} paper passages the verifier removed. Kept in the evidence package, marked."),
+        class_="gias-topic-wrap",
+    )
+
+
+def overview_ui(rows: list):
+    """Facts per topic as one stacked bar each: databases vs papers."""
+    if not rows:
+        return ui.p("No facts yet.", class_="gias-muted")
+    peak = max(r["database"] + r["literature"] for r in rows)
+    items = []
+    for r in rows:
+        total = r["database"] + r["literature"]
+        items.append(ui.div(
+            ui.div(topic_label(r["topic"]), class_="gias-bar-label"),
+            ui.div(
+                ui.div(class_="gias-bar-db", style=f"width:{100 * r['database'] / peak:.1f}%"),
+                ui.div(class_="gias-bar-lit", style=f"width:{100 * r['literature'] / peak:.1f}%"),
+                class_="gias-bar", role="img",
+                aria_label=f"{r['database']} from databases, {r['literature']} from papers",
+            ),
+            ui.div(f"{total}", ui.span(f" · {r['database']} ◆ {r['literature']} ¶", class_="gias-muted"),
+                   class_="gias-bar-value"),
+            class_="gias-bar-row",
+        ))
+    legend = ui.div(ui.span(ui.span(class_="gias-dot gias-bar-db"), " ◆ databases"),
+                    ui.span(ui.span(class_="gias-dot gias-bar-lit"), " ¶ papers"), class_="gias-legend")
+    return ui.div(legend, *items, class_="gias-bar-wrap")
+
+
+def synonyms_ui(grid: dict):
+    head = ui.tags.tr(ui.tags.th("Name searched"), *[ui.tags.th(db) for db in grid["databases"]])
+    body = []
+    for i, row in enumerate(grid["rows"]):
+        cells = []
+        for c in row["cells"]:
+            text = _STATUS_TEXT.get(c["status"], c["status"])
+            if c["facts"]:
+                # "new" only for name variants: the accepted name is the baseline.
+                text = f"{c['facts']} facts" + (f" · {c['only_this_name']} new" if i else "")
+            cells.append(ui.tags.td(text, class_=f"gias-cov {_STATUS_CLASS.get(c['status'], '')}"))
+        body.append(ui.tags.tr(ui.tags.th(ui.em(row["name"]), scope="row"), *cells))
+    note = None if grid["logged"] else ui.p(
+        "This search ran before GIAS logged every database reply, so “no data” and “error” cannot be told "
+        "apart here (“not logged”). A new search fills them in.", class_="gias-muted small")
+    return ui.div(
+        ui.div(ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), class_="table table-sm gias-cov-table"),
+               class_="table-responsive"),
+        ui.p("“new” counts facts no other name found: what that name variant added to the accepted name.",
+             class_="gias-muted small mb-1"),
+        note,
+    )
+
+
+def countries_ui(rows: list):
+    groups = []
+    for who, tip in (("both", "Databases and papers agree the species is here."),
+                     ("literature only", "Only papers name this country: databases may be behind the literature."),
+                     ("databases only", "Only databases list this country.")):
+        chips = [ui.span(_country_name(r["iso2"]), ui.span(f" {r['status']}", class_="gias-muted"),
+                         class_=f"gias-country-chip is-{r['status']}",
+                         title=f"{r['n_database_sources']} database source(s), {r['n_papers']} paper(s)")
+                 for r in rows if r["reported_by"] == who]
+        groups.append(ui.div(ui.div(f"{who.capitalize()} · {len(chips)}", shell.help_icon(tip),
+                                    class_="gias-eyebrow-sm mb-1"),
+                             ui.div(*chips, class_="d-flex flex-wrap gap-1") if chips else ui.span("—", class_="gias-muted"),
+                             class_="gias-country-group"))
+    return ui.div(*groups, class_="gias-country-groups")
+
+
+def _table(headers, rows, class_=""):
+    return ui.div(ui.tags.table(
+        ui.tags.thead(ui.tags.tr(*[ui.tags.th(h) for h in headers])),
+        ui.tags.tbody(*[ui.tags.tr(*[c if not isinstance(c, (str, int, type(None))) else ui.tags.td("" if c is None else str(c))
+                                     for c in row]) for row in rows]),
+        class_=f"table table-sm {class_}"), class_="table-responsive")
+
+
+def introductions_ui(rows: list):
+    if not rows:
+        return ui.p("No dated introduction records in the databases.", class_="gias-muted")
+    return _table(("Year", "Country", "Place", "Source"),
+                  [(f"{r['year']}–{r['year_to']}" if r["year_to"] and r["year_to"] != r["year"] else r["year"],
+                    _country_name(r["country"]) if r["country"] else "", r["place"], r["source"]) for r in rows])
+
+
+def impacts_ui(rows: list):
+    if not rows:
+        return ui.p("No impact-by-sector records (EASIN).", class_="gias-muted")
+    def level(v):
+        return ui.tags.td(v or "—", class_=f"gias-level {_LEVEL_CLASS.get(v, '')}")
+    return _table(("Sector", "Negative", "Positive"), [(r["sector"], level(r["negative"]), level(r["positive"])) for r in rows])
+
+
+def pathways_ui(rows: list):
+    if not rows:
+        return ui.p("No pathway records in the databases.", class_="gias-muted")
+    return _table(("Pathway", "Detail", "Records", "Databases"),
+                  [(r["category"], r["subcategory"], r["records"], ", ".join(r["sources"])) for r in rows])
+
+
+def provenance_ui(p: dict):
+    """Section x source table (#59): which sources each section rests on."""
+    sources = [s for s in p["sources"] if s["facts"]]
+    head = ui.tags.tr(ui.tags.th("Section"), *[ui.tags.th(s["label"], title=s["label"])
+                                              for s in sources], ui.tags.th("Total"))
+    body = [ui.tags.tr(ui.tags.th(topic_label(r["topic"]), scope="row"),
+                       *[ui.tags.td(str(r["counts"].get(s["source_id"], "")), class_="text-end") for s in sources],
+                       ui.tags.td(ui.strong(str(r["total"])), class_="text-end"),
+                       class_="gias-single" if r["n_sources"] == 1 else None)
+            for r in p["rows"]]
+    warnings = []
+    if p["single_source_sections"]:
+        warnings.append(ui.tags.li("Sections resting on one source: ",
+                                   ", ".join(topic_label(t) for t in p["single_source_sections"])))
+    if p["thin_sources"]:
+        warnings.append(ui.tags.li("Sources adding one fact or none: ", "; ".join(p["thin_sources"])))
+    removed = [s for s in p["sources"] if s["not_reaching"]]
+    if removed:
+        warnings.append(ui.tags.li("Records that never reach the report (removed or dropped): ",
+                                   "; ".join(f"{s['label']} {s['not_reaching']}" for s in removed)))
+    return ui.div(
+        ui.div(ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), class_="table table-sm gias-prov-table"),
+               class_="table-responsive"),
+        ui.tags.ul(*warnings, class_="small gias-muted") if warnings else None,
+    )
+
+
+def insights_ui(data: dict):
+    sec = shell.section_title
+    return ui.div(
+        sec("Insights", shell.help_icon(
+            "Built by code from the fact memory: every number traces to a database record or a paper passage.")),
+        numbers_ui(data["numbers"]),
+        ui.layout_columns(
+            ui.card(ui.card_header("Where the facts come from"), overview_ui(data["overview"])),
+            ui.card(ui.card_header("Countries by who reports them"), countries_ui(data["countries"])),
+            col_widths={"sm": 12, "lg": 6}, class_="mt-3",
+        ),
+        ui.card(ui.card_header("Name variants × databases"), synonyms_ui(data["synonyms"]), class_="mt-3"),
+        ui.card(ui.card_header("Introductions"), introductions_ui(data["introductions"]), class_="mt-3"),
+        ui.layout_columns(
+            ui.card(ui.card_header("Pathways"), pathways_ui(data["pathways"])),
+            ui.card(ui.card_header("Impact by sector (EASIN)"), impacts_ui(data["impacts"])),
+            col_widths={"sm": 12, "lg": 6}, class_="mt-3",
+        ),
+        ui.card(ui.card_header("Which sources each section rests on"), provenance_ui(data["provenance"]),
+                full_screen=True, class_="mt-3"),
+    )

@@ -50,7 +50,7 @@ from core.utils.session_context import (
 )
 from functionalities.report_generation.map_renderer import render_distribution_map_png
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
-from shiny_app import knowledge_base, research, research_service, searches, shell
+from shiny_app import insights, knowledge_base, research, research_service, searches, shell
 from shiny_app.jobs import ACTIVE, JobRunner
 from shiny_app.species_search import species_search_job
 from shiny_app.workspace_state import WorkspaceState
@@ -372,7 +372,10 @@ def _research_pdf_dir() -> Path:
     return get_session_cache_subdirectory(PDF_SUBDIR)
 
 
-def _pdf_handler(folder: Path):
+_SERVED_TYPES = {".pdf": "application/pdf"}
+
+
+def _file_handler(folder: Path):
     """Dynamic-route handler serving ?file=<name>.pdf from one workspace folder.
 
     Only a plain file name inside that folder; ?download=1 asks the browser to save it."""
@@ -380,10 +383,11 @@ def _pdf_handler(folder: Path):
     def serve(request):
         name = request.query_params.get("file", "")
         path = folder / name
-        if Path(name).name != name or not name.endswith(".pdf") or not path.is_file():
+        media_type = _SERVED_TYPES.get(Path(name).suffix)
+        if Path(name).name != name or not media_type or not path.is_file():
             return PlainTextResponse("Not found", status_code=404)
         disposition = "attachment" if request.query_params.get("download") else "inline"
-        return FileResponse(path, media_type="application/pdf", filename=name, content_disposition_type=disposition)
+        return FileResponse(path, media_type=media_type, filename=name, content_disposition_type=disposition)
 
     return serve
 
@@ -1130,7 +1134,7 @@ def server(input, output, session):
         ws = workspace_id()
         req(ws)
         pdf_routes.set({
-            name: session.dynamic_route(f"{name}_pdf", _pdf_handler(run_in_workspace(ws, folder)))
+            name: session.dynamic_route(f"{name}_pdf", _file_handler(run_in_workspace(ws, folder)))
             for name, folder in (("reports", _reports_dir), ("research", _research_pdf_dir))
         })
 
@@ -1338,7 +1342,26 @@ def server(input, output, session):
             ui.div(*[knowledge_base.topic_card(key, fields.get(key, {})) for key in knowledge_base.topic_keys(fields, custom)],
                    class_="gias-topic-wrap"),
             ui.div(knowledge_base.sources_ui(ext, ui.output_ui("kb_cabi_card")), class_="mt-4"),
+            ui.output_ui("kb_insights", class_="mt-4"),
         )
+
+    # Insights (#56, #59) from the fact memory.
+    @reactive.calc
+    async def insights_data():
+        universal_id = selection()[0]
+        req(universal_id)
+        kb_revision()  # a merge adds paper facts
+        ws = workspace_id()
+        return await asyncio.to_thread(run_in_workspace, ws, insights.load, universal_id)
+
+    @render.ui
+    async def kb_insights():
+        try:
+            data = await insights_data()
+        except Exception as exc:  # the knowledge base above stays usable
+            return ui.p(f"Insights could not be built: {exc}", class_="text-warning small")
+        return insights.insights_ui(data)
+
 
 _ROOT = Path(__file__).resolve().parent.parent
 app = App(

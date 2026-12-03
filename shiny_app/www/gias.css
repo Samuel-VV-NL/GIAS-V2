@@ -386,3 +386,31 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 
 /* Phones: the hero brand stacks, so centre its text too. */
 @media (max-width: 575.98px){ .gias-hero-brand{ text-align:center !important; } }
+
+/* Insights (#56, #59): fact sources per topic, name coverage, countries. */
+.gias-insight-stat{ cursor:default; }
+.gias-legend{ display:flex; flex-wrap:wrap; gap:1rem; font-size:.8rem; color:var(--slate); margin-bottom:.5rem; }
+.gias-legend .gias-dot{ display:inline-block; width:.7rem; height:.7rem; border-radius:2px; vertical-align:-1px; }
+.gias-bar-row{ display:grid; grid-template-columns:minmax(0, 11rem) minmax(0, 1fr) auto; gap:.6rem; align-items:center; margin:.25rem 0; }
+.gias-bar-label{ font-size:.85rem; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gias-bar{ display:flex; height:.8rem; background:var(--paper); border-radius:3px; overflow:hidden; min-width:0; }
+.gias-bar-db{ background:var(--ocean); }
+.gias-bar-lit{ background:var(--gold); }
+.gias-bar-value{ font-size:.8rem; white-space:nowrap; }
+.gias-cov-table td.gias-cov{ font-size:.8rem; white-space:nowrap; }
+.gias-cov.is-found{ background:var(--kelp-soft); color:#1a6b5e; }
+.gias-cov.is-nodata{ background:var(--paper); color:var(--slate); }
+.gias-cov.is-failed{ background:var(--coral-soft); color:#a2342c; }
+.gias-cov.is-unknown{ color:var(--slate-2); font-style:italic; }
+.gias-country-groups{ display:flex; flex-direction:column; gap:.75rem; }
+.gias-country-chip{ font-size:.78rem; border:1px solid var(--line); border-radius:20px; padding:0 .5rem; background:var(--surface); }
+.gias-country-chip.is-native{ border-color:var(--kelp); }
+.gias-country-chip.is-introduced{ border-color:var(--coral); }
+.gias-country-chip.is-conflict{ border-color:var(--gold); background:var(--gold-soft); }
+.gias-level.is-high{ color:#a2342c; font-weight:600; }
+.gias-level.is-medium{ color:#8a5a00; }
+.gias-prov-table th, .gias-prov-table td{ font-size:.78rem; }
+.gias-prov-table thead th{ vertical-align:bottom; max-width:9rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gias-prov-table tr.gias-single th{ color:#8a5a00; }
+.gias-bar-wrap{ container-type:inline-size; }
+@container (max-width: 480px){ .gias-bar-row{ grid-template-columns:minmax(0, 1fr) auto; } .gias-bar{ grid-column:1 / -1; } }
