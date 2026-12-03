@@ -213,6 +213,7 @@ def run_report_generation_pipeline(
                     "species_name": species_name,
                     "reference_style": reference_style,
                     "citation_map": citation_map,
+                    "universal_id": universal_id,
                 },
             },
             include_outputs_from={

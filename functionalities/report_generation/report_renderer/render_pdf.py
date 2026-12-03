@@ -16,9 +16,11 @@ libgdk-pixbuf2.0-0 libffi-dev).
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup, escape
 from weasyprint import HTML
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -27,6 +29,14 @@ _env = Environment(
     loader=FileSystemLoader(str(TEMPLATES_DIR)),
     autoescape=select_autoescape(["html", "jinja"]),
 )
+
+
+def _emphasis(text: str) -> Markup:
+    """Escape, then turn *italic* markers (species names in quoted text) into <em>."""
+    return Markup(re.sub(r"\*([^*\n]+)\*", r"<em>\1</em>", str(escape(text))))
+
+
+_env.filters["emphasis"] = _emphasis
 
 
 def render_report_pdf(context: dict) -> bytes:

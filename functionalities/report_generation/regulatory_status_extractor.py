@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Set, Tuple
 from haystack import component
 from haystack.dataclasses import ChatMessage
 
+from core.cache_layer.categorized_data_helpers import MAP_HELPER_FIELDS
 from core.utils.generator_factory import create_generator
 from functionalities.report_generation.display_utils import (
     INTERNAL_SOURCE_LABELS, ISO2_COUNTRY, NUTS_OUTERMOST,
@@ -167,7 +168,9 @@ class RegulatoryStatusExtractor:
         inventory = []
         for category, fields in cleaned_data.items():
             for field_name, entries in fields.items():
-                if not entries:
+                # Map helpers are not facts; classifying them as status would pop
+                # normalized_countries out of the countries table.
+                if not entries or field_name in MAP_HELPER_FIELDS:
                     continue
                 # Use the first entry's fact as a representative sample
                 sample = entries[0].get("fact", "")

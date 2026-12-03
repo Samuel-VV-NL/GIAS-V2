@@ -60,8 +60,12 @@ class DataCleanerComponent:
         r'^[A-Z][a-zA-Z]+(?:ID|Full|Name|Region|Status):\s+.+;\s+[A-Z]',
     )
 
-    # E2.2: BOLD barcode-of-life BIN identifiers — not taxonomy, never useful
-    _BOLD_ID_PATTERN = re.compile(r'^BOLD:[A-Z]+\d+$')
+    # E2.2: BOLD BIN and UNITE species-hypothesis identifiers (SH0911378.09FU) —
+    # DNA cluster IDs, not taxonomy, never useful
+    _DNA_CLUSTER_ID_PATTERN = re.compile(r'^(?:BOLD:[A-Z]+\d+|SH\d+\.\d+FU)$')
+
+    # Keys that only name a record; a record with nothing else set carries no data.
+    _RECORD_IDENTITY_KEYS = frozenset({'scientificname', 'source'})
 
     # E2.1: Normalise ISO-639-2 language codes to full names so
     # {"name": "X", "language": "eng"} and {"name": "X", "language": "English"}
@@ -650,11 +654,18 @@ class DataCleanerComponent:
         result = []
         for item in items:
             if isinstance(item, dict):
-                # E2.2: Drop BOLD barcode-of-life BIN IDs (GBIF returns these as
+                # E2.2: Drop BOLD BIN / UNITE SH IDs (GBIF returns these as
                 # "children taxa" but they are DNA sequence cluster identifiers,
                 # not taxonomic children)
                 sci_name = item.get('scientificName', '') or ''
-                if self._BOLD_ID_PATTERN.match(str(sci_name)):
+                if self._DNA_CLUSTER_ID_PATTERN.match(str(sci_name)):
+                    continue
+
+                # Records where only the identity keys are set (e.g. a GBIF type
+                # specimen with just scientificName + source) are empty rows.
+                payload = [v for k, v in item.items()
+                           if k.lower() not in self._RECORD_IDENTITY_KEYS]
+                if payload and all(self._is_null_or_empty(v) for v in payload):
                     continue
 
                 # E2.6 / F1: Drop occurrence records that carry no geographic coordinates.

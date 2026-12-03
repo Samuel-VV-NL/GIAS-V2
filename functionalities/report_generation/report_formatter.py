@@ -25,6 +25,7 @@ import re
 from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
 
+from core.cache_layer.categorized_data_helpers import MAP_HELPER_FIELDS
 from functionalities.report_generation.display_utils import INTERNAL_SOURCE_LABELS
 
 # Canonical taxonomic ranks, in display order — drives the classification table.
@@ -42,7 +43,12 @@ _COUNTRY_FIELDS = ('normalized_countries', 'present_in_countries')
 # summarised instead of dumped (occurrence_sample → a count tile + the map).
 _OMIT_SECTION_FIELDS = frozenset(
     set(_RANK_ORDER) | {'taxonomy', 'distribution_records', 'occurrence_sample'}
+    | MAP_HELPER_FIELDS
 )
+
+# Bracketed artefacts in extracted quotes: the source paper's own [N] reference
+# numbers and OCR tags such as [GLPANS] (the cleaner strips [N] from facts only).
+_OCR_TAG_RE = re.compile(r'\s*\[(?:\d+(?:\s*,\s*\d+)*|[A-Z]{4,})\]')
 
 # Record-table columns are curated for A4: drop machine/noise keys (ids, links,
 # refs, raw coordinates) and cap the rest, so wide source records stay scannable.
@@ -217,7 +223,8 @@ class ReportDataBuilder:
         def _fact_snippet(fact) -> str:
             if fact is None:
                 return '—'
-            s = ' '.join(str(fact).split()).strip()
+            # _chip_text reads a dict's description instead of printing its repr
+            s = ' '.join(self._chip_text(fact).split()).strip()
             return (s[:80] + '…') if len(s) > 80 else s or '—'
 
         def _row_sources(entry) -> str:
@@ -506,6 +513,8 @@ class ReportDataBuilder:
             return
         all_cols = self._union_cols(records)
         cols = [c for c in all_cols if not _NOISE_COL_RE.search(c)] or all_cols
+        # A column that is empty in every record (e.g. IUCN majorImportance) is noise.
+        cols = [c for c in cols if any(self._cell(r.get(c)) != "—" for r in records)] or cols
 
         if len(cols) == 1:
             col = cols[0]
@@ -607,7 +616,8 @@ class ReportDataBuilder:
 
     def _countries_table(self, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Distribution countries → a table. Prefers normalized_countries
-        ({iso2, status}); falls back to present_in_countries (names, no status)."""
+        ({iso2, status}); falls back to present_in_countries (names, no status,
+        so every row is labelled by its EASIN origin)."""
         from core.utils.flags import country_code_to_name
 
         nc = self._best_entry(fields.get('normalized_countries', []))
@@ -639,7 +649,7 @@ class ReportDataBuilder:
             if names:
                 names.sort()
                 return {"caption": "Countries", "columns": ["Country", "Status"],
-                        "rows": [[n, '—'] for n in names]}
+                        "rows": [[n, 'Present (EASIN)'] for n in names]}
         return None
 
     @staticmethod
@@ -690,6 +700,8 @@ class ReportDataBuilder:
         if isinstance(value, (list, tuple)):
             return ", ".join(str(v) for v in value if v) or "—"
         if isinstance(value, dict):
+            if value.get('en'):  # language-keyed text, e.g. IUCN description {en: ...}
+                return str(value['en']).strip()
             return ", ".join(f"{k}: {v}" for k, v in value.items() if v) or "—"
         return str(value).strip() or "—"
 
@@ -776,12 +788,16 @@ class ReportDataBuilder:
     # RESEARCH EVIDENCE  (raw is_research_data entries → quoted extracts)
     # =====================================================================
     def build_evidence(
-        self, universal_id: str, category: str, cache_dir: Optional[Any] = None
+        self, universal_id: str, category: str, cache_dir: Optional[Any] = None,
+        skip_fields: frozenset = frozenset(),
     ) -> List[Dict[str, Any]]:
         """Return research extracts for one category as
         [{quote, source, verdict?, confidence?}], read from the raw category file
         (the cleaned stream discards is_research_data + verification metadata).
-        Deduped by (quote, source). `cache_dir` is for offline tests."""
+        Deduped by (quote, source); a quote contained in a longer quote of the
+        same source is dropped (fields of one paragraph). `skip_fields` are
+        fields already shown elsewhere (e.g. the regulatory box). `cache_dir`
+        is for offline tests."""
         if not universal_id or not category:
             return []
         try:
@@ -795,14 +811,14 @@ class ReportDataBuilder:
 
         out: List[Dict[str, Any]] = []
         seen: set = set()
-        for entries in fields.values():
-            if not isinstance(entries, list):
+        for field, entries in fields.items():
+            if not isinstance(entries, list) or field in skip_fields:
                 continue
             for e in entries:
                 if not isinstance(e, dict) or not e.get('is_research_data'):
                     continue
                 quote = (e.get('source_quote') or e.get('value') or '')
-                quote = ' '.join(str(quote).split()).strip()
+                quote = ' '.join(_OCR_TAG_RE.sub('', str(quote)).split()).strip()
                 source = (e.get('source') or 'Research Source').strip()
                 if not quote or source in INTERNAL_SOURCE_LABELS:
                     continue
@@ -816,7 +832,9 @@ class ReportDataBuilder:
                 if e.get('verification_confidence'):
                     item["confidence"] = e['verification_confidence']
                 out.append(item)
-        return out
+        lowered = [(o['quote'].lower(), o['source']) for o in out]
+        return [o for o, (q, src) in zip(out, lowered)
+                if not any(q != q2 and q in q2 and src == s2 for q2, s2 in lowered)]
 
     # =====================================================================
     # REFERENCES
@@ -871,26 +889,7 @@ class ReportDataBuilder:
         visible_sources = [s for s in sources if s not in INTERNAL_SOURCE_LABELS]
 
         db_sources = [s for s in visible_sources if s in all_db_keys]
-        research_sources: List[tuple] = []
-        seen_citation_titles: set = set()
-        for s in visible_sources:
-            if s in all_db_keys or s in INTERNAL_SOURCE_LABELS:
-                continue
-            citation = title_to_citation.get(s.strip().lower())
-            if citation:
-                norm_title = (citation.get('title') or '').strip().lower()
-                if norm_title and norm_title in seen_citation_titles:
-                    continue
-                if norm_title:
-                    seen_citation_titles.add(norm_title)
-            s_stripped = re.sub(r'\s*\(AI-extracted data\)\s*$', '', s).strip()
-            if not citation and (s_stripped.startswith('manual_upload://') or s_stripped.endswith('.pdf')):
-                clean = s_stripped.replace('manual_upload://', '').removesuffix('.pdf').replace('_', ' ').replace('-', ' ')
-                if clean.strip().lower() in seen_citation_titles:
-                    continue
-                research_sources.append((s, clean, None))
-            else:
-                research_sources.append((s, s, citation))
+        research_sources = self._dedupe_research_sources(visible_sources, title_to_citation)
 
         # APA and Harvard both sort references alphabetically by first author.
         # Numbered and Vancouver superscript keep appearance order.
@@ -898,7 +897,7 @@ class ReportDataBuilder:
             db_order = sorted(db_sources)
 
             def _sort_key(item):
-                _, display_name, cit = item
+                _, display_name, cit, _aliases = item
                 if cit:
                     authors = cit.get('authors') or []
                     if authors:
@@ -921,16 +920,70 @@ class ReportDataBuilder:
             ref['variant_links'] = db_links_map.get(source_name, [])
             refs.append(ref)
 
-        for original_key, display_name, citation in research_order:
+        for original_key, display_name, citation, aliases in research_order:
             entry = self._format_apa_research_entry(citation) if citation else display_name
             ref = self._to_ref(entry)
             tag = self._translation_tag(display_name, translated_titles)
             if tag:
                 ref['citation'] += tag.replace('*', '')
             ref['key'] = original_key
+            ref['aliases'] = aliases
             refs.append(ref)
 
         return refs
+
+    @staticmethod
+    def _dedupe_research_sources(
+        visible_sources: List[str], title_to_citation: Dict[str, Dict[str, Any]],
+    ) -> List[tuple]:
+        """Research sources as [(key, display_name, citation, aliases)], one per
+        distinct title. A later source key with an already-seen title is folded
+        into the first one's `aliases` so it shares that reference number."""
+        research_sources: List[tuple] = []
+        aliases_by_title: Dict[str, List[str]] = {}
+        for s in visible_sources:
+            if s in _DB_FULL_NAMES:
+                continue
+            citation = title_to_citation.get(s.strip().lower())
+            if citation:
+                norm_title = (citation.get('title') or '').strip().lower()
+                if norm_title and norm_title in aliases_by_title:
+                    aliases_by_title[norm_title].append(s)
+                    continue
+                aliases = aliases_by_title.setdefault(norm_title, []) if norm_title else []
+            else:
+                aliases = []
+            s_stripped = re.sub(r'\s*\(AI-extracted data\)\s*$', '', s).strip()
+            if not citation and (s_stripped.startswith('manual_upload://') or s_stripped.endswith('.pdf')):
+                clean = s_stripped.replace('manual_upload://', '').removesuffix('.pdf').replace('_', ' ').replace('-', ' ')
+                if clean.strip().lower() in aliases_by_title:
+                    aliases_by_title[clean.strip().lower()].append(s)
+                    continue
+                research_sources.append((s, clean, None, aliases))
+            else:
+                research_sources.append((s, s, citation, aliases))
+        return research_sources
+
+    def citation_numbers(self, universal_id: str, sources: List[str]) -> Dict[str, int]:
+        """{source key: reference number} in appearance order, identical to the
+        numbering of build_references (databases first, then research papers).
+        The narrative uses this so its inline [N] cannot drift from the list."""
+        visible = [s for s in sources if s not in INTERNAL_SOURCE_LABELS]
+        title_to_citation = {
+            meta.get('title', '').strip().lower(): meta
+            for meta in self._load_sources_metadata(universal_id).values()
+            if meta.get('title')
+        }
+        numbers: Dict[str, int] = {}
+        db_sources = [s for s in visible if s in _DB_FULL_NAMES]
+        for i, s in enumerate(db_sources, start=1):
+            numbers[s] = i
+        for i, (key, _, _, aliases) in enumerate(
+                self._dedupe_research_sources(visible, title_to_citation),
+                start=len(db_sources) + 1):
+            for k in [key, *aliases]:
+                numbers[k] = i
+        return numbers
 
     @staticmethod
     def _to_ref(formatted: str) -> Dict[str, str]:

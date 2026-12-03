@@ -170,14 +170,14 @@ a.src{ text-decoration:none; }                      /* chip is a link → no und
 .tbl{ width:100%; border-collapse:collapse; table-layout:fixed; font-size:9.5pt; margin:8px 0 18px; }
 .tbl thead{ display:table-header-group; }            /* repeat header across pages */
 .tbl th{ text-align:left; font-family:var(--mono); font-size:8pt; letter-spacing:.08em; text-transform:uppercase; color:var(--slate); font-weight:500; padding:0 9px 6px; border-bottom:1px solid var(--line); }
-.tbl td{ padding:8px 9px; border-bottom:1px solid var(--line-soft); vertical-align:top; overflow-wrap:anywhere; }
+.tbl td{ padding:8px 9px; border-bottom:1px solid var(--line-soft); vertical-align:top; overflow-wrap:break-word; hyphens:auto; }
 .tbl tr{ break-inside:avoid; }
 .tbl .k{ font-weight:600; color:var(--ink); }
-.tbl .mono{ font-family:var(--mono); font-size:8.5pt; color:var(--ink-2); }
+.tbl .mono{ font-family:var(--mono); font-size:8.5pt; color:var(--ink-2); overflow-wrap:anywhere; hyphens:none; }  /* codes/URLs: may break anywhere */
 
 /* key/value variant for classification etc. */
 .kv{ width:100%; border-collapse:collapse; font-size:10pt; }
-.kv td{ padding:6px 9px; border-bottom:1px solid var(--line-soft); vertical-align:top; overflow-wrap:anywhere; }
+.kv td{ padding:6px 9px; border-bottom:1px solid var(--line-soft); vertical-align:top; overflow-wrap:break-word; hyphens:auto; }
 .kv td:first-child{ font-family:var(--mono); font-size:8.5pt; letter-spacing:.05em; text-transform:uppercase; color:var(--slate); width:36%; }
 .kv td:last-child{ font-weight:600; color:var(--ink); }
 

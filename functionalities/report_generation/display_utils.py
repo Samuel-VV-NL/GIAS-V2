@@ -16,7 +16,9 @@ from typing import Any, Dict
 
 
 # Internal processing labels: never shown or cited as sources in the report (#53).
-INTERNAL_SOURCE_LABELS = frozenset({'AI-normalization', 'Unknown', 'Research Source'})
+INTERNAL_SOURCE_LABELS = frozenset({
+    'AI-normalization', 'AI-normalization (research)', 'Unknown', 'Research Source',
+})
 
 
 # ──────────────────────────────────────────────────────────────────────────────

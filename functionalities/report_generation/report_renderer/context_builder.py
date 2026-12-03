@@ -94,7 +94,11 @@ def build_report_context(
             blocks["clouds"].append(external_ids)
             external_ids = None
         # Research extracts for this category (raw is_research_data entries).
-        blocks["evidence"] = builder.build_evidence(universal_id, cat)
+        # Skip fields the regulatory/distribution extractors already pulled out
+        # of the cleaned stream, so their quotes are not printed twice.
+        moved = set(cleaned_data.get(cat, {})) - set(remaining_data.get(cat, {}))
+        blocks["evidence"] = builder.build_evidence(
+            universal_id, cat, skip_fields=frozenset(moved))
         narrative = _linkify_citations(narratives.get(cat, ""), reference_style)
         if not narrative and not any(blocks[k] for k in
                                      ("facts", "classification", "clouds",

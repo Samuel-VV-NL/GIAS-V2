@@ -20,7 +20,7 @@ import markdown as _markdown
 from haystack import component
 from haystack.dataclasses import ChatMessage
 from core.utils.generator_factory import create_generator
-from functionalities.report_generation.display_utils import INTERNAL_SOURCE_LABELS
+from functionalities.report_generation.report_formatter import ReportDataBuilder
 
 
 # Section ordering — taxonomic_identity first, then the standard dossier flow.
@@ -74,6 +74,7 @@ class NarrativeGeneratorComponent:
         reference_style: str = "numbered",
         citation_map: Optional[Dict[str, str]] = None,
         all_sources: Optional[List[str]] = None,
+        universal_id: str = "",
     ) -> Dict[str, Any]:
         """
         Convert cleaned minimal JSON data into per-category narrative HTML.
@@ -84,6 +85,7 @@ class NarrativeGeneratorComponent:
             reference_style: "numbered" (default, [1][2] inline) or "apa" ((Author, Year) inline)
             citation_map: For APA style — {source_name: "Author, Year"} mapping.
             all_sources: For numbered style — ordered source list for pre-assigned [N] numbers.
+            universal_id: Species id; lets the [N] numbers match the reference list exactly.
 
         Returns:
             Dict with `narratives`: {category_name: section HTML}. The report
@@ -93,7 +95,7 @@ class NarrativeGeneratorComponent:
         if not cleaned_data:
             return {'narratives': {}, 'ai_narrative_categories': []}
 
-        citation_block = self._build_citation_block(reference_style, citation_map, all_sources)
+        citation_block = self._build_citation_block(reference_style, citation_map, all_sources, universal_id)
         ordered = self._order_categories(cleaned_data)
 
         print(f"\n[DIAG] NarrativeGenerator: {len(ordered)} categories, style={reference_style!r}")
@@ -140,6 +142,7 @@ class NarrativeGeneratorComponent:
         reference_style: str,
         citation_map: Optional[Dict[str, str]],
         all_sources: Optional[List[str]],
+        universal_id: str,
     ) -> str:
         if reference_style == "apa" and citation_map:
             return self._build_apa_citation_instructions(citation_map)
@@ -149,7 +152,7 @@ class NarrativeGeneratorComponent:
         # the narrative; the visual difference (brackets vs <sup>) is a renderer
         # concern, not an AI-prompt concern.
         if reference_style in ("numbered", "vancouver_superscript") and all_sources:
-            return self._build_numbered_citation_instructions(all_sources)
+            return self._build_numbered_citation_instructions(all_sources, universal_id)
         return ""
 
     def _order_categories(self, cleaned_data: Dict[str, Any]) -> List[Tuple[str, Any]]:
@@ -370,17 +373,10 @@ class NarrativeGeneratorComponent:
 
 """
 
-    def _build_numbered_citation_instructions(self, all_sources: List[str]) -> str:
-        _db_keys = {'GBIF', 'WRiMS', 'WoRMS', 'IUCN', 'EASIN', 'AquaNIS', 'CABI'}
-
-        db_sources = [s for s in all_sources if s in _db_keys]
-        research_sources = [s for s in all_sources if s not in _db_keys and s not in INTERNAL_SOURCE_LABELS]
-
-        citation_map: Dict[str, int] = {}
-        for i, s in enumerate(db_sources, start=1):
-            citation_map[s] = i
-        for i, s in enumerate(research_sources, start=len(db_sources) + 1):
-            citation_map[s] = i
+    def _build_numbered_citation_instructions(self, all_sources: List[str], universal_id: str) -> str:
+        # Numbers come from the same code that builds the reference list, so
+        # the narrative's [N] cannot drift from it (#51).
+        citation_map = ReportDataBuilder().citation_numbers(universal_id, all_sources)
 
         if not citation_map:
             return ""

@@ -237,7 +237,7 @@
       {# Research evidence extracts #}
       {% for e in sec.evidence %}
       <div class="evidence">
-        <p class="evidence__q">{{ e.quote }}</p>
+        <p class="evidence__q">{{ e.quote|emphasis }}</p>
         <div class="evidence__m">
           {% set ec = report.source_citations.get(e.source) %}
           {% if ec %}<a class="evidence__cite" href="#{{ ec.anchor }}">{{ e.source }}{% if ec.marker %} {{ ec.marker }}{% endif %}</a>
