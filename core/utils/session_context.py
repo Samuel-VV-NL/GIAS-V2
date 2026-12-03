@@ -21,6 +21,7 @@ Usage:
 """
 
 import re
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Optional
 from core.utils.config_loader import get_project_root
@@ -29,6 +30,21 @@ from core.utils.config_loader import get_project_root
 # clear_session_cache() deletes with rmtree, so only accept what uuid4().hex
 # makes. A URL like ?gias_cid=.. would otherwise point that delete outside cache/.
 _CLIENT_TOKEN_RE = re.compile(r"[0-9a-f]{32}")
+
+# Workspace id for non-Streamlit frontends (Shiny). A workspace, not a browser
+# connection, owns the cache folder, so accounts can later map user → workspaces.
+# Set per job via run_in_workspace(); threads started with asyncio.to_thread or
+# contextvars.copy_context().run inherit it, plain ThreadPoolExecutor.submit does not.
+_workspace_id: ContextVar[Optional[str]] = ContextVar("gias_workspace_id", default=None)
+
+
+def run_in_workspace(workspace_id: str, fn, *args, **kwargs):
+    """Call fn with get_session_id() returning workspace_id for its duration."""
+    token = _workspace_id.set(workspace_id)
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        _workspace_id.reset(token)
 
 
 def get_session_id() -> str:
@@ -51,6 +67,10 @@ def get_session_id() -> str:
         >>> get_session_id()
         'default'
     """
+    workspace_id = _workspace_id.get()
+    if workspace_id:
+        return workspace_id
+
     try:
         import streamlit as st
         from streamlit.runtime.scriptrunner import get_script_run_ctx
