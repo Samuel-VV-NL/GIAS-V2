@@ -258,7 +258,7 @@ with col_prev:
                 except Exception as exc:
                     result = {"success": False, "error": str(exc)}
 
-                if result["success"]:
+                if result.get("success"):
                     _progress.progress(1.0)
                     _stage.markdown("*Report complete.*")
                     _status.update(label="Report ready",
@@ -268,7 +268,7 @@ with col_prev:
                         label="Report generation failed", state="error")
 
             st.session_state.report_generating = False
-            if result["success"]:
+            if result.get("success"):
                 st.session_state.dashboard_report_result = result
                 # Record the inputs that produced this build so staleness can be detected.
                 st.session_state.dashboard_report_signature = (
