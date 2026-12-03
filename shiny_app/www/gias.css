@@ -212,3 +212,6 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
   justify-content:space-between; gap:.75rem;
   background:linear-gradient(135deg, rgba(0,107,166,.06), rgba(74,144,164,.03)); border:1px solid rgba(0,107,166,.18);
 }
+.gias-search-box{ max-width:720px; margin:0 auto; }
+.gias-search-box input{ text-align:center; }
+.gias-merge-banner{ border-left:3px solid var(--kelp); }

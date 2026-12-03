@@ -17,6 +17,7 @@ Run from the repo root:  PYTHONPATH=. shiny run shiny_app/app.py
 """
 
 import asyncio
+import os
 import base64
 import itertools
 import re
@@ -29,7 +30,7 @@ from urllib.parse import parse_qs, quote
 from shiny import App, reactive, render, req, ui
 from starlette.responses import FileResponse, PlainTextResponse
 
-from core.cache_layer.cache_cleanup import delete_source_cache
+from core.cache_layer.cache_cleanup import delete_source_cache, start_session_gc
 from core.cache_layer.workspace_snapshot import PDF_SUBDIR, serialize_research_state
 from core.cache_layer.workspace_snapshot import STATE_FILENAME as SNAPSHOT_FILENAME
 from core.cache_layer.categorized_data_helpers import (
@@ -58,6 +59,15 @@ from shiny_app.workspace_state import WorkspaceState
 SEARCH = "species_search"
 REPORT = "report"
 RESEARCH_ROUND = "research_round"
+REPORT_HELP = """**Build Report** assembles a citable PDF from the facts already in your knowledge base.
+
+**How it works:**
+1. Tick the topics you want to include in the report.
+2. Choose a citation style for the references.
+3. Click **Build report** — GIAS renders the PDF and shows it below.
+4. Download it directly, or change selections and build again.
+
+To inspect the underlying facts, return to the **Knowledge base** — this page is only for assembling the final report."""
 # One merge per workspace at a time: it rewrites the species' knowledge base.
 MERGE = "merge"
 FIND_MORE = "find_more"
@@ -160,16 +170,23 @@ app_ui = ui.page_sidebar(
             ui.nav_panel(
                 "Search",
                 ui.h2("Search"),
+                ui.p("Enter a species name and GIAS will attempt to match it to an accepted Latin binomial. "
+                     "For the most reliable results, use the Latin name directly. If you enter a common or vernacular "
+                     "name, verify that the resolved name matches the species you intended before relying on the results. "
+                     "GIAS then searches all six biodiversity databases across every known synonym variant."),
+                ui.hr(),
                 ui.div(
-                    ui.input_text("species", "Species name", placeholder="e.g. Myriophyllum aquaticum", width="100%"),
+                    ui.input_text("species", None, placeholder="e.g. red swamp crayfish, Procambarus clarkii, écrevisse rouge…",
+                                  width="100%"),
                     ui.div(
-                        ui.input_action_button("search", "Fetch species data", class_="btn-primary"),
+                        ui.input_action_button("search", "🔍 Fetch species data", class_="btn-primary flex-grow-1"),
                         ui.input_action_button("cancel", "Cancel", disabled=True),
                         class_="d-flex flex-wrap gap-2 mb-3",
                     ),
-                    style="max-width:640px;",
+                    class_="gias-search-box",
                 ),
                 ui.output_ui("search_progress"),
+                ui.output_ui("search_tip"),
                 value="search",
             ),
             ui.nav_panel("Knowledge base", ui.output_ui("knowledge_base_view"), value="knowledge_base"),
@@ -250,6 +267,13 @@ app_ui = ui.page_sidebar(
             ui.nav_panel(
                 "Report",
                 ui.h2("Build report"),
+                ui.p(ui.tags.a("← Knowledge base", href="#", onclick=shell.set_input_js("nav_to", "knowledge_base") + "; return false;"),
+                     " — to inspect data extracted during Deep Research, open the Knowledge base.", class_="gias-muted"),
+                ui.output_ui("report_merge_banner"),
+                ui.accordion(
+                    ui.accordion_panel("What can you do on this page?", ui.markdown(REPORT_HELP)),
+                    open=False, class_="mb-3",
+                ),
                 ui.layout_columns(
                     ui.div(
                         ui.card(ui.card_header("1 · Topics in report"), ui.output_ui("report_topics"), class_="gias-card-paper"),
@@ -459,7 +483,6 @@ def server(input, output, session):
     def _sync_search_buttons():
         job = search_job()
         running = job is not None and job.status in ACTIVE
-        ui.update_action_button("search", disabled=running)
         ui.update_action_button("cancel", disabled=not running or job.stop.is_set())
         if running:
             watched_search["id"] = job.id
@@ -980,6 +1003,41 @@ def server(input, output, session):
     def search_progress():
         return _search_progress_ui(search_job())
 
+    @render.ui
+    def search_tip():
+        if selection()[0] or search_job() is not None:
+            return None
+        return ui.p("Tip: Latin names give the most reliable results. Common names and misspellings are accepted "
+                    "but always verify that the resolved binomial matches the species you intended.",
+                    class_="gias-muted text-center mt-4")
+
+    @reactive.effect
+    def _enable_fetch():
+        running = (job := search_job()) is not None and job.status in ACTIVE
+        ui.update_action_button("search", disabled=running or not (input.species() or "").strip())
+
+    @render.ui
+    def report_merge_banner():
+        deltas = research_view().get("report_merge_deltas") or {}
+        if not deltas.get("total"):
+            return None
+        total = deltas["total"]
+        per_topic = " · ".join(f"{humanize_field_name(t)} +{n}" for t, n in deltas.get("by_topic", {}).items() if n)
+        return ui.div(
+            ui.strong(f"Knowledge base updated — {total} fact{'s' if total != 1 else ''}"),
+            f" merged from {' · '.join(deltas.get('sources', [])) or 'research'}.",
+            ui.div(per_topic, class_="small") if per_topic else None,
+            class_="alert alert-success gias-merge-banner",
+        )
+
+    @reactive.effect
+    def _heartbeat():
+        """Keeps the workspace from the inactivity clean-up while a tab is open."""
+        ws = workspace_id()
+        req(ws)
+        reactive.invalidate_later(300)
+        run_in_workspace(ws, lambda: (get_session_cache_base() / ".last_active").touch())
+
     # ── Report ──────────────────────────────────────────────────────────────
 
     @reactive.calc
@@ -1005,9 +1063,15 @@ def server(input, output, session):
             return ui.p("No species loaded yet. Start by searching for a species.")
         fields = (await kb_data())["fields"]
         choices = {}
+        deltas = (research_view().get("report_merge_deltas") or {}).get("by_topic", {})
         for key in knowledge_base.topic_keys(fields, research_view().get("custom_topics", [])):
-            points, sources = count_topic_stats(fields.get(key, {}))
-            choices[key] = f"{humanize_field_name(key)} — {points} facts · {sources} src" if points else f"{humanize_field_name(key)} — no data yet"
+            data = fields.get(key, {})
+            points, sources = count_topic_stats(data)
+            research_n = sum(1 for vals in data.values() if isinstance(vals, list)
+                             for e in vals if isinstance(e, dict) and e.get("is_research_data"))
+            counts = f"{points} facts · {sources} src" + (f" · {research_n} deep research" if research_n else "") if points else "no data yet"
+            badge = f"  ▴ +{deltas[key]}" if deltas.get(key) else ""
+            choices[key] = f"{humanize_field_name(key)}{badge} — {counts}"
         # Controls stay usable during a build: the job got its inputs when it
         # started, so changing them cannot restart or break it (Streamlit #102).
         return ui.input_checkbox_group("report_categories", None, choices=choices, selected=list(choices))
@@ -1131,3 +1195,11 @@ app = App(
     },
 )
 app.on_shutdown(RUNNER.shutdown)
+
+# Inactive workspaces are deleted after this many minutes (Streamlit: 300, as the
+# sidebar disclaimer says); 0 turns the clean-up off, e.g. for a dev server that
+# shares a cache folder with other work. Accounts (#76) will need per-account
+# retention instead.
+_TTL_MINUTES = int(os.environ.get("GIAS_WORKSPACE_TTL_MINUTES", "300"))
+if _TTL_MINUTES > 0:
+    start_session_gc(ttl_minutes=_TTL_MINUTES, interval_minutes=10)
