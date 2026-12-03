@@ -60,6 +60,8 @@ from shiny_app.workspace_state import WorkspaceState
 SEARCH = "species_search"
 REPORT = "report"
 RESEARCH_ROUND = "research_round"
+# One merge per workspace at a time: it rewrites the species' knowledge base.
+MERGE = "merge"
 REFERENCE_STYLES = {
     "numbered": "Numbered [1][2] — inline brackets",
     "apa": "APA 7th (Author, Year)",
@@ -102,6 +104,12 @@ def _search_and_select(species_name: str, update) -> dict:
         synonym_sources_failed=result.get("synonym_sources_failed", []),
     )
     return result
+
+
+def _merge_with_key(key: str, universal_id: str, update) -> dict:
+    """Merge job; records which source it merges so only that source's panel shows it."""
+    update(key=key)
+    return research_service.merge_source_job(RESEARCH, STATE, key, universal_id, update)
 
 
 def _reports_dir() -> Path:
@@ -253,23 +261,24 @@ app_ui = ui.page_sidebar(
 )
 
 
-def _map_dir(universal_id: str):
-    """The current workspace's folder for this species' map PNGs."""
-    return get_session_cache_subdirectory(f"shiny_assets/{universal_id}")
+def _map_dir(universal_id: str, kb_revision: str):
+    """The current workspace's folder for this species' map PNGs, per knowledge-base
+    revision: a merge changes the distribution data, so the map renders again."""
+    return get_session_cache_subdirectory(f"shiny_assets/{universal_id}/{kb_revision}")
 
 
-def _map_files(universal_id: str) -> tuple[str, ...]:
-    folder = _map_dir(universal_id)
+def _map_files(universal_id: str, kb_revision: str) -> tuple[str, ...]:
+    folder = _map_dir(universal_id, kb_revision)
     return tuple(str(p) for p in (folder / f"distribution_map_{e}.png" for e in MAP_EXTENTS) if p.exists())
 
 
-def _render_map(universal_id: str, update) -> dict:
+def _render_map(universal_id: str, kb_revision: str, update) -> dict:
     """Map job: the report's PNG renderer (10–40 s, kaleido), run once per species.
 
     Same images as the PDF report, so the dashboard and report share one map
     code path. The renderer still imports the Streamlit map component (#101)."""
     update(stage="render")
-    written, _conflicts, _unmapped = render_distribution_map_png(universal_id, _map_dir(universal_id))
+    written, _conflicts, _unmapped = render_distribution_map_png(universal_id, _map_dir(universal_id, kb_revision))
     return {extent: str(path) for extent, path in written.items()}
 
 
@@ -546,15 +555,20 @@ def server(input, output, session):
     # knowledge base; only a new selection does.
     selection = reactive.value((None, None, ()))
 
+    # Changes when a merge rewrites the knowledge base ("base" before any merge).
+    kb_revision = reactive.value("base")
+
     @reactive.effect
     def _follow_selection():
         state = workspace_state()
         selection.set((state.get("universal_id"), state.get("selected_species"), tuple(state.get("synonym_sources_failed") or ())))
+        kb_revision.set(state.get("kb_revision") or "base")
 
     @reactive.calc
     async def kb_data():
         universal_id, species_name, _ = selection()
         req(universal_id)
+        kb_revision()  # reload after a merge
         ws = workspace_id()
         # Disk and network reads run in a thread so other sessions on this
         # event loop are not blocked; run_in_workspace scopes the cache paths.
@@ -587,14 +601,15 @@ def server(input, output, session):
         universal_id = selection()[0]
         req(universal_id)
         ws = workspace_id()
-        kind = f"distribution_map:{universal_id}"
+        rev = kb_revision()
+        kind = f"distribution_map:{universal_id}:{rev}"
         job = RUNNER.latest(ws, kind)
-        files = run_in_workspace(ws, _map_files, universal_id)
+        files = run_in_workspace(ws, _map_files, universal_id, rev)
         # Render on first view, and again if an earlier render was stopped
         # because nobody was watching. A failed render is not retried in a loop.
         if not files and (job is None or job.status == "cancelled"):
             try:
-                RUNNER.start(ws, kind, partial(_render_map, universal_id))
+                RUNNER.start(ws, kind, partial(_render_map, universal_id, rev))
             except RuntimeError:
                 pass  # another tab started it, or the workspace is at its cap; retried on the next change
         map_view.set((job.status if job else None, job.error if job else "", files))
@@ -627,7 +642,10 @@ def server(input, output, session):
     def spine():
         view = input.view() or "home"
         has_species = bool(selection()[0])
-        states = shell.step_states(view, has_species, has_merged=False, has_report=last_report() is not None)
+        research_state = research_view()
+        has_merged = (any(s.get("merged") for s in research_state.get("all_sources", {}).values())
+                      or (research_state.get("report_merge_deltas") or {}).get("total", 0) > 0)
+        states = shell.step_states(view, has_species, has_merged=has_merged, has_report=last_report() is not None)
         return shell.spine_ui(states, view, has_species)
 
     def _go(view: str) -> None:
@@ -795,13 +813,20 @@ def server(input, output, session):
         ws = workspace_id()
         has_file = research_service.source_pdf_path(run_in_workspace(ws, get_session_cache_base), source) is not None
         route = pdf_routes().get("research")
-        input_id = research.extract_topics_id(source)
+        input_id, tabs_id = research.extract_topics_id(source), research.results_tabs_id(source)
         with reactive.isolate():
             ticked = list(input[input_id]() or ()) if input_id in input else None
+            tab = input[tabs_id]() if tabs_id in input else None
+        merge = RUNNER.latest(ws, MERGE)
+        source = dict(source)  # a copy: research_view's value must stay untouched
+        rejected = source.pop("rejected_facts", None)
         study_view.set(research.StudyView(
             key=key, source=source,
             pdf_src=f"{route}&file={quote(source['_uploaded_pdf_file'])}" if has_file and route else None,
-            fetch_job=_source_job("fetch_pdf", source), analyze_job=_source_job("analyze", source), ticked=ticked,
+            fetch_job=_source_job("fetch_pdf", source), analyze_job=_source_job("analyze", source),
+            extract_job=_source_job("extract", source),
+            merge_job=merge if merge is not None and merge.progress.get("key") == key else None,
+            ticked=ticked, rejected=rejected if isinstance(rejected, dict) else {}, tab=tab,
         ))
 
     @render.ui
@@ -837,6 +862,24 @@ def server(input, output, session):
                 RESEARCH.mutate(ws, lambda s: research_service.reset_analysis(s, key))
             _start_source_job("analyze", key, partial(research_service.analyze_source_job, RESEARCH, key,
                                                        species_name, universal_id, folder))
+        elif action == "extract":
+            source = research.research_sources(research_view()).get(key) or {}
+            input_id = research.extract_topics_id(source)
+            extra = list(input[input_id]() or ()) if input_id in input else research.default_ticks(source)
+            _start_source_job("extract", key, partial(research_service.extract_source_job, RESEARCH, key, extra,
+                                                       species_name, universal_id,
+                                                       STATE.get(ws).get("synonyms_searched", []), folder))
+        elif action == "merge":
+            try:
+                RUNNER.start(ws, MERGE, partial(_merge_with_key, key, universal_id))
+            except RuntimeError as exc:
+                ui.notification_show(str(exc) + " Wait for the current merge to finish.", type="warning")
+
+    @reactive.effect
+    @reactive.event(input.fact_toggle)
+    def _fact_toggle():
+        t = input.fact_toggle()
+        RESEARCH.mutate(workspace_id(), lambda s: research_service.set_fact_included(s, t["key"], t["topic"], t["field"], bool(t["included"])))
 
     @reactive.effect
     @reactive.event(input.study_pdf_upload)

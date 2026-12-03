@@ -174,3 +174,6 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
   border:1px dashed var(--line); border-radius:9px; background:var(--paper);
   padding:.6rem .75rem; min-width:0; color:var(--slate);
 }
+.gias-fact-list{ max-height:340px; overflow-y:auto; padding-right:.25rem; }
+.gias-fact{ padding:.35rem 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.gias-fact .form-check-label{ display:inline; }

@@ -273,3 +273,186 @@ def reset_analysis(state: dict, key: str) -> None:
     source = state["all_sources"][key]
     for k in ("suggested_topics_analysis", "pre_analysis_topics", "context_results"):
         source.pop(k, None)
+
+
+# ── Extraction, fact review, merge (slice 4) ────────────────────────────────
+
+def add_source_topics(state: dict, key: str, topics: list[str]) -> None:
+    """Assign extra topics to a source (the ticked suggestions), with topic counts."""
+    source = state["all_sources"][key]
+    for topic in topics:
+        if topic in source.setdefault("topics", []):
+            continue
+        source["topics"].append(topic)
+        entry = _topic_entry(state, topic)
+        if key not in entry["research_source_urls"]:
+            entry["research_source_urls"].append(key)
+            entry["research_count"] += 1
+            entry["total_count"] += 1
+
+
+def topics_to_extract(source: dict) -> list[str]:
+    results = source.get("extraction_results") or {}
+    return [t for t in source.get("topics", []) if t not in results]
+
+
+def ensure_custom_prompt(state: dict, topic: str, species_name: str) -> bool:
+    """Custom topics need a generated extraction prompt first (Streamlit's
+    ensure_custom_prompt_exists, without the session)."""
+    from functionalities.extraction.pipelines.custom_pipeline import run_prompt_generation
+    from functionalities.extraction.utils.prompt_loader import prompt_exists
+    if topic not in state.get("custom_topics", []) or prompt_exists(topic):
+        return True
+    interpretation = state.get("custom_topic_interpretations", {}).get(topic)
+    if not interpretation:
+        return False
+    result = run_prompt_generation(custom_topic=topic, interpretation_data=interpretation, species_name=species_name)
+    return result.get("generation_status") in ("success", "loaded_from_cache")
+
+
+def _extract_topic(topic: str, document: dict, species: str, source: dict, universal_id: str,
+                   custom_topics: list[str], extracted_dir: Path, ws: str, synonyms: list[str]) -> dict:
+    from functionalities.extraction.pipelines.custom_pipeline import run_custom_topic_extraction
+    from functionalities.extraction.pipelines.standard_pipeline import run_source_extraction_pipeline
+    common = dict(document=document, species_name=species, search_terms=source.get("search_terms_used", []),
+                  universal_id=universal_id, save_output=True, extracted_data_dir=extracted_dir,
+                  session_id=ws, synonym_list=synonyms)
+    if topic in custom_topics:
+        return run_custom_topic_extraction(custom_topic=topic, **common)
+    return run_source_extraction_pipeline(research_topic=topic, **common)
+
+
+def extract_source_job(store, key: str, extra_topics: list[str], species_name: str, universal_id: str,
+                       synonyms: list[str], workspace_folder: Path, update) -> dict:
+    """Job: extract the source's topics without results, up to 4 in parallel; each
+    topic's result is saved as soon as it is done."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from contextvars import copy_context
+
+    from core.utils.cache_manager import get_extracted_data_dir
+    from functionalities.extraction.pipelines.standard_pipeline import prepare_document, run_context_extraction_for_source
+
+    ws = get_session_id()
+    store.mutate(ws, lambda s: add_source_topics(s, key, extra_topics))
+    state = store.get(ws)
+    source = state["all_sources"][key]
+    species = standardize_species_name(species_name)
+    topics = [t for t in topics_to_extract(source) if ensure_custom_prompt(state, t, species)]
+    if not topics:
+        raise RuntimeError("No topics to extract. Tick at least one topic.")
+    update(done=0, total=len(topics), stage="Preparing document…")
+    document = source.get("document")
+    if not document or document.get("status") != "success":
+        path = source_pdf_path(workspace_folder, source)
+        if path is None:
+            raise RuntimeError("This source has no PDF yet.")
+        document = prepare_document(path.read_bytes(), source_metadata(source))
+        if document.get("status") != "success":
+            raise RuntimeError(document.get("error_message") or "The PDF could not be read")
+        store.mutate(ws, lambda s: s["all_sources"][key].__setitem__("document", document))
+    extracted_dir = get_extracted_data_dir()
+    if "context_results" not in source:
+        try:
+            context = run_context_extraction_for_source(document=document, species_name=species, universal_id=universal_id,
+                                                        save_output=True, extracted_data_dir=extracted_dir, session_id=ws)
+        except Exception as exc:
+            context = {"context_status": "failed", "error_message": str(exc), "context_results": {},
+                       "context_keys_extracted": [], "total_context_fields": 0}
+        store.mutate(ws, lambda s: s["all_sources"][key].__setitem__("context_results", context))
+
+    update(stage="Extracting topics…")
+    custom = state.get("custom_topics", [])
+    done = 0
+    with ThreadPoolExecutor(max_workers=min(len(topics), 4)) as pool:
+        futures = {pool.submit(copy_context().run, _extract_topic, t, document, species, source, universal_id,
+                               custom, extracted_dir, ws, synonyms): t for t in topics}
+        for future in as_completed(futures):
+            topic = futures[future]
+            try:
+                result = future.result()
+            except Exception as exc:
+                from functionalities.extraction.agents.data_extraction_agent import _classify_api_error
+                error_type, message = _classify_api_error(exc)
+                result = {"extraction_status": "failed", "error_message": message, "error_type": error_type,
+                          "extracted_data": {}, "fields_extracted": 0}
+
+            def save(s: dict, topic=topic, result=result) -> None:
+                src = s["all_sources"][key]
+                src.setdefault("extraction_results", {})[topic] = result
+                if result.get("translated_from") and "translated_from" not in src:
+                    src["translated_from"] = result["translated_from"]
+                    src["translation_note"] = result.get("translation_note", "")
+                    src["translation_failed"] = result.get("translation_failed", False)
+
+            store.mutate(ws, save)
+            done += 1
+            update(done=done)  # also the cancel point between topics
+    return {"topics": topics}
+
+
+def rejected_facts(source: dict, topic: str) -> set[str]:
+    """Facts the user unticked. Older Streamlit snapshots saved these sets as the
+    string "set()" (json default=str); anything not a list counts as empty."""
+    value = (source.get("rejected_facts") or {}).get(topic)
+    return set(value) if isinstance(value, list) else set()
+
+
+def set_fact_included(state: dict, key: str, topic: str, field: str, included: bool) -> None:
+    source = state["all_sources"][key]
+    rejected = rejected_facts(source, topic)
+    (rejected.discard if included else rejected.add)(field)
+    source.setdefault("rejected_facts", {})
+    if not isinstance(source["rejected_facts"], dict):
+        source["rejected_facts"] = {}
+    source["rejected_facts"][topic] = sorted(rejected)
+
+
+def merge_source_job(store, workspace_state, key: str, universal_id: str, update) -> dict:
+    """Job: merge the source's ticked facts into the knowledge base (Streamlit's
+    _run_source_merge). One merge per workspace at a time: it rewrites the
+    species' categorized data."""
+    from core.cache_layer.categorized_data_helpers import load_categorized_data_by_id, save_categorized_data_by_id
+    from core.services.geo_normalizer import GeoNormalizationService
+    from functionalities.extraction.merge_engine import merge_extracted_data_dict
+
+    ws = get_session_id()
+    state = store.get(ws)
+    source = state["all_sources"][key]
+    update(stage="Merging…")
+    categorized = load_categorized_data_by_id(universal_id)
+    if not categorized:
+        raise RuntimeError("Could not load species data for merging.")
+    added_total, skipped_total, by_topic = 0, 0, {}
+    custom = state.get("custom_topics", [])
+    for topic, result in (source.get("extraction_results") or {}).items():
+        data = result.get("extracted_data") or {}
+        if result.get("extraction_status") != "success" or not data:
+            continue
+        metadata = {"research_topic": topic, "topic_type": "custom" if topic in custom else "standard",
+                    "source_title": source.get("title", "Research Source"),
+                    "extraction_timestamp": result.get("extraction_timestamp")}
+        added, skipped = merge_extracted_data_dict(extracted_data=data, metadata=metadata, categorized_data=categorized,
+                                                   rejected_fields=rejected_facts(source, topic))
+        added_total += added
+        skipped_total += skipped
+        if added:
+            by_topic[topic] = by_topic.get(topic, 0) + added
+    save_categorized_data_by_id(universal_id, categorized)
+    GeoNormalizationService().normalize_distribution(universal_id)
+
+    def mark(s: dict) -> None:
+        if by_topic:
+            deltas = s.setdefault("report_merge_deltas", {"total": 0, "by_topic": {}, "sources": []})
+            for t, n in by_topic.items():
+                deltas["by_topic"][t] = deltas["by_topic"].get(t, 0) + n
+            deltas["total"] = deltas.get("total", 0) + added_total
+            title = source.get("title")
+            if title and title not in deltas["sources"]:
+                deltas["sources"].append(title)
+        src = s["all_sources"][key]
+        src.update(merged=True, merged_fact_count=added_total, approved=True)
+
+    store.mutate(ws, mark)
+    # The knowledge base changed: views reload it, the map renders again.
+    workspace_state.update(ws, kb_revision=uuid.uuid4().hex[:8])
+    return {"added": added_total, "skipped": skipped_total}

@@ -11,7 +11,8 @@ workspace_snapshot.py), kept in its serialized form: PDFs are files
 the server logic stays in app.py.
 """
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, field
 from typing import Any
 
 from shiny import ui
@@ -181,7 +182,13 @@ class StudyView:
     pdf_src: str | None = None      # iframe URL of the source's PDF, if it has one
     fetch_job: Any = None           # latest jobs for this source (shiny_app.jobs.Job)
     analyze_job: Any = None
+    extract_job: Any = None
+    merge_job: Any = None
     ticked: list[str] | None = None  # extraction topics the user ticked, kept across redraws
+    # Unticked facts. Not compared: a fact toggle is saved, but must not redraw
+    # the panel (the checkbox already shows it; the open tab stays put).
+    rejected: dict = field(default_factory=dict, compare=False)
+    tab: str | None = field(default=None, compare=False)  # open results tab, kept across redraws
 
 
 def action_js(action: str, key: str) -> str:
@@ -192,6 +199,13 @@ def action_js(action: str, key: str) -> str:
 def extract_topics_id(source: dict) -> str:
     """Per-source input id, so one paper's ticks never carry over to another."""
     return "extract_topics_" + "".join(c for c in str(source.get("id", "")) if c.isalnum())
+
+
+def default_ticks(source: dict) -> list[str]:
+    """Suggested topics ticked by default: strong matches (score >= 0.9), as in Streamlit."""
+    base = set(source.get("pre_analysis_topics", source.get("topics", [])))
+    suggestions = (source.get("suggested_topics_analysis") or {}).get("suggestions") or {}
+    return [t for t, d in suggestions.items() if t not in base and (d.get("score") or 0) >= 0.9]
 
 
 def _running(job) -> bool:
@@ -265,8 +279,7 @@ def _analysis_section(view: StudyView):
         choices = {t: ui.TagList(topic_label(t), " — ", ui.em(confidence(d.get("score") or 0)),
                                  ui.div(d.get("reasoning", ""), class_="gias-muted small"))
                    for t, d in ranked}
-        default = [t for t, d in ranked if (d.get("score") or 0) >= 0.9]
-        selected = [t for t in view.ticked if t in choices] if view.ticked is not None else default
+        selected = [t for t in view.ticked if t in choices] if view.ticked is not None else default_ticks(source)
         parts.append(ui.p("Topics to extract — check to include:", class_="small mb-1"))
         if base:
             parts.append(ui.p("Always included (research topics): " + ", ".join(topic_label(t) for t in base), class_="gias-muted small"))
@@ -274,6 +287,118 @@ def _analysis_section(view: StudyView):
             parts.append(ui.input_checkbox_group(extract_topics_id(source), None, choices=choices, selected=selected, width="100%"))
     parts.append(_button("Re-analyze", "reanalyze", key))
     return ui.div(*parts)
+
+
+def _fact_value_text(value) -> str:
+    if isinstance(value, list):
+        return ", ".join(str(v) for v in value) if value else "—"
+    return "—" if value in (None, "") else str(value)
+
+
+def _fact_toggle_js(key: str, topic: str, field_name: str) -> str:
+    target = json.dumps({"key": key, "topic": topic, "field": field_name})
+    return f"Shiny.setInputValue('fact_toggle', Object.assign({target}, {{included: this.checked}}), {{priority: 'event'}})"
+
+
+def _topic_facts(view: StudyView, topic: str, result: dict):
+    status = result.get("extraction_status", "failed")
+    if status == "no_data":
+        return ui.p("No relevant facts found for this topic in this document.", class_="gias-muted")
+    if status != "success":
+        return ui.p(f"Extraction failed: {result.get('error_message') or 'Unknown error'}", class_="text-danger")
+    data = result.get("extracted_data") or {}
+    if not data:
+        return ui.p("No relevant data found for this topic in this document.", class_="gias-muted")
+    rejected = set(view.rejected.get(topic) or []) if isinstance(view.rejected.get(topic), list) else set()
+    rows = []
+    for name, fact in sorted(data.items(), key=lambda kv: (kv[1].get("pdf_page_index") or 10_000) if isinstance(kv[1], dict) else 10_000):
+        value = fact.get("value", "") if isinstance(fact, dict) else fact
+        page = fact.get("pdf_page_index") if isinstance(fact, dict) else None
+        rows.append(ui.div(
+            ui.tags.label(
+                ui.tags.input(type="checkbox", class_="form-check-input me-2", checked=None if name in rejected else True,
+                              onchange=_fact_toggle_js(view.key, topic, name)),
+                ui.strong(name.replace("_", " ").title() + ": "), _fact_value_text(value),
+                class_="form-check-label",
+            ),
+            ui.tags.a(f"page {page} ↗", href=f"{view.pdf_src}#page={page}", target="_blank", rel="noopener",
+                      class_="small ms-2", title="Open the PDF at this page") if page and view.pdf_src else None,
+            class_="gias-fact",
+        ))
+    return ui.div(ui.p(f"{len(data)} facts — untick any that are wrong.", class_="gias-muted small"), *rows, class_="gias-fact-list")
+
+
+def _context_summary(context: dict):
+    if context.get("context_status") == "failed":
+        return ui.p(f"Context extraction failed: {context.get('error_message') or 'Unknown error'}", class_="text-warning")
+    results = context.get("context_results") or {}
+    if not results:
+        return ui.p("No context data extracted.", class_="gias-muted")
+    parts = []
+    for name, data in results.items():
+        label = name.replace("_", " ").title()
+        if data.get("extraction_status") == "success" and data.get("fields_extracted"):
+            parts.append(ui.strong(f"{label} ({data['fields_extracted']} fields)"))
+            parts.append(ui.tags.ul(*[ui.tags.li(ui.strong(f.replace("_", " ").title() + ": "),
+                                                 str(v.get("value", "N/A") if isinstance(v, dict) else v))
+                                      for f, v in (data.get("extracted_data") or {}).items()]))
+        else:
+            parts.append(ui.p(f"{label}: no data extracted", class_="gias-muted small"))
+    return ui.div(*parts, class_="gias-fact-list")
+
+
+def _results_tabs(view: StudyView):
+    source = view.source
+    context, results = source.get("context_results"), source.get("extraction_results") or {}
+    if not context and not results:
+        return None
+    panels = []
+    if context:
+        panels.append(ui.nav_panel("📄 Paper summary", _context_summary(context), value="__summary__"))
+    for topic, result in results.items():
+        status = result.get("extraction_status")
+        n = len(result.get("extracted_data") or {})
+        label = f"{topic_label(topic)} ({n})" if status in ("success", "no_data") else f"{topic_label(topic)} ✕"
+        panels.append(ui.nav_panel(label, _topic_facts(view, topic, result), value=topic))
+    values = ["__summary__"] * bool(context) + list(results)
+    return ui.navset_card_tab(*panels, id=results_tabs_id(source), selected=view.tab if view.tab in values else None)
+
+
+def results_tabs_id(source: dict) -> str:
+    return "study_tabs_" + extract_topics_id(source).removeprefix("extract_topics_")
+
+
+def _extract_section(view: StudyView):
+    source, key, job = view.source, view.key, view.extract_job
+    if _running(job):
+        p = job.progress
+        return ui.div(ui.p(f"⏳ {p.get('stage') or 'Extracting…'} ({p.get('done', 0)}/{p.get('total', '?')} topics done)", class_="small"),
+                      ui.tags.progress(value=str(p.get("done", 0)), max=str(p.get("total") or 1), style="width:100%;"))
+    failed = ui.p(f"Extraction failed: {job.error}", class_="text-danger small") if job is not None and job.status == "failed" else None
+    pending = research_service.topics_to_extract(source)
+    ticked = view.ticked if view.ticked is not None else default_ticks(source)
+    # Ticked topics already assigned to the source are counted once, as pending.
+    n = len(set(pending) | {t for t in ticked if t not in source.get("topics", [])})
+    if n == 0:
+        return failed
+    return ui.div(failed, _button(f"Extract data for {n} topic{'s' if n != 1 else ''}", "extract", key, primary=True), class_="my-2")
+
+
+def _merge_section(view: StudyView):
+    source, key, job = view.source, view.key, view.merge_job
+    results = source.get("extraction_results") or {}
+    n = sum(len(r.get("extracted_data") or {}) for r in results.values() if r.get("extraction_status") == "success")
+    if not n:
+        return None
+    if _running(job):
+        return ui.p("⏳ Merging into the knowledge base…", class_="small")
+    failed = ui.p(f"Merge failed: {job.error}", class_="text-danger small") if job is not None and job.status == "failed" else None
+    return ui.div(
+        failed,
+        ui.div(f"{n} fact{'s' if n != 1 else ''} proposed by AI · review the tabs above and untick what's wrong, then merge.",
+               class_="alert alert-info py-2 small"),
+        _button("✓ Merge into knowledge base", "merge", key, primary=True, disabled=_running(view.extract_job)),
+    )
 
 
 def study_panel_ui(view: StudyView | None):
@@ -303,4 +428,9 @@ def study_panel_ui(view: StudyView | None):
             body.append(ui.p("Topics merged: " + ", ".join(topics), class_="gias-muted small"))
     else:
         body.append(_analysis_section(view))
+        if source.get("suggested_topics_analysis") is not None or source.get("extraction_results"):
+            body.append(_extract_section(view))
+    body.append(_results_tabs(view))
+    if not source.get("merged"):
+        body.append(_merge_section(view))
     return ui.div(*body)
