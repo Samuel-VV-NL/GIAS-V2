@@ -12,7 +12,7 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Dict, List, Optional
 from haystack import component
 from haystack.dataclasses import ChatMessage
 
@@ -20,11 +20,9 @@ from functionalities.extraction.utils.output_saver import get_source_folder, top
 from functionalities.extraction.utils.json_parser import recover_json_from_response
 from functionalities.extraction.utils.tool_args import coerce_tool_args
 from functionalities.extraction.utils.prompt_loader import format_synonym_note
+from functionalities.extraction.utils.paragraph_resolver import ParagraphResolver
 from core.services.species_context_service import get_wrong_species
 from core.utils.json_io import write_json_atomic
-
-if TYPE_CHECKING:
-    from functionalities.extraction.utils.paragraph_resolver import ParagraphResolver
 
 _PROMPT_FILE = Path(__file__).parent.parent / "prompts" / "verification_prompt.md"
 
@@ -132,7 +130,6 @@ class ExtractionVerificationAgent:
         # A ParagraphResolver cannot travel through a Haystack connection (complex
         # object), so when one is not supplied, build a fresh one from source_text.
         if paragraph_resolver is None and source_text:
-            from functionalities.extraction.utils.paragraph_resolver import ParagraphResolver
             paragraph_resolver = ParagraphResolver(source_text)
 
         # Separate fields by whether anchor resolution found a passage.
@@ -274,13 +271,12 @@ class ExtractionVerificationAgent:
                         _internal = ("candidate_source_quote", "text_anchor")
                         clean = {k: v for k, v in field_content.items() if k not in _internal}
                         # Trim the rendered value to the sentences where the target
-                        # species participates (the verifier returns cleaned_value for
-                        # kept fields). This drops co-mentioned other-species sentences
-                        # that would otherwise be attributed to the target. The wide
-                        # source_quote is kept intact as verification/citation evidence.
-                        cleaned_value = (verdict_info.get("cleaned_value") or "").strip()
-                        if cleaned_value:
-                            clean["value"] = cleaned_value
+                        # species participates: the verifier returns their indices
+                        # (`keep`) and code copies them, so the value is always verbatim
+                        # passage text (#50). This drops co-mentioned other-species
+                        # sentences that would otherwise be attributed to the target. The
+                        # wide source_quote is kept intact as verification/citation evidence.
+                        clean["value"] = self._select_sentences(source_quote, verdict_info.get("keep"))
                         verified_data[field_name] = {
                             **clean,
                             "source_quote": source_quote,
@@ -322,6 +318,14 @@ class ExtractionVerificationAgent:
                         "note": "Kept by default",
                         "source_quote": source_quote
                     }
+
+            # #50: no value may enter the data unless code copied it from the passage.
+            # Kept values are built from sentence indices, so a violation means a bug
+            # or a no-verdict field still carrying an LLM-written value: log, don't drop.
+            for field_name, entry in verified_data.items():
+                if not self._is_sentence_subset(str(entry.get("value", "")), entry.get("source_quote", "")):
+                    print(f"[VerificationAgent] WARNING: value of '{field_name}' is not "
+                          f"a sentence subset of its source_quote")
 
             # Save removed fields to cache
             if removed_fields and self.universal_id:
@@ -399,6 +403,30 @@ class ExtractionVerificationAgent:
 
         return kept, dupes
 
+    @staticmethod
+    def _select_sentences(passage: str, keep: Any) -> str:
+        """Join the passage sentences whose indices the verifier listed in `keep`.
+
+        Indices refer to the numbered sentences shown in the prompt (same splitter).
+        A missing, empty or invalid list (non-integer or out-of-range index) keeps
+        the full passage, as does a list naming every sentence (keeps original
+        whitespace, so value == source_quote stays exact).
+        """
+        sentences = ParagraphResolver._split_sentences(passage)
+        valid = (
+            isinstance(keep, list) and keep
+            and all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(sentences) for i in keep)
+        )
+        if not valid or len(set(keep)) == len(sentences):
+            return passage
+        return " ".join(sentences[i] for i in sorted(set(keep)))
+
+    @staticmethod
+    def _is_sentence_subset(value: str, quote: str) -> bool:
+        """True when every sentence of `value` is a sentence of `quote`."""
+        quote_sentences = set(ParagraphResolver._split_sentences(quote))
+        return all(s in quote_sentences for s in ParagraphResolver._split_sentences(value))
+
     def _build_verification_prompt(
         self,
         extracted_data: Dict[str, Any],
@@ -408,7 +436,8 @@ class ExtractionVerificationAgent:
         session_id: Optional[str] = None,
         synonym_list: Optional[List[str]] = None,
     ) -> str:
-        """Build verification prompt. Each field shows its verbatim passage and reasoning.
+        """Build verification prompt. Each field shows its verbatim passage, split into
+        numbered sentences the verifier selects by index (`keep`), and its reasoning.
         Value == passage by construction — no separate value line needed."""
         wrong_species = get_wrong_species(species_name, universal_id, session_id=session_id) if universal_id else {}
         other_species_1 = wrong_species.get("other_species_1", "Astacus astacus")
@@ -420,19 +449,22 @@ class ExtractionVerificationAgent:
             passage = content.get("candidate_source_quote", "")
             reasoning = content.get("reasoning", "")
             value = content.get("value", "")
+            numbered = "\n".join(
+                f"  [{i}] {s}" for i, s in enumerate(ParagraphResolver._split_sentences(passage))
+            )
             # Include synthesized value when it differs from the raw passage
             # (context extraction provides a concise answer; topic extraction does not).
             if value and value != passage:
                 field_lines.append(
                     f"- **{field_name}**:\n"
                     f"  Extracted value: \"{value}\"\n"
-                    f"  Supporting passage: \"{passage}\"\n"
+                    f"  Supporting passage:\n{numbered}\n"
                     f"  Reasoning: \"{reasoning}\""
                 )
             else:
                 field_lines.append(
                     f"- **{field_name}**:\n"
-                    f"  Source passage: \"{passage}\"\n"
+                    f"  Source passage:\n{numbered}\n"
                     f"  Reasoning: \"{reasoning}\""
                 )
         fields_text = "\n\n".join(field_lines)

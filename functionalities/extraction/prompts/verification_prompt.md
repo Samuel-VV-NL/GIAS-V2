@@ -11,6 +11,8 @@ For each field below you receive either:
 
 **For Format B fields**, apply a lighter touch on Check 3: if the value makes sense for the paper type and the passage is from the same general section of the paper, mark `verified` or `partial`. Only use `unverified` if the value contradicts the passage or is clearly fabricated.
 
+Every passage is shown split into numbered sentences: `[0]`, `[1]`, `[2]` …
+
 Perform TWO checks and output a verdict for each field.
 
 ---
@@ -144,10 +146,10 @@ Check: sentence B is about human/mouse, not [SPECIES_NAME]
 
 ---
 
-## SENTENCE-LEVEL TRIMMING (cleaned_value)
+## SENTENCE-LEVEL TRIMMING (keep)
 
-For every field you KEEP (verdict `verified` or `partial`), also return a
-`cleaned_value`: the source passage reduced to ONLY the sentences in which
+For every field you KEEP (verdict `verified` or `partial`), also return
+`keep`: the list of sentence numbers of the source passage in which
 [SPECIES_NAME] is a participant.
 
 [SPECIES_NAME] is a **participant** in a sentence when its subject, an object,
@@ -170,19 +172,17 @@ to another species named in the passage (e.g. "the native crayfish").
 - **DROP** only sentences whose subject is a different named species, or a genus
   or group as a whole ("*Dreissena* spp.", "gelatinous zooplankton", "non-native
   plants"), and in which [SPECIES_NAME] does not participate.
-- Preserve kept sentences **verbatim and in original order**. Do not paraphrase,
-  translate, summarise, or add words.
-- If every sentence already involves [SPECIES_NAME], set `cleaned_value` equal to
-  the full passage.
-- If trimming would leave nothing, do NOT invent content — return the full
-  passage and let the other checks drive the verdict.
+- Return sentence numbers only, never text.
+- If every sentence already involves [SPECIES_NAME], list every number.
+- If trimming would leave nothing, return `[]` — the full passage is kept and
+  the other checks drive the verdict.
 
 **Example** (target = [SPECIES_NAME]):
-Passage: "Originating from South America, [SPECIES_NAME] survives in aquatic and
-semi-aquatic habitats. Jussiaea repens is a dominant native species in China. Its
-dense mats make it a channel blocker in Europe."
-`cleaned_value`: "Originating from South America, [SPECIES_NAME] survives in
-aquatic and semi-aquatic habitats."
+Passage:
+[0] Originating from South America, [SPECIES_NAME] survives in aquatic and semi-aquatic habitats.
+[1] Jussiaea repens is a dominant native species in China.
+[2] Its dense mats make it a channel blocker in Europe.
+`keep`: [0]
 (The two *Jussiaea repens* sentences are dropped — [SPECIES_NAME] does not
 participate in them.)
 
@@ -193,14 +193,14 @@ participate in them.)
 Return ONLY a valid JSON object — no markdown fences, no explanations, no text before or after. Example structure:
 
     {
-      "field_name_1": {"verdict": "verified", "confidence": "high", "cleaned_value": "..."},
+      "field_name_1": {"verdict": "verified", "confidence": "high", "keep": [0, 2]},
       "field_name_2": {"verdict": "wrong_species", "confidence": "high"},
       "field_name_3": {"verdict": "unverified", "confidence": "low"},
       "field_name_4": {"verdict": "synthesized", "confidence": "high"},
-      "field_name_5": {"verdict": "partial", "confidence": "medium", "cleaned_value": "..."}
+      "field_name_5": {"verdict": "partial", "confidence": "medium", "keep": [1]}
     }
 
-Include `cleaned_value` ONLY for kept verdicts (`verified` / `partial`). Omit it for `wrong_species`, `unverified`, `figure_reference`, and `synthesized`.
+Include `keep` ONLY for kept verdicts (`verified` / `partial`). Omit it for `wrong_species`, `unverified`, `figure_reference`, and `synthesized`.
 
 Verdicts: verified / partial / unverified / wrong_species / figure_reference / synthesized
 Confidence: high / medium / low
