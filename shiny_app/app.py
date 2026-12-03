@@ -33,9 +33,7 @@ from core.cache_layer.cache_cleanup import delete_source_cache
 from core.cache_layer.workspace_snapshot import PDF_SUBDIR, serialize_research_state
 from core.cache_layer.workspace_snapshot import STATE_FILENAME as SNAPSHOT_FILENAME
 from core.cache_layer.categorized_data_helpers import (
-    MAP_HELPER_FIELDS,
     count_topic_stats,
-    get_all_values_with_sources,
     load_categorized_data_by_id,
 )
 from core.dashboard.image_fetchers import get_species_image_url
@@ -52,7 +50,7 @@ from core.utils.session_context import (
 from frontend.ui_components.field_structure import humanize_field_name
 from functionalities.report_generation.map_renderer import render_distribution_map_png
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
-from shiny_app import research, research_service, shell
+from shiny_app import knowledge_base, research, research_service, shell
 from shiny_app.jobs import ACTIVE, JobRunner
 from shiny_app.species_search import species_search_job
 from shiny_app.workspace_state import WorkspaceState
@@ -69,8 +67,6 @@ REFERENCE_STYLES = {
     "harvard": "Harvard (Author Year)",
     "vancouver_superscript": "Vancouver superscript¹",
 }
-# Categories the Streamlit knowledge base leaves out of the topic grid.
-_NOT_TOPICS = ("taxonomic_identity", "data_metadata", "needs_review")
 
 MAP_EXTENTS = ("world", "europe")
 
@@ -176,7 +172,7 @@ app_ui = ui.page_sidebar(
                 ui.output_ui("search_progress"),
                 value="search",
             ),
-            ui.nav_panel("Knowledge base", ui.output_ui("knowledge_base"), value="knowledge_base"),
+            ui.nav_panel("Knowledge base", ui.output_ui("knowledge_base_view"), value="knowledge_base"),
             ui.nav_panel(
                 "Deep research",
                 ui.output_ui("research_header"),
@@ -309,25 +305,6 @@ def _render_map(universal_id: str, kb_revision: str, update) -> dict:
     return {extent: str(path) for extent, path in written.items()}
 
 
-def _map_ui(view):
-    """view = (status, error, png paths) of the selected species' map."""
-    status, error, files = view
-    if files:
-        panels = []
-        for path in files:
-            extent = path.rsplit("_", 1)[-1].removesuffix(".png")
-            data = base64.b64encode(Path(path).read_bytes()).decode()
-            panels.append(ui.nav_panel(extent.title(), ui.img(src=f"data:image/png;base64,{data}", alt=f"{extent} distribution map", style="width:100%;height:auto;")))
-        return ui.navset_card_tab(*panels, title="Distribution & status")
-    if status in ACTIVE:
-        return ui.p("Rendering the distribution map… (10–40 s, once per species)")
-    if status == "failed":
-        return ui.p(f"Distribution map failed: {error}", class_="text-danger")
-    if status == "done":
-        return ui.p("No distribution data to map.")
-    return None  # not started yet; the next pass starts it
-
-
 _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -354,67 +331,6 @@ def _pdf_handler(folder: Path):
 
 def _pdf_iframe(route: str, name: str):
     return ui.tags.iframe(src=f"{route}&file={quote(name)}", title=name, style="width:100%;height:80vh;border:0;")
-
-
-def _value_text(value) -> str:
-    """One categorized value as plain text (values are str, number, list or dict)."""
-    if isinstance(value, dict):
-        return "; ".join(f"{humanize_field_name(str(k))}: {_value_text(v)}" for k, v in value.items() if v not in (None, "", []))
-    if isinstance(value, list):
-        return ", ".join(_value_text(v) for v in value)
-    return str(value)
-
-
-def _topic_keys(categorized_fields: dict) -> list[str]:
-    """Registry topics in registry order, then any extra data categories (Streamlit KB order)."""
-    registry = [k for k in StandardTopicRegistry.get_all_topic_keys() if k not in _NOT_TOPICS]
-    extra = sorted(k for k in categorized_fields if k not in registry and k not in _NOT_TOPICS)
-    return registry + extra
-
-
-def _identity_ui(species_name: str, tax_data: dict, image_url: str | None):
-    ranks = ["kingdom", "phylum", "class", "order", "family", "genus"]
-    names = tax_data.get("vernacular_names", {})
-    return ui.card(
-        ui.card_header("Taxonomic identity"),
-        ui.layout_columns(
-            ui.img(src=image_url, alt=species_name, style="width:100%;height:auto;") if image_url else ui.p("No image available."),
-            ui.div(
-                ui.h4(ui.em(species_name), f" {tax_data.get('authority', '')}"),
-                ui.tags.dl(*[item for rank in ranks for item in (ui.tags.dt(rank.title()), ui.tags.dd(tax_data.get(rank, "Unknown")))]),
-                ui.p(f"{tax_data.get('synonyms_count', 0)} synonym(s)"),
-            ),
-            ui.div(
-                ui.strong(f"Common names · {tax_data.get('vernacular_names_count', 0)}"),
-                *[ui.p(ui.strong(f"{language}: "), ", ".join(values)) for language, values in names.items()],
-                style="max-height:400px;overflow-y:auto;",
-            ),
-            col_widths=(3, 5, 4),
-        ),
-    )
-
-
-def _topic_card(key: str, topic_data: dict):
-    points, sources = count_topic_stats(topic_data)
-    summary = f"{points} data point(s) · {sources} source(s)" if points else "no data yet — run deep research to fill this topic"
-    return ui.card(
-        ui.strong(humanize_field_name(key)),
-        ui.p(summary, class_="gias-muted mb-2"),
-        ui.tags.button("↗ inspect", type="button", class_="btn btn-outline-primary btn-sm",
-                       onclick=shell.set_input_js("inspect_topic", key)),
-        class_="gias-topic-card",
-    )
-
-
-def _topic_modal(key: str, topic_data: dict):
-    fields = [(name, values) for name, values in topic_data.items() if values and name not in MAP_HELPER_FIELDS]
-    body = [ui.p("Raw collected records — quick overview only. The Report page structures, deduplicates and cites this data.")]
-    if not fields:
-        body.append(ui.p("No data collected for this topic yet. Run deep research to fill it."))
-    for name, values in fields:
-        body.append(ui.h5(humanize_field_name(name)))
-        body.append(ui.tags.ul(*[ui.tags.li(_value_text(e["value"]), ui.span(f" — {e['source']}", class_="text-muted")) for e in get_all_values_with_sources(values)]))
-    return ui.modal(*body, title=humanize_field_name(key), size="xl", easy_close=True)
 
 
 def _search_progress_ui(job):
@@ -598,7 +514,7 @@ def server(input, output, session):
     async def _inspect_topic():
         key = input.inspect_topic()
         data = await kb_data()
-        ui.modal_show(_topic_modal(key, data["fields"].get(key, {})))
+        ui.modal_show(knowledge_base.topic_modal(key, data["fields"].get(key, {})))
 
     # (status, error, png paths) of the selected species' map. Deduped like
     # `selection`, so search progress does not re-send the images.
@@ -625,7 +541,7 @@ def server(input, output, session):
 
     @render.ui
     def distribution_map():
-        return _map_ui(map_view())
+        return knowledge_base.map_ui(map_view())
 
     @reactive.effect
     @reactive.event(input.search)
@@ -1089,7 +1005,7 @@ def server(input, output, session):
             return ui.p("No species loaded yet. Start by searching for a species.")
         fields = (await kb_data())["fields"]
         choices = {}
-        for key in _topic_keys(fields):
+        for key in knowledge_base.topic_keys(fields, research_view().get("custom_topics", [])):
             points, sources = count_topic_stats(fields.get(key, {}))
             choices[key] = f"{humanize_field_name(key)} — {points} facts · {sources} src" if points else f"{humanize_field_name(key)} — no data yet"
         # Controls stay usable during a build: the job got its inputs when it
@@ -1153,8 +1069,31 @@ def server(input, output, session):
             _pdf_iframe(route, report["filename"]),
         )
 
+    @reactive.calc
+    async def kb_extras():
+        universal_id, species_name, _ = selection()
+        data = await kb_data()
+        ws = workspace_id()
+        synonyms = STATE.get(ws).get("synonyms_searched", [])
+        return await asyncio.to_thread(run_in_workspace, ws, knowledge_base.extras, species_name, universal_id,
+                                       data["fields"], data["sources"], synonyms)
+
+    @reactive.calc
+    async def kb_cabi():
+        species_name = selection()[1]
+        req(species_name)
+        return await asyncio.to_thread(knowledge_base.cabi_links, species_name)
+
     @render.ui
-    async def knowledge_base():
+    async def kb_distribution_details():
+        return knowledge_base.distribution_details_ui((await kb_extras())["distribution"])
+
+    @render.ui
+    async def kb_cabi_card():
+        return knowledge_base.cabi_ui(*(await kb_cabi()))
+
+    @render.ui
+    async def knowledge_base_view():
         universal_id, species_name, failed = selection()
         if not universal_id:
             return ui.p("No species loaded yet. Start by searching for a species.")
@@ -1162,18 +1101,25 @@ def server(input, output, session):
         fields = data["fields"]
         if not fields:
             return ui.p("Could not load categorized data for this species.")
+        ext = await kb_extras()
+        custom = research_view().get("custom_topics", [])
         return ui.div(
-            _identity_ui(species_name, data["tax_data"], data["image_url"]),
+            knowledge_base.identity_ui(species_name, data["tax_data"], data["image_url"], fields, ext),
             ui.p(
                 f"Synonym lookup was incomplete — {', '.join(s.split(':')[0] for s in failed)} could not be reached. "
                 "Results may be missing name variants. Re-run the search to retry.",
                 class_="text-warning",
             ) if failed else None,
             ui.output_ui("distribution_map", class_="mt-3"),
-            ui.h4("Topic details", class_="mt-4"),
-            ui.layout_column_wrap(*[_topic_card(key, fields.get(key, {})) for key in _topic_keys(fields)], width=1 / 2),
+            ui.output_ui("kb_distribution_details"),
+            ui.h4("Topic details", class_="gias-section-title"),
+            ui.accordion(ui.accordion_panel("What is this page?", ui.markdown(knowledge_base.ABOUT)), open=False, class_="mb-2"),
+            ui.p(f"Including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,
+            ui.layout_column_wrap(*[knowledge_base.topic_card(key, fields.get(key, {}))
+                                    for key in knowledge_base.topic_keys(fields, custom)], width="320px"),
+            ui.div(knowledge_base.sources_ui(ext), class_="mt-4"),
+            ui.output_ui("kb_cabi_card"),
         )
-
 
 _ROOT = Path(__file__).resolve().parent.parent
 app = App(

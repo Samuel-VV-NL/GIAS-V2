@@ -180,3 +180,35 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-beta .accordion-button{ color:#8a5a00; }
 .gias-beta .accordion-item{ border:1.5px dashed var(--gold); background:linear-gradient(135deg,#fffdf5 0%,#fef9ec 100%); }
 .gias-filter .shiny-options-group{ max-height:220px; overflow-y:auto; }
+
+/* ============ KNOWLEDGE BASE ============ */
+.gias-species-photo{ width:100%; max-height:400px; object-fit:cover; border-radius:8px; }
+.gias-no-image{
+  display:flex; align-items:center; justify-content:center; min-height:200px; border-radius:12px;
+  border:2px dashed rgba(150,150,150,.3); color:#888;
+}
+.gias-scroll-hint{ font-size:.78rem; color:#b0c4ce; text-align:center; padding:2px 0 8px; letter-spacing:.04em; }
+.gias-eyebrow-sm{ font-size:.8rem; color:var(--slate); font-weight:600; letter-spacing:.06em; text-transform:uppercase; margin-bottom:.35rem; }
+.gias-sticky{ position:sticky; top:0; z-index:1; background:rgba(242,247,248,.97); padding-bottom:.35rem; }
+.gias-variant{ padding:4px 8px 4px 12px; margin:2px 0; border-left:2px solid rgba(0,107,166,.25); overflow-wrap:anywhere; }
+.gias-chip{ background:rgba(0,107,166,.1); color:#006BA6; border-radius:3px; padding:1px 6px; font-size:.8rem; margin-left:4px; white-space:nowrap; }
+.gias-warn{ color:#c47f00; }
+.gias-conflict-row{
+  padding:5px 10px; margin:2px 0 6px; border-radius:4px; background:rgba(255,193,7,.1);
+  border-left:3px solid rgba(243,156,18,.5); overflow-wrap:anywhere;
+}
+.gias-eu-chip{
+  display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:4px; font-size:.85rem;
+  background:rgba(0,0,0,.04); border:1px solid rgba(0,0,0,.08);
+}
+.gias-dot{ width:8px; height:8px; border-radius:50%; display:inline-block; flex-shrink:0; }
+.gias-db-name{ min-width:70px; display:inline-block; }
+.gias-db-link{
+  display:inline-block; font-size:.8rem; padding:2px 9px; border:1px solid; border-radius:5px;
+  text-decoration:none; white-space:nowrap;
+}
+.gias-cabi{
+  margin-top:1.25rem; padding:16px 20px; border-radius:10px; display:flex; flex-wrap:wrap; align-items:center;
+  justify-content:space-between; gap:.75rem;
+  background:linear-gradient(135deg, rgba(0,107,166,.06), rgba(74,144,164,.03)); border:1px solid rgba(0,107,166,.18);
+}
