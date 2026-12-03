@@ -39,5 +39,3 @@ ADMIN1 = {
         "Northern Territory": "AU-NT", "Australian Capital Territory": "AU-ACT",
     },
 }
-
-US_STATES = tuple(ADMIN1["US"])

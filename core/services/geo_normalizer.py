@@ -50,13 +50,10 @@ _STATUS_PRIORITY = {"NATIVE": 3, "INTRODUCED": 2, "UNCERTAIN": 1}
 # ("Africa" -> AF). The gazetteer's deterministic name check corrects both (#87,
 # #47): codes for countries not named are dropped, and every country named in the
 # text is kept, as UNCERTAIN if the model left it out. US states count as US.
-_named_countries = named_countries
-
-
 def _check_countries(result: List[Dict[str, str]], text: str) -> List[Dict[str, str]]:
     """Keep model codes whose country is named in the text; add named countries the
     model left out, as UNCERTAIN. Codes not named (Illinois -> IL) are dropped (#47)."""
-    named = _named_countries(text)
+    named = named_countries(text)
     checked = [r for r in result if r["iso2"] in ISO2_TO_ISO3 and r["iso2"] in named]
     returned = {r["iso2"] for r in checked}
     for iso2 in sorted(named - returned):

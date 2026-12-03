@@ -29,6 +29,17 @@ _COUNTRY_ALIASES = {
     "United States": "US", "USA": "US", "U.S.": "US", "U.S.A.": "US",
     "UK": "GB", "Great Britain": "GB", "England": "GB", "Scotland": "GB",
     "Wales": "GB", "Northern Ireland": "GB", "Tanzania": "TZ",
+    # The map list uses long or old forms for these.
+    "Serbia": "RS", "Czechia": "CZ", "North Macedonia": "MK", "Bahamas": "BS",
+    "Russian Federation": "RU", "Côte d'Ivoire": "CI", "Viet Nam": "VN", "Türkiye": "TR",
+    "DR Congo": "CD", "Bosnia": "BA",
+    # Small states and territories missing from the map list.
+    "Singapore": "SG", "Hong Kong": "HK", "Macau": "MO", "Macao": "MO", "Andorra": "AD",
+    "Monaco": "MC", "Liechtenstein": "LI", "San Marino": "SM", "Bahrain": "BH",
+    "Mauritius": "MU", "Seychelles": "SC", "Maldives": "MV", "Cape Verde": "CV",
+    "Barbados": "BB", "Guam": "GU", "Réunion": "RE", "Reunion": "RE", "Guadeloupe": "GP",
+    "Martinique": "MQ", "Mayotte": "YT", "Faroe Islands": "FO", "Gibraltar": "GI",
+    "Isle of Man": "IM", "French Polynesia": "PF", "Samoa": "WS", "Tonga": "TO",
 }
 _REGIONS = (
     "Africa", "Europe", "Asia", "North America", "South America", "Central America",
@@ -39,6 +50,8 @@ _REGIONS = (
 # "Mississippi River" not the state.
 _WATER_WORDS = r"(?:Sea|Ocean|River|Lake|Lagoon|Estuary|Bay|Gulf|Strait|Channel|Delta)"
 _NAME = r"[A-Z][\w'-]+"
+# Words a water-body prefix pattern may catch in front of the name ("The Gulf").
+_LEADING_WORDS = re.compile(r"^(?:The|In|At|From|Of|And|Into|To|Northern|Southern|Eastern|Western|Central)\s+")
 _WATER_PATTERNS = (
     rf"(?:Gulf|Sea|Bay|Lake|Strait|Straits) of (?:the )?{_NAME}(?: {_NAME})?",
     rf"(?:Lake|River) {_NAME}",
@@ -102,9 +115,25 @@ def find_places(text: str) -> List[dict]:
     priority = {"water_body": 0, "admin1": 1, "country": 2, "region": 3}
     candidates = []
     for kind, regexes in patterns.items():
+        if kind == "water_body":
+            continue
         for rx in regexes:
             for m in rx.finditer(text):
                 candidates.append((m.start(), -(m.end() - m.start()), priority[kind], kind, m.group(0)))
+    # Water-body patterns overlap ("The Gulf" + "Gulf of Mexico", "In Lake" + "Lake
+    # Victoria"): merge them into one span, so a country name inside stays masked.
+    water = sorted((m.start(), m.end()) for rx in patterns["water_body"] for m in rx.finditer(text))
+    merged = []
+    for start, end in water:
+        if merged and start < merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    for start, end in merged:
+        lead = _LEADING_WORDS.match(text[start:end])
+        if lead and start + lead.end() < end:
+            start += lead.end()
+        candidates.append((start, -(end - start), priority["water_body"], "water_body", text[start:end]))
     # "Georgia" is the US state when the text names another state or the US (#47);
     # otherwise the country. Either way it stays flagged for the judge.
     other_state = any(c[3] == "admin1" and c[4] != "Georgia" and admin1[c[4]][0] == "US" for c in candidates)
@@ -130,8 +159,13 @@ def find_places(text: str) -> List[dict]:
 
 
 def named_countries(text: str) -> set:
-    """ISO-2 codes of the countries named in the text; admin-1 regions count as their country."""
-    return {p["iso2"] for p in find_places(text) if p["iso2"]}
+    """ISO-2 codes of the countries named in the text; admin-1 regions count as their country.
+
+    Ambiguous names are left out, except Georgia: with no US context it is the
+    country, as the geo normaliser has always read it (#47).
+    """
+    return {p["iso2"] for p in find_places(text)
+            if p["iso2"] and (not p["ambiguous"] or p["name"] == "Georgia")}
 
 
 # ── Status per place ────────────────────────────────────────────────────────
@@ -140,6 +174,7 @@ _INTRODUCED_CUES = re.compile(
     r"\b(?:introduc\w*|invasive|invaded|invasion|non-?native|non-?indigenous|alien|exotic|"
     r"established|first record\w*|first recorded|colonized|colonised|spread to)\b", re.I)
 _NATIVE_CUES = re.compile(r"\b(?:native|endemic|indigenous)\b", re.I)
+_NEGATION = re.compile(r"\b(?:not|never|no longer)\s+$", re.I)
 # A full stop ends a clause unless it closes a common abbreviation ("Fig. 3", "et al.").
 _CLAUSE_BREAK = re.compile(
     r"(?<!Fig)(?<!Figs)(?<!\bal)(?<!e\.g)(?<!i\.e)(?<!\bca)(?<!\bvs)(?<!\bsp)(?<!spp)\.\s"
@@ -159,6 +194,8 @@ def place_status(text: str, start: int, end: int) -> str:
     taken = [(m.start(), m.end()) for m in _INTRODUCED_CUES.finditer(text, clause_start, clause_end)]
     cues += [(m.start(), "native") for m in _NATIVE_CUES.finditer(text, clause_start, clause_end)
              if not any(s <= m.start() < e for s, e in taken)]
+    # "not native" / "not introduced" negate the cue: it says nothing usable.
+    cues = [c for c in cues if not _NEGATION.search(text, max(clause_start, c[0] - 8), c[0])]
     before = [c for c in cues if c[0] < start]
     if before:
         return max(before)[1]
