@@ -109,7 +109,8 @@ def _citation(src: dict) -> str:
     authors = ", ".join(src.get("authors") or [])
     parts = [authors, f"({src['year']})" if src.get("year") else "", src.get("label") or "",
              src.get("journal") or "", f"doi:{src['doi']}" if src.get("doi") else (src.get("url") or "")]
-    return ". ".join(p for p in parts if p)
+    # Strip each part's own full stop so initials do not end in "..".
+    return ". ".join(p.rstrip(".") for p in parts if p)
 
 
 def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_text: bool):
