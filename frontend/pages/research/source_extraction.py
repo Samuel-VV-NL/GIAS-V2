@@ -20,7 +20,7 @@ from frontend.pages.research.extraction_process import (
     ensure_custom_prompt_exists,
     extract_single_topic,
 )
-from frontend.pages.research.topic_suggestion import analyze_single_source
+from functionalities.extraction.topic_suggestion import analyze_single_source
 from functionalities.extraction.pipelines.standard_pipeline import prepare_document, run_context_extraction_for_source
 from core.utils.session_context import get_session_id
 from functionalities.extraction.merge_engine import merge_extracted_data_dict
