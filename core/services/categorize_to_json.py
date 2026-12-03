@@ -9,7 +9,7 @@ Simple. No SQL.
 
 import os
 import json
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 from datetime import datetime
 from functionalities.data_aggregation.agents.data_categorization_agent import DataCategorizationAgent
 from core.cache_layer.raw_data_store import RawDataStore
@@ -24,6 +24,82 @@ def _build_categorized_fields() -> Dict[str, Any]:
     fields["data_metadata"] = {}
     fields["unknown"] = {}
     return fields
+
+
+def _canonical(value: Any) -> str:
+    """Content key for comparing raw items: same content gives the same string."""
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _merge_source_files(envelopes: List[Dict[str, Any]], accepted_name: Optional[str] = None):
+    """
+    Merge the raw files one database returned for every name searched (#48).
+
+    The file of the accepted name goes first and is the only one whose scalars
+    (species_name, metadata, ...) are kept: a synonym file describes the synonym
+    (other GBIF key, SYNONYM status), not the species. With no accepted-name file
+    the first envelope in the given order is used. List items from all files are
+    concatenated; an item already returned for an earlier name is not added again,
+    only that name is recorded for it.
+
+    Args:
+        envelopes: Raw file envelopes ({"metadata": {"species_name"}, "data"}),
+            in a deterministic order (sorted by file path).
+        accepted_name: Accepted scientific name from the species resolution.
+
+    Returns:
+        (combined_data, found_by_index, query_names):
+        found_by_index maps field -> {_canonical(item or scalar): [names that found it]}.
+    """
+    def name_of(envelope):
+        return envelope.get('metadata', {}).get('species_name')
+
+    accepted_key = (accepted_name or '').strip().lower()
+    ordered = sorted(envelopes, key=lambda e: (name_of(e) or '').strip().lower() != accepted_key)
+
+    combined: Dict[str, Any] = {}
+    found_by_index: Dict[str, Dict[str, List[str]]] = {}
+    query_names: List[str] = []
+
+    for position, envelope in enumerate(ordered):
+        name = name_of(envelope)
+        if name and name not in query_names:
+            query_names.append(name)
+
+        for key, value in envelope.get('data', {}).items():
+            index = found_by_index.setdefault(key, {})
+            if isinstance(value, list):
+                target = combined.setdefault(key, [])
+                if not isinstance(target, list):
+                    continue  # primary file holds a scalar here; it wins
+                # Only items seen for earlier names count as duplicates, so repeated
+                # records within one file stay as the database returned them.
+                earlier = set(index)
+                for item in value:
+                    item_key = _canonical(item)
+                    names = index.setdefault(item_key, [])
+                    if name and name not in names:
+                        names.append(name)
+                    if item_key not in earlier:
+                        target.append(item)
+            elif position == 0 and key not in combined:
+                combined[key] = value
+                index[_canonical(value)] = [name] if name else []
+
+    return combined, found_by_index, query_names
+
+
+def _found_by(field_value: Any, raw_field: str, found_by_index: Dict[str, Dict[str, List[str]]]):
+    """
+    Names that found a categorized value, shaped like the value: a list of name
+    lists for a whole list field, one name list for a scalar or for one item split
+    out of a typed array. Kept on the field entry (not inside the value) so the
+    cards, report and LLM prompts, which read entry['value'], never show it.
+    """
+    index = found_by_index.get(raw_field, {})
+    if isinstance(field_value, list):
+        return [index.get(_canonical(item), []) for item in field_value]
+    return index.get(_canonical(field_value), [])
 
 
 class JSONCategorizationService:
@@ -136,6 +212,8 @@ class JSONCategorizationService:
             "categorized_fields": _build_categorized_fields()
         }
 
+        accepted_name = self._load_accepted_name(universal_id)
+
         # Dynamically discover sources
         available_sources = raw_store_with_id.get_available_sources_for_id(universal_id)
 
@@ -167,30 +245,14 @@ class JSONCategorizationService:
             print(f"  {source}... processing {len(files)} file(s)...", end=" ")
 
             try:
-                # Load and combine all data from this source
-                combined_source_data = {}
-                query_names_used = []  # Track which synonym names were queried for this source
-
-                for filepath in files:
+                # Load all name variants' files for this source; sorted so the
+                # fallback primary file is the same on every run (glob is unordered)
+                envelopes = []
+                for filepath in sorted(files):
                     with open(filepath, 'r', encoding='utf-8') as f:
-                        envelope = json.load(f)
-                        file_data = envelope.get('data', {})
-
-                        # Capture the query name from the envelope metadata
-                        query_name = envelope.get('metadata', {}).get('species_name')
-                        if query_name and query_name not in query_names_used:
-                            query_names_used.append(query_name)
-
-                        # Merge data (this is a simple merge, more sophisticated merging could be added)
-                        for key, value in file_data.items():
-                            if key not in combined_source_data:
-                                combined_source_data[key] = value
-                            else:
-                                # If key already exists, handle merging
-                                # For lists, extend; for others, keep first
-                                if isinstance(combined_source_data[key], list) and isinstance(value, list):
-                                    combined_source_data[key].extend(value)
-                                # For other types, keep the first value (could be enhanced)
+                        envelopes.append(json.load(f))
+                combined_source_data, found_by_index, query_names_used = _merge_source_files(
+                    envelopes, accepted_name)
 
                 # Send combined data to AI for categorization
                 ai_results = self.agent.categorize_fields_by_source(combined_source_data, source)
@@ -212,7 +274,11 @@ class JSONCategorizationService:
                         'value': result.get('field_value'),
                         'data_type': result.get('data_type', 'unknown'),
                         'source': source,
-                        'query_names': query_names_used  # Which synonym names were queried for this source
+                        'query_names': query_names_used,  # Which synonym names were queried for this source
+                        # Which name(s) returned this value; read by the fact memory (#53)
+                        'found_by': _found_by(result.get('field_value'),
+                                              result.get('original_field') or field_name,
+                                              found_by_index)
                     }
 
                     # Add categorization_method if present
@@ -262,6 +328,20 @@ class JSONCategorizationService:
         else:
             print(f"\n❌ Failed to save categorized data")
             return ""
+
+    def _load_accepted_name(self, universal_id: str) -> Optional[str]:
+        """
+        Accepted name from the cached species resolution, written before the
+        synonym loop. Read from disk rather than via resolve_species(), which would
+        call the APIs and the LLM if the file were missing. None if absent.
+        """
+        path = self.cache_manager.species_context_dir() / f"{universal_id}_species_resolution.json"
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                return json.load(f).get('corrected_name')
+        except (OSError, ValueError):
+            print(f"  ⚠️ No species resolution for {universal_id}; merging synonym files in sorted file order")
+            return None
 
     def _process_source(self, species_name: str, source: str) -> Dict[str, Any]:
         """Process one data source - send ALL fields through Mistral AI."""
