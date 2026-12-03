@@ -272,3 +272,14 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
   .gias-topic-tile .value-box-area{ padding:.75rem !important; }
   .gias-topic-tile .value-box-value{ font-size:1.6rem; }
 }
+
+/* Your searches (Home) */
+.gias-your-searches{ max-width:900px; margin:0 auto 2rem; }
+.gias-search-list{ display:flex; flex-direction:column; gap:.5rem; }
+.gias-search-row{
+  display:flex; align-items:center; gap:1rem; min-width:0; padding:.75rem 1rem;
+  background:var(--surface); border:1px solid var(--line); border-radius:11px;
+}
+.gias-search-row.is-current{ border-color:var(--ocean); box-shadow:0 0 0 2px var(--cyan-soft); }
+.gias-search-icon{ width:44px; height:44px; object-fit:contain; flex-shrink:0; }
+.gias-search-name{ font-size:1.15rem; color:var(--ink); overflow-wrap:anywhere; }

@@ -207,6 +207,7 @@ def home_ui():
             ui.input_action_button("home_start", "Start researching →", class_="btn-primary btn-lg px-5"),
             class_="gias-hero",
         ),
+        ui.output_ui("your_searches"),
         ui.layout_column_wrap(*principles, width="240px"),
         ui.div("How to use GIAS", class_="gias-eyebrow"),
         ui.p("Five steps from a species name to a complete intelligence dossier. Click any step below to learn what it does and what to do."),

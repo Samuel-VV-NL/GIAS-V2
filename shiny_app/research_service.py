@@ -121,6 +121,20 @@ def merge_found_sources(state: dict, topic: str, found: list[dict], round_id: st
     return added
 
 
+
+def switch_research(state: dict, target_universal_id: str, current_universal_id: str | None,
+                    workspace_folder: Path) -> None:
+    """Reopen a past search: archive the current research, restore the target's
+    research from its archive (empty if it never had any)."""
+    import json
+    archive_research_for_new_search(state, target_universal_id, current_universal_id, workspace_folder)
+    if state.get("universal_id") == target_universal_id:
+        return  # it was the current search already
+    saved = workspace_folder / "research_archive" / f"{target_universal_id}.json"
+    state.clear()
+    if saved.exists():
+        state.update(json.loads(saved.read_text(encoding="utf-8")))
+
 def search_terms_for(state: dict, topic: str, species_name: str) -> list[str]:
     if topic in state.get("custom_topics", []):
         from functionalities.extraction.pipelines.custom_pipeline import generate_custom_search_terms

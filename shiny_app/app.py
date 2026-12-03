@@ -50,7 +50,7 @@ from core.utils.session_context import (
 )
 from functionalities.report_generation.map_renderer import render_distribution_map_png
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
-from shiny_app import knowledge_base, research, research_service, shell
+from shiny_app import knowledge_base, research, research_service, searches, shell
 from shiny_app.jobs import ACTIVE, JobRunner
 from shiny_app.species_search import species_search_job
 from shiny_app.workspace_state import WorkspaceState
@@ -177,7 +177,8 @@ def _build_report(species_name: str, universal_id: str, categories: list[str], r
         "reference_style": reference_style,
         "categories_included": result.get("categories_included", []),
     }
-    STATE.update(get_session_id(), report=report)
+    # Kept per search, so reopening a past search shows its own last report.
+    STATE.mutate(get_session_id(), lambda s: s.setdefault("reports", {}).__setitem__(universal_id, report))
     return report
 
 
@@ -657,6 +658,50 @@ def server(input, output, session):
     def _step_info():
         ui.modal_show(shell.step_modal(input.step_info()))
 
+    # ── Your searches (Home) ────────────────────────────────────────────────
+
+    # Reading every search takes a moment, so it runs as an extended task: the
+    # output shows the last result, and a newer request cancels a stale one.
+    @reactive.extended_task
+    async def searches_task(folder: Path, current_uid, research_state: dict, reports: dict):
+        rows = await asyncio.to_thread(searches.list_searches, folder, current_uid, research_state, reports)
+        species = sorted({r["species"] for r in rows})
+        found = await asyncio.gather(*[asyncio.to_thread(fetch_silhouette, name) for name in species])
+        silhouettes = {name: "data:image/png;base64," + base64.b64encode(Path(f["path"]).read_bytes()).decode()
+                       for name, f in zip(species, found) if f}
+        return rows, silhouettes
+
+    @reactive.effect
+    def _refresh_searches():
+        ws = workspace_id()
+        req(ws)
+        # Deduped inputs only: a new search, a merge or a report refreshes the
+        # list; job progress ticks do not.
+        args = (run_in_workspace(ws, get_session_cache_base), selection()[0], research_view(), reports_view())
+        searches_task.cancel()
+        searches_task.invoke(*args)
+
+    @render.ui
+    def your_searches():
+        rows, silhouettes = searches_task.result()
+        return searches.searches_ui(rows, silhouettes)
+
+    @reactive.effect
+    @reactive.event(input.open_search)
+    def _open_search():
+        target = input.open_search()
+        ws = workspace_id()
+        busy = [j for j in RUNNER.recent(ws) if j.status in ACTIVE and not j.kind.startswith("distribution_map")]
+        if busy:
+            ui.notification_show("Wait for the running job to finish before opening another search.", type="warning")
+            return
+        folder = run_in_workspace(ws, get_session_cache_base)
+        current = selection()[0]
+        RESEARCH.mutate(ws, lambda s: research_service.switch_research(s, target, current, folder))
+        STATE.update(ws, **searches.selection_for(folder, target))
+        active_source.set(None)
+        ui.update_navset("view", selected="knowledge_base")
+
     @reactive.calc
     async def species_extras():
         """Silhouette and EU flag for the context bar (network/disk: in a thread)."""
@@ -1098,10 +1143,18 @@ def server(input, output, session):
     # `selection`, so job progress does not reload the PDF iframe.
     last_report = reactive.value(None)
 
+    # Every search's last report, deduped like `selection`.
+    reports_view = reactive.value({})
+
     @reactive.effect
     def _follow_report():
-        report = workspace_state().get("report")
-        last_report.set(report if report and report.get("universal_id") == selection()[0] else None)
+        state, uid = workspace_state(), selection()[0]
+        reports = dict(state.get("reports") or {})
+        legacy = state.get("report") or {}  # before reports were kept per search
+        if legacy.get("universal_id"):
+            reports.setdefault(legacy["universal_id"], legacy)
+        reports_view.set(reports)
+        last_report.set(reports.get(uid))
 
     @render.ui
     async def report_topics():
