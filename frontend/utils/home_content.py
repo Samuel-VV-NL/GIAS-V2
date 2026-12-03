@@ -127,7 +127,7 @@ FLOW_STEPS = [
 
 SCREENS = [
     ("search",    "01 · ingest",   "Search & ingest",
-     "Name → synonyms → six databases in parallel, narrated step by step."),
+     "From a name to its synonyms to six databases in parallel, narrated step by step."),
     ("dashboard", "02 · centrepiece", "Knowledge base",
      "All collected facts by topic; taxonomic & distribution conflicts surfaced, never hidden."),
     ("research",  "03 · discovery",   "Deep research",

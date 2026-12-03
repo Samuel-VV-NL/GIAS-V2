@@ -14,8 +14,8 @@ from urllib.parse import quote
 
 from shiny import ui
 
-from frontend.utils.home_content import FLOW_STEPS, PRINCIPLES, SCREENS, STEP_CONTENT
-from frontend.utils.icons import STEP_ICONS, _svg_wrap
+from frontend.utils.home_content import PRINCIPLES, SCREENS, STEP_CONTENT
+from frontend.utils.icons import GLYPH_ICONS, STEP_ICONS, _svg_wrap
 
 # Tokens from .streamlit/config.toml, so both apps share one palette.
 THEME = ui.Theme("shiny").add_defaults(
@@ -59,13 +59,65 @@ def step_icon(key: str, stroke: str, size: int = 22):
     return ui.HTML(_svg_wrap(STEP_ICONS.get(key, ""), stroke=stroke, size=size))
 
 
+# Interface icons (same line style as the step icons), used instead of typed
+# arrows: ← → ↗ in text read as unfinished.
+_UI_ICONS = {
+    "info": "<circle cx='12' cy='12' r='10'/><line x1='12' y1='16' x2='12' y2='12'/><line x1='12' y1='8' x2='12.01' y2='8'/>",
+    "external": ("<path d='M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'/><polyline points='15 3 21 3 21 9'/>"
+                 "<line x1='10' y1='14' x2='21' y2='3'/>"),
+    "arrow-right": "<line x1='5' y1='12' x2='19' y2='12'/><polyline points='12 5 19 12 12 19'/>",
+    "plus": "<line x1='12' y1='5' x2='12' y2='19'/><line x1='5' y1='12' x2='19' y2='12'/>",
+    "filter": "<polygon points='22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3'/>",
+    "refresh": "<polyline points='23 4 23 10 17 10'/><path d='M20.49 15a9 9 0 1 1-2.12-9.36L23 10'/>",
+    "upload": ("<path d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/><polyline points='17 8 12 3 7 8'/>"
+               "<line x1='12' y1='3' x2='12' y2='15'/>"),
+    "link": ("<path d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/>"
+             "<path d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/>"),
+}
+
+
+def icon(key: str, size: int = 16):
+    """An interface or step icon in the current text colour."""
+    return ui.HTML(_svg_wrap(_UI_ICONS.get(key) or STEP_ICONS.get(key) or GLYPH_ICONS.get(key, ""), size=size))
+
+
 def help_icon(text: str, placement: str = "auto"):
     """A small ⓘ with the explanation in a tooltip (Streamlit's help= texts)."""
-    return ui.tooltip(ui.span("ⓘ", class_="gias-help", tabindex="0", aria_label="Help"), text, placement=placement)
+    return ui.tooltip(ui.span(icon("info", 14), class_="gias-help", tabindex="0", aria_label="Help"), text, placement=placement)
 
 
 def with_help(label, text: str):
-    return ui.span(label, " ", help_icon(text))
+    # The no-break space keeps the ⓘ on the line of the label's last word.
+    return ui.span(label, "\u00a0", help_icon(text))
+
+
+def help_button(key: str, label: str = "How it works"):
+    """Quiet button that opens the help text for `key` (see PAGE_HELP in app.py) in a dialog."""
+    return ui.tags.button(icon("info"), ui.span(label), type="button", class_="btn btn-sm gias-btn-quiet",
+                          onclick=set_input_js("page_help", key))
+
+
+def nav_button(view: str, label: str, icon_key: str, tip: str | None = None):
+    """Quiet button that opens another page (instead of an underlined "← link")."""
+    button = ui.tags.button(icon(icon_key), ui.span(label), type="button", class_="btn btn-sm gias-btn-quiet",
+                            onclick=set_input_js("nav_to", view))
+    return ui.tooltip(button, tip, placement="bottom") if tip else button
+
+
+def page_header(title, lead: str | None = None, actions=()):
+    """Every page starts the same way: title and one short lead on the left,
+    page-level buttons (help, navigation) on the right."""
+    return ui.div(
+        ui.div(ui.h1(title, class_="gias-page-title"), ui.p(lead, class_="gias-lead") if lead else None,
+               class_="gias-page-head-text"),
+        ui.div(*actions, class_="gias-page-actions") if actions else None,
+        class_="gias-page-head",
+    )
+
+
+def section_title(title, *extra):
+    """Section heading inside a page, with optional help button or note beside it."""
+    return ui.div(ui.h2(title, class_="gias-section-title"), *extra, class_="gias-section-head")
 
 
 def set_input_js(input_id: str, value) -> str:
@@ -107,17 +159,6 @@ def sidebar(served_by: str):
         ui.output_ui("spine"),
         ui.output_ui("account"),
         ui.div(
-            ui.strong("⚠ Disclaimer"),
-            ui.div("GIAS assists your research. It does not replace your judgment."),
-            ui.tags.ul(
-                ui.tags.li("Coverage is not guaranteed. Not every fact about a species will be found."),
-                ui.tags.li("AI can make mistakes. Always verify against the original sources."),
-                ui.tags.li("Your expertise stays essential for interpretation and decisions."),
-                ui.tags.li("Inactive sessions are automatically cleared after 5 hours."),
-            ),
-            class_="gias-disclaimer",
-        ),
-        ui.div(
             "Built by ", ui.strong("Samuel Vander Velpen"),
             ui.div(ui.img(src="images/" + quote("EN_fundedbyEU_VERTICAL_RGB_WHITE Outline.png"), alt="Funded by the European Union")),
             ui.div(f"Served by {served_by}", class_="gias-served-by"),
@@ -130,14 +171,32 @@ def sidebar(served_by: str):
     )
 
 
+def disclaimer_modal():
+    """Shown on every page load until acknowledged (was a sidebar box)."""
+    return ui.modal(
+        ui.p("GIAS assists your research. It does not replace your judgment."),
+        ui.tags.ul(
+            ui.tags.li("Coverage is not guaranteed. Not every fact about a species will be found."),
+            ui.tags.li("AI can make mistakes. Always verify against the original sources."),
+            ui.tags.li("Your expertise stays essential for interpretation and decisions."),
+            ui.tags.li("Inactive sessions are automatically cleared after 5 hours."),
+        ),
+        title=ui.span(icon("warning", 20), " Before you start"),
+        footer=ui.modal_button("I understand", class_="btn-primary"),
+        easy_close=False,
+        class_="gias-disclaimer",
+    )
+
+
 def species_bar_ui(species: str, original: str, n_variants: int, silhouette: str | None,
                    eu_concern: bool, n_fields, n_sources):
     """Species context bar shown above every view once a species is loaded."""
-    name = [ui.div(species, class_="gias-species")]
+    sub = []
     if original and original.lower() != species.lower():
-        name.append(ui.p(f"Your original input: {original}", class_="gias-species-sub"))
+        sub.append(f"you typed “{original}”")
     if n_variants > 1:
-        name.append(ui.p(f"{n_variants} name variants searched", class_="gias-species-sub"))
+        sub.append(f"{n_variants} name variants searched")
+    name = [ui.div(species, class_="gias-species"), ui.p(" · ".join(sub), class_="gias-species-sub") if sub else None]
     identity = ui.div(
         ui.img(src=silhouette, alt="") if silhouette else None,
         ui.div(*name),
@@ -155,70 +214,61 @@ def species_bar_ui(species: str, original: str, n_variants: int, silhouette: str
 
 
 def home_ui():
+    colours = {"ocean": "#2E9DB5", "kelp": "#2E9E8B", "gold": "#DDA033"}
     principles = [
-        ui.card(
-            ui.div(step_icon(key, {"ocean": "#2E9DB5", "kelp": "#2E9E8B", "gold": "#DDA033"}[variant], 20)),
-            ui.strong(title),
+        ui.div(
+            ui.div(step_icon(key, colours[variant], 22), ui.strong(title), class_="gias-principle-head"),
             ui.p(caption, class_="gias-muted mb-0"),
+            class_="gias-principle",
         )
         for key, variant, title, caption in PRINCIPLES
     ]
-    flow = []
-    for i, (key, label) in enumerate(FLOW_STEPS):
-        flow.append(ui.div(step_icon(key, "#136BAE", 24), ui.span(label), class_="d-flex flex-column align-items-center gap-1"))
-        if i < len(FLOW_STEPS) - 1:
-            flow.append(ui.span("→", class_="gias-muted"))
-    screens = [
-        ui.card(
-            ui.div(
-                ui.div(step_icon(key, "#136BAE", 32), class_="gias-thumb"),
-                ui.div(
-                    ui.div(eyebrow, class_="small fw-semibold", style="color:var(--cyan-600);letter-spacing:.06em;"),
-                    ui.h5(title),
-                    ui.p(desc, class_="gias-muted"),
-                    ui.tags.button("How this step works →", type="button", class_="btn btn-outline-primary btn-sm",
-                                   onclick=set_input_js("step_info", key)),
-                    style="min-width:0;",
-                ),
-                class_="d-flex gap-3 align-items-start",
-            ),
-            class_="gias-step-card",
+    # One row of five clickable steps (was a step strip plus five cards).
+    steps = [
+        ui.tags.button(
+            ui.div(ui.span(str(i), class_="gias-step-num"), step_icon(key, "#136BAE", 26), class_="gias-step-card-head"),
+            ui.div(title, class_="gias-step-card-title"),
+            ui.p(desc, class_="gias-muted mb-0"),
+            type="button", class_="gias-step-card", onclick=set_input_js("step_info", key),
+            aria_label=f"How {title} works",
         )
-        for key, eyebrow, title, desc in SCREENS
+        for i, (key, _eyebrow, title, desc) in enumerate(SCREENS, start=1)
     ]
     return ui.div(
         ui.div(
             ui.div(
-                ui.img(src="images/GuardIAS_icon.png", alt="GIAS shield", width="110", height="110"),
+                ui.img(src="images/GuardIAS_icon.png", alt="GIAS shield", width="96", height="96", class_="gias-hero-logo"),
                 ui.div(
                     ui.div("G.I.A.S.", class_="gias-wordmark"),
                     ui.div("Intelligence Analyst System", class_="gias-hero-sub"),
-                    style="text-align:left;",
+                    class_="text-start gias-hero-brand",
                 ),
                 class_="d-flex flex-wrap align-items-center justify-content-center gap-4 mb-4",
             ),
-            ui.h1("One place to assemble what's known about an ", ui.em("invasive species.", style="color:var(--cyan-600);"),
-                  style="font-weight:500;color:var(--ocean-900);text-align:left;"),
+            ui.h1("One place to assemble what's known about an ", ui.em("invasive species."), class_="gias-hero-title"),
             ui.p(
                 "A modern, transparent workspace for aquatic invasion biology. GIAS queries six authoritative "
                 "databases simultaneously, discovers relevant literature, and lets you assemble a fully "
-                "source-traceable dossier — with every fact approved by you before it joins the knowledge base.",
-                class_="tagline", style="text-align:left;",
+                "source-traceable dossier, with every fact approved by you before it joins the knowledge base.",
+                class_="gias-hero-lead",
             ),
-            ui.input_action_button("home_start", "Start researching →", class_="btn-primary btn-lg px-5"),
+            ui.input_action_button("home_start", "Start researching", class_="btn-primary btn-lg px-5"),
             class_="gias-hero",
         ),
         ui.output_ui("your_searches"),
-        ui.layout_column_wrap(*principles, width="240px"),
-        ui.div("How to use GIAS", class_="gias-eyebrow"),
-        ui.p("Five steps from a species name to a complete intelligence dossier. Click any step below to learn what it does and what to do."),
-        ui.div(*flow, class_="d-flex flex-wrap align-items-center justify-content-center gap-3 p-3 mb-3 gias-card-paper border rounded-3"),
-        ui.layout_column_wrap(*screens, width="360px"),
+        ui.div(*principles, class_="gias-principles"),
+        section_title("How to use GIAS",
+                      ui.span("Five steps from a species name to a complete dossier. Click a step to see how it works.",
+                              class_="gias-muted")),
+        ui.div(*steps, class_="gias-steps"),
         ui.div(
             ui.div(ui.strong("Samuel Vander Velpen"), ui.div("Developed as the primary project for Samuel's Master's thesis.", class_="gias-muted")),
-            ui.img(src="images/guardias_logo.png", alt="GuardIAS"),
-            ui.img(src="images/NAI_Logo.png", alt="NAI"),
-            ui.img(src="images/EN_fundedbyEU_VERTICAL_RGB_Monochrome.png", alt="Funded by the European Union"),
+            ui.div(
+                ui.img(src="images/guardias_logo.png", alt="GuardIAS"),
+                ui.img(src="images/NAI_Logo.png", alt="NAI"),
+                ui.img(src="images/EN_fundedbyEU_VERTICAL_RGB_Monochrome.png", alt="Funded by the European Union"),
+                class_="gias-credit-logos",
+            ),
             class_="gias-credit",
         ),
     )

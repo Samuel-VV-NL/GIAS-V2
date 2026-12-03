@@ -193,20 +193,16 @@ app_ui = ui.page_sidebar(
             ui.nav_panel("Home", shell.home_ui(), value="home"),
             ui.nav_panel(
                 "Search",
-                ui.h2("Search"),
-                ui.p("Enter a species name and GIAS will attempt to match it to an accepted Latin binomial. "
-                     "For the most reliable results, use the Latin name directly. If you enter a common or vernacular "
-                     "name, verify that the resolved name matches the species you intended before relying on the results. "
-                     "GIAS then searches all six biodiversity databases across every known synonym variant."),
-                ui.hr(),
+                shell.page_header(
+                    "Search",
+                    "Enter a species name. GIAS matches it to an accepted Latin name, then searches six "
+                    "biodiversity databases across every known synonym.",
+                ),
                 ui.div(
                     ui.input_text("species", None, placeholder="e.g. red swamp crayfish, Procambarus clarkii, écrevisse rouge…",
                                   width="100%"),
-                    ui.div(
-                        ui.input_action_button("search", "🔍 Fetch species data", class_="btn-primary flex-grow-1"),
-                        ui.input_action_button("cancel", "Cancel", disabled=True),
-                        class_="d-flex flex-wrap gap-2 mb-3",
-                    ),
+                    ui.input_action_button("search", "Fetch species data", icon=shell.icon("search"), class_="btn-primary"),
+                    ui.input_action_button("cancel", "Cancel", disabled=True, class_="btn-outline-secondary"),
                     class_="gias-search-box",
                 ),
                 ui.output_ui("search_progress"),
@@ -219,7 +215,7 @@ app_ui = ui.page_sidebar(
                 ui.output_ui("research_header"),
                 ui.layout_sidebar(
                     ui.sidebar(
-                        ui.div("1 · Topics", class_="gias-side-title"),
+                        ui.div("1 · Topics", class_="gias-step-title"),
                         ui.output_ui("research_topics_ui"),
                         ui.accordion(
                             ui.accordion_panel(
@@ -230,54 +226,61 @@ app_ui = ui.page_sidebar(
                             ),
                             open=False, class_="gias-beta",
                         ),
-                        ui.div("2 · Filters", class_="gias-side-title"),
+                        ui.div("2 · Filters", class_="gias-step-title"),
                         research.filters_ui(),
                         ui.div(
-                            ui.input_action_button("research_run", "Run Research", class_="btn-primary flex-grow-1"),
-                            ui.input_action_button("research_stop", "Stop", disabled=True),
+                            # Disabled buttons get no pointer events, so the tip sits on a wrapper.
+                            ui.tooltip(
+                                ui.span(ui.input_action_button("research_run", "Run Research", class_="btn-primary w-100"),
+                                        class_="d-block flex-grow-1", tabindex="0"),
+                                "Finds sources for the ticked topics. For topics already researched, use Find more sources.",
+                            ),
+                            ui.input_action_button("research_stop", "Stop", disabled=True, class_="btn-outline-secondary"),
                             class_="d-flex gap-2",
                         ),
-                        ui.p("Finds sources for the ticked topics. For topics already researched, use Find more sources.",
-                             class_="gias-muted small mb-1"),
                         ui.output_ui("research_round_status"),
                         ui.popover(
-                            ui.tags.button("Source finding hit errors? Reset", type="button", class_="btn btn-link btn-sm p-0 text-start"),
+                            ui.tags.button(shell.icon("refresh"), ui.span("Reset & retry search"), type="button",
+                                           class_="btn btn-sm gias-btn-quiet align-self-start"),
                             ui.p("Only use this if source finding hit errors (e.g. ran out of API credits). It re-searches your "
                                  "researched topics from scratch and adds any new results.", class_="small"),
                             ui.input_action_button("research_reset", "Reset & retry search", class_="btn-outline-secondary btn-sm"),
                             title="Reset & retry",
                         ),
-                        width=340, open="desktop", gap="0.75rem", class_="gias-research-sidebar",
+                        width=340, open={"desktop": "open", "mobile": "always-above"}, max_height_mobile="none",
+                        gap="0.75rem", class_="gias-research-sidebar",
                     ),
                     ui.div(
                         ui.div(
-                            ui.h4("3 · Sources found", class_="mb-0"),
-                            ui.popover(ui.tags.button("How does source extraction work?", type="button", class_="btn btn-link btn-sm"),
-                                       ui.markdown(research.ABOUT_EXTRACTION), placement="bottom"),
-                            class_="d-flex flex-wrap align-items-center gap-2 mb-2",
+                            ui.div("3 · Sources", class_="gias-step-title"),
+                            shell.help_button("extraction", "How extraction works"),
+                            class_="gias-step-head",
                         ),
                         ui.layout_columns(
                             ui.div(
                                 ui.div(
                                     ui.popover(
-                                        ui.input_action_button("add_pdf_open", "+ Add PDF", class_="btn-outline-primary btn-sm w-100"),
+                                        ui.input_action_button("add_pdf_open", "Add PDF", icon=shell.icon("upload"), class_="btn-outline-primary btn-sm w-100"),
                                         ui.p("Upload PDFs from trusted sources. Topics are detected after you analyze them.", class_="small"),
                                         ui.input_file("manual_pdfs", None, accept=[".pdf"], multiple=True),
                                         title="Add papers",
                                     ),
                                     ui.popover(
-                                        ui.input_action_button("filter_open", "Filter", class_="btn-outline-secondary btn-sm w-100"),
+                                        ui.input_action_button("filter_open", "Filter", icon=shell.icon("filter"), class_="btn-outline-primary btn-sm w-100"),
                                         ui.output_ui("research_filter_ui"),
                                         title="Filter sources",
                                     ),
                                     class_="d-grid gap-2 mb-2", style="grid-template-columns:1fr 1fr;",
                                 ),
                                 ui.input_switch("research_show_low", shell.with_help(
-                                    "Show low-relevance sources",
+                                    "Show low relevance",
                                     "GIAS's relevance check found these papers mostly unrelated to the species or topic.")),
                                 ui.output_ui("research_sources_ui"),
-                                ui.input_action_button("find_more", "Find more sources on the researched topics",
-                                                       class_="btn-outline-secondary btn-sm w-100 mt-2"),
+                                ui.tooltip(
+                                    ui.input_action_button("find_more", "Find more sources", icon=shell.icon("search"),
+                                                           class_="btn-outline-primary btn-sm w-100 mt-2"),
+                                    "Searches again on the topics you already researched.",
+                                ),
                                 ui.output_ui("find_more_status"),
                             ),
                             ui.card(ui.output_ui("study_panel"), full_screen=True, class_="gias-study-card"),
@@ -290,26 +293,29 @@ app_ui = ui.page_sidebar(
             ),
             ui.nav_panel(
                 "Report",
-                ui.h2("Build report"),
-                ui.p(ui.tags.a("← Knowledge base", href="#", onclick=shell.set_input_js("nav_to", "knowledge_base") + "; return false;"),
-                     " — to inspect data extracted during Deep Research, open the Knowledge base.", class_="gias-muted"),
+                shell.page_header(
+                    "Build report",
+                    "Pick the topics and a reference style, then build a citable PDF from your knowledge base.",
+                    actions=(shell.nav_button("knowledge_base", "Knowledge base", "dashboard",
+                                              tip="Inspect the data extracted during Deep research"),
+                             shell.help_button("report")),
+                ),
                 ui.output_ui("report_merge_banner"),
-                ui.popover(ui.tags.button("What can you do on this page?", type="button", class_="btn btn-link btn-sm p-0 mb-3"),
-                           ui.markdown(REPORT_HELP), placement="bottom"),
                 ui.layout_sidebar(
                     ui.sidebar(
-                        ui.div("1 · Topics in report", class_="gias-side-title"),
+                        ui.div("1 · Topics in report", class_="gias-step-title"),
                         ui.output_ui("report_topics"),
-                        ui.div("2 · Reference style", class_="gias-side-title"),
+                        ui.div("2 · Reference style", class_="gias-step-title"),
                         ui.input_radio_buttons("report_style", None, choices=REFERENCE_STYLES),
                         ui.div(
                             ui.input_action_button("report_build", "Build report", class_="btn-primary flex-grow-1"),
-                            ui.input_action_button("report_cancel", "Cancel", disabled=True),
+                            ui.input_action_button("report_cancel", "Cancel", disabled=True, class_="btn-outline-secondary"),
                             class_="d-flex gap-2",
                         ),
                         ui.output_ui("report_status"),
                         ui.output_ui("report_stale"),
-                        width=340, open="desktop", gap="0.75rem", class_="gias-research-sidebar",
+                        width=340, open={"desktop": "open", "mobile": "always-above"}, max_height_mobile="none",
+                        gap="0.75rem", class_="gias-research-sidebar",
                     ),
                     ui.card(
                         ui.card_header("Preview"),
@@ -382,7 +388,7 @@ def _pdf_iframe(route: str, name: str):
 def _search_progress_ui(job):
     """Render a species-search job snapshot. Tags escape every value."""
     if job is None:
-        return ui.p("No search in this workspace yet.")
+        return None
     progress = job.progress
     if job.status in ACTIVE and job.stop.is_set():
         status = "Cancelling… (waiting for the current database calls)"
@@ -440,7 +446,7 @@ def _search_progress_ui(job):
         ui.p("Database results appear here as each one answers.", class_="gias-muted")
     header = ui.div(
         ui.div(ui.span(f"“{progress.get('query', '')}”", class_="gias-query"),
-               *([ui.span("→", class_="gias-arrow"), ui.em(progress["corrected_name"], class_="gias-resolved")]
+               *([ui.span(shell.icon("arrow-right", 22), class_="gias-arrow"), ui.em(progress["corrected_name"], class_="gias-resolved")]
                  if progress.get("corrected_name") else []),
                class_="gias-resolve-line"),
         ui.p(status, class_="gias-muted small mb-2"),
@@ -448,9 +454,21 @@ def _search_progress_ui(job):
     return ui.div(header, ui.layout_columns(ui.card(pipeline), sources, col_widths={"sm": (12, 12), "lg": (4, 8)}))
 
 
+# Help dialogs opened by shell.help_button(key): (title, markdown).
+PAGE_HELP = {
+    "knowledge_base": ("About the knowledge base", knowledge_base.ABOUT),
+    "research": ("About Deep research", research.ABOUT_DEEP_RESEARCH),
+    "extraction": ("How source extraction works", research.ABOUT_EXTRACTION),
+    "report": ("About building a report", REPORT_HELP),
+}
+
+
 def server(input, output, session):
     # A network blip rejoins this live session instead of "Disconnected".
     session.allow_reconnect(True)
+    # Every page load (a new session) asks the user to acknowledge the
+    # disclaimer; a reconnect keeps the session, so it is not asked again.
+    ui.modal_show(shell.disclaimer_modal())
     workspace_id = reactive.value(None)
     workspace_version = reactive.value(0)
     counter = itertools.count(1)
@@ -658,6 +676,12 @@ def server(input, output, session):
     def _step_info():
         ui.modal_show(shell.step_modal(input.step_info()))
 
+    @reactive.effect
+    @reactive.event(input.page_help)
+    def _page_help():
+        title, body = PAGE_HELP[input.page_help()]
+        ui.modal_show(ui.modal(ui.markdown(body), title=title, size="l", easy_close=True))
+
     # ── Your searches (Home list + sidebar account) ─────────────────────────
 
     # Reading every search takes a moment, so it runs off the reactive cycle and
@@ -755,11 +779,10 @@ def server(input, output, session):
         species_name = selection()[1]
         if not species_name:
             return ui.p("No species loaded yet. Start by searching for a species.")
-        return ui.div(
-            ui.h2("Deep research: ", ui.em(species_name), class_="mb-0"),
-            ui.popover(ui.tags.button("What does Deep Research do?", type="button", class_="btn btn-link btn-sm"),
-                       ui.markdown(research.ABOUT_DEEP_RESEARCH), placement="bottom"),
-            class_="d-flex flex-wrap align-items-center gap-2 mb-3",
+        return shell.page_header(
+            "Deep research",
+            "Find scientific studies beyond the six databases, extract their facts and merge the ones you approve.",
+            actions=(shell.help_button("research"),),
         )
 
     @render.ui
@@ -1080,7 +1103,8 @@ def server(input, output, session):
     @render.ui
     async def species_bar():
         universal_id, species_name, _ = selection()
-        if not universal_id:
+        # Home and Search come before a species: no context bar there.
+        if not universal_id or input.view() in shell.OPEN_STEPS:
             return None
         data, extras = await kb_data(), await species_extras()
         state = STATE.get(workspace_id())
@@ -1241,7 +1265,8 @@ def server(input, output, session):
     def report_ready():
         report, route = last_report(), pdf_routes().get("reports")
         if not (report and route):
-            return ui.p("Tick the topics, choose a reference style and build the report. The PDF appears here.", class_="gias-muted")
+            return ui.div(shell.icon("report", 32), ui.p("Your report appears here once it is built.", class_="mb-0"),
+                          class_="gias-empty")
         return ui.div(
             ui.div(
                 ui.span(ui.strong("Report ready"), f" · {len(report['categories_included'])} topic(s) · {REFERENCE_STYLES[report['reference_style']]}"),
@@ -1286,6 +1311,11 @@ def server(input, output, session):
         ext = await kb_extras()
         custom = research_view().get("custom_topics", [])
         return ui.div(
+            shell.page_header(
+                "Knowledge base",
+                "Everything collected about this species, by topic. Every fact keeps its source.",
+                actions=(shell.help_button("knowledge_base"),),
+            ),
             knowledge_base.identity_ui(species_name, data["tax_data"], data["image_url"], fields, ext),
             ui.div(
                 f"⚠ Synonym lookup was incomplete — {', '.join(s.split(':')[0] for s in failed)} could not be reached. "
@@ -1294,16 +1324,12 @@ def server(input, output, session):
             ) if failed else None,
             ui.output_ui("distribution_map", class_="mt-4"),
             ui.output_ui("kb_distribution_details"),
-            ui.div(
-                ui.h4("Topic details", class_="mb-0"),
-                ui.popover(ui.tags.button("What is this page?", type="button", class_="btn btn-link btn-sm"),
-                           ui.markdown(knowledge_base.ABOUT), placement="bottom"),
-                ui.span(f"· including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,
-                class_="d-flex flex-wrap align-items-center gap-2 gias-section-title",
+            shell.section_title(
+                "Topic details",
+                ui.span(f"including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,
             ),
-            ui.layout_column_wrap(*[knowledge_base.topic_card(key, fields.get(key, {}))
-                                    for key in knowledge_base.topic_keys(fields, custom)], width="240px", fill=False,
-                                   class_="gias-topic-wrap"),
+            ui.div(*[knowledge_base.topic_card(key, fields.get(key, {})) for key in knowledge_base.topic_keys(fields, custom)],
+                   class_="gias-topic-wrap"),
             ui.div(knowledge_base.sources_ui(ext, ui.output_ui("kb_cabi_card")), class_="mt-4"),
         )
 

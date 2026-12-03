@@ -62,8 +62,8 @@ def status_badge(source: dict) -> tuple[str, str]:
     if source.get("suggested_topics_analysis") is not None:
         return "● analyzed", "warning"
     if has_pdf(source):
-        return "▶ PDF ready", "primary"
-    return "▶ not started", "secondary"
+        return "PDF ready", "primary"
+    return "not started", "secondary"
 
 
 def relevance_badge(source: dict) -> tuple[str, str] | None:
@@ -292,6 +292,11 @@ def _running(job) -> bool:
     return job is not None and job.status in ACTIVE
 
 
+def _busy(text: str):
+    """A running step: small spinner and what is happening."""
+    return ui.p(ui.span(class_="spinner-border spinner-border-sm me-2", role="status", aria_hidden="true"), text, class_="small")
+
+
 def _button(label: str, action: str, key: str, primary: bool = False, disabled: bool = False, tip: str | None = None):
     button = ui.tags.button(label, type="button", disabled=disabled or None,
                             class_="btn btn-sm " + ("btn-primary" if primary else "btn-outline-secondary"),
@@ -304,10 +309,10 @@ def _pdf_section(view: StudyView):
     source, key = view.source, view.key
     if view.pdf_src:
         return ui.div(
-            ui.div(ui.span("📄 PDF attached", class_="small"), _button("Clear PDF", "clear_pdf", key),
+            ui.div(ui.span(shell.icon("document"), " PDF attached", class_="small"), _button("Clear PDF", "clear_pdf", key),
                    class_="d-flex flex-wrap align-items-center gap-2"),
             ui.tags.details(
-                ui.tags.summary("View source PDF"),
+                ui.tags.summary(shell.icon("document"), " View source PDF", class_="btn btn-sm btn-outline-primary"),
                 ui.tags.iframe(src=view.pdf_src, title="Source PDF", loading="lazy", style="width:100%;height:75vh;border:0;"),
                 class_="mt-2",
             ),
@@ -315,7 +320,7 @@ def _pdf_section(view: StudyView):
         )
     job = view.fetch_job
     if _running(job):
-        status = ui.p("⏳ Fetching PDF…", class_="small")
+        status = _busy("Fetching PDF…")
     elif job is not None and job.status == "failed":
         status = ui.p(f"⚠ Auto fetch failed — upload the PDF. ({job.error})", class_="small text-warning")
     else:
@@ -335,7 +340,7 @@ def _analysis_section(view: StudyView):
     source, key, job = view.source, view.key, view.analyze_job
     analysis = source.get("suggested_topics_analysis")
     if _running(job):
-        return ui.p("⏳ " + (job.progress.get("stage") or "Analyzing study…"), class_="small")
+        return _busy(job.progress.get("stage") or "Analyzing study…")
     failed = ui.p(f"Analysis failed: {job.error}", class_="text-danger small") if job is not None and job.status == "failed" else None
     if analysis is None:
         return ui.div(failed, _button("Analyze study", "analyze", key, primary=True, disabled=not view.pdf_src,
@@ -410,7 +415,7 @@ def _topic_facts(view: StudyView, topic: str, result: dict):
                 ui.strong(name.replace("_", " ").title() + ": "), _fact_value_text(value),
                 class_="form-check-label",
             ),
-            ui.tags.a(f"page {page} ↗", href=f"{view.pdf_src}#page={page}", target="_blank", rel="noopener",
+            ui.tags.a(f"page {page} ", shell.icon("external", 12), href=f"{view.pdf_src}#page={page}", target="_blank", rel="noopener",
                       class_="small ms-2", title="Open the PDF at this page") if page and view.pdf_src else None,
             class_="gias-fact",
         ))
@@ -444,7 +449,7 @@ def _results_tabs(view: StudyView):
         return None
     panels = []
     if context:
-        panels.append(ui.nav_panel("📄 Paper summary", _context_summary(context), value="__summary__"))
+        panels.append(ui.nav_panel("Paper summary", _context_summary(context), value="__summary__"))
     for topic, result in results.items():
         status = result.get("extraction_status")
         n = len(result.get("extracted_data") or {})
@@ -462,7 +467,7 @@ def _extract_section(view: StudyView):
     source, key, job = view.source, view.key, view.extract_job
     if _running(job):
         p = job.progress
-        return ui.div(ui.p(f"⏳ {p.get('stage') or 'Extracting…'} ({p.get('done', 0)}/{p.get('total', '?')} topics done)", class_="small"),
+        return ui.div(_busy(f"{p.get('stage') or 'Extracting…'} ({p.get('done', 0)}/{p.get('total', '?')} topics done)"),
                       ui.tags.progress(value=str(p.get("done", 0)), max=str(p.get("total") or 1), style="width:100%;"))
     failed = ui.p(f"Extraction failed: {job.error}", class_="text-danger small") if job is not None and job.status == "failed" else None
     pending = research_service.topics_to_extract(source)
@@ -482,7 +487,7 @@ def _merge_section(view: StudyView):
     if not n:
         return None
     if _running(job):
-        return ui.p("⏳ Merging into the knowledge base…", class_="small")
+        return _busy("Merging into the knowledge base…")
     failed = ui.p(f"Merge failed: {job.error}", class_="text-danger small") if job is not None and job.status == "failed" else None
     return ui.div(
         failed,
@@ -526,19 +531,21 @@ def _provenance(source: dict, via: str):
 
 def study_panel_ui(view: StudyView | None):
     if view is None:
-        return ui.p("← Select a source from the list to open it here and start analyzing.", class_="gias-muted")
+        return ui.div(shell.icon("document", 32), ui.p("Select a source from the list to open it here.", class_="mb-0"),
+                      class_="gias-empty")
     source = view.source
     apis = source.get("source_api") or []
     apis = [apis] if isinstance(apis, str) else apis
     via = " · ".join(api_label(a) for a in apis)
     links = []
     if source.get("doi"):
-        links.append(ui.tags.a(f"DOI {source['doi']}", href=f"https://doi.org/{source['doi']}", target="_blank", rel="noopener"))
+        links.append(ui.tags.a(f"DOI {source['doi']} ", shell.icon("external", 14), href=f"https://doi.org/{source['doi']}", target="_blank", rel="noopener"))
     elif source.get("url") and not source.get("is_manual_upload"):
-        links.append(ui.tags.a(source.get("domain") or "Open source ↗", href=source["url"], target="_blank", rel="noopener"))
+        links.append(ui.tags.a(source.get("domain") or "Open source", " ", shell.icon("external", 14), href=source["url"],
+                               target="_blank", rel="noopener"))
 
     body = [
-        ui.h4(source.get("title") or "Untitled source"),
+        ui.h2(source.get("title") or "Untitled source", class_="gias-study-title"),
         _meta_line(source),
         ui.p(*links) if links else None,
         _provenance(source, via),

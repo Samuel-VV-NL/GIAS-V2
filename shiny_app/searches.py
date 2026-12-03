@@ -19,7 +19,7 @@ from pathlib import Path
 from shiny import ui
 
 from core.cache_layer.categorized_data_helpers import count_topic_stats, load_categorized_data_by_id
-from shiny_app.shell import set_input_js
+from shiny_app.shell import section_title, set_input_js
 
 
 def _read(path: Path) -> dict:
@@ -100,7 +100,7 @@ def searches_ui(rows: list[dict], silhouettes: dict[str, str | None]):
             class_="gias-search-row" + (" is-current" if row["current"] else ""),
         ))
     return ui.div(
-        ui.div("Your searches", class_="gias-eyebrow"),
+        section_title("Your searches"),
         ui.div(*cards, class_="gias-search-list"),
         class_="gias-your-searches",
     )
@@ -136,7 +136,7 @@ def account_ui(rows: list[dict], silhouettes: dict[str, str | None], limit: int 
                                          title=f"Open {row['species']}",
                                          onclick=set_input_js("open_search", row["universal_id"])))
     all_searches = ui.tags.a(
-        "All searches →", href="#", class_="gias-account-more",
+        "See all searches", href="#", class_="gias-account-more",
         onclick=set_input_js("nav_to", "home")
         + "; setTimeout(()=>document.getElementById('your_searches')?.scrollIntoView({behavior:'smooth'}),300); return false;",
     )

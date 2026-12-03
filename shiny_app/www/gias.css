@@ -40,13 +40,6 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-step.is-locked{ color:rgba(255,255,255,.3); cursor:default; }
 .gias-step-gap{ width:1px; height:12px; background:rgba(255,255,255,.18); margin-left:1.3rem; }
 
-.gias-disclaimer{
-  background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.14);
-  border-radius:9px; padding:.75rem .85rem; font-size:.82rem; line-height:1.45;
-  color:rgba(255,255,255,.85);
-}
-.gias-disclaimer strong{ color:#fff; }
-.gias-disclaimer ul{ padding-left:1rem; margin:.4rem 0 0; }
 .gias-credit-rail{ margin-top:auto; text-align:center; font-size:.85rem; color:rgba(255,255,255,.65); }
 .gias-credit-rail strong{ color:rgba(255,255,255,.9); }
 .gias-credit-rail img{ max-width:120px; margin-top:.6rem; }
@@ -63,13 +56,13 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
   gap:1rem; padding-bottom:1rem; margin-bottom:1.25rem; border-bottom:1px solid var(--line);
 }
 .gias-species-id{ display:flex; align-items:center; gap:.9rem; min-width:0; }
-.gias-species-id img{ width:48px; height:auto; flex-shrink:0; }
+.gias-species-id img{ width:40px; height:auto; flex-shrink:0; }
 .gias-species{
   font-style:italic; font-weight:500; color:var(--cyan-600);
-  font-size:clamp(1.8rem, 1.2rem + 2vw, 3rem); line-height:1.12;
+  font-size:clamp(1.4rem, 1.1rem + 1vw, 1.9rem); line-height:1.15;
   overflow-wrap:anywhere;
 }
-.gias-species-sub{ color:var(--slate); font-size:1rem; margin:0; }
+.gias-species-sub{ color:var(--slate); font-size:.9rem; margin:0; }
 .gias-species-meta{ display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; }
 .gias-eu-badge{
   background:var(--coral); color:#fff; font-size:.8rem; font-weight:700;
@@ -82,8 +75,37 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-stat-label{ font-size:.62rem; letter-spacing:.06em; text-transform:uppercase; color:var(--slate); }
 .gias-stat-value{ font-size:1rem; color:var(--ocean-900); }
 
-/* Section headings: numbered steps ("1 · Topics") */
-.gias-section-title{ font-weight:500; color:var(--ink); margin:1.5rem 0 .75rem; }
+/* ============ DESIGN SYSTEM (#121) ============
+   One left-aligned content column. Every page: page header (title + lead
+   left, page buttons right), then sections. Three heading sizes only:
+   page title, section title, step title. Three button kinds: primary
+   (the one main action), outline-primary (other actions), quiet (help,
+   navigation, rare actions). Centering only for the Home hero and empty states. */
+.gias-page-head{
+  display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between;
+  gap:.75rem 1.5rem; margin:0 0 1.5rem;
+}
+.gias-page-head-text{ min-width:0; flex:1 1 420px; }
+.gias-page-title{ font-size:1.75rem; font-weight:600; color:var(--ocean-900); margin:0 0 .3rem; }
+.gias-lead{ color:var(--ink-2); max-width:72ch; margin:0; }
+.gias-page-actions{ display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
+.gias-section-head{ display:flex; flex-wrap:wrap; align-items:baseline; gap:.4rem 1rem; margin:2.25rem 0 1rem; }
+.gias-section-title{ font-size:1.3rem; font-weight:600; color:var(--ink); margin:0; }
+.gias-step-title{ font-size:1rem; font-weight:600; color:var(--ink); letter-spacing:.01em; }
+.gias-step-head{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem; margin-bottom:.6rem; }
+.btn{ display:inline-flex; align-items:center; justify-content:center; gap:.4rem; }
+.gias-btn-quiet{
+  color:var(--ocean-700); background:var(--surface); border:1px solid var(--line);
+}
+.gias-btn-quiet:hover, .gias-btn-quiet:focus-visible{ color:var(--ocean-900); border-color:var(--cyan); background:var(--cyan-wash); }
+.gias-empty{
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:.6rem;
+  text-align:center; color:var(--slate); padding:3rem 1rem;
+}
+/* Disclaimer dialog */
+.gias-disclaimer .modal-title{ display:flex; align-items:center; gap:.5rem; color:#8a5a00; }
+.gias-disclaimer ul{ padding-left:1.2rem; margin:0; }
+.gias-disclaimer li{ margin-bottom:.35rem; }
 
 /* Cards */
 .card{ border-color:var(--line); }
@@ -126,22 +148,39 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-db-status.is-fail{ color:var(--coral); }
 
 /* Home */
-.gias-hero{ max-width:760px; margin:2rem auto 1.5rem; text-align:center; padding:0 1rem; }
+.gias-hero{ max-width:760px; margin:1.5rem auto 2.5rem; text-align:center; padding:0 1rem; }
+/* The shield PNG has a white background, not transparency: multiply blends
+   that white into the page colour so no box shows around it. */
+.gias-hero-logo{ mix-blend-mode:multiply; }
+.gias-hero-title{ font-weight:500; color:var(--ocean-900); font-size:clamp(1.6rem, 1.2rem + 1.4vw, 2.3rem); }
+.gias-hero-title em{ color:var(--cyan-600); }
+.gias-hero-lead{ color:var(--ink-2); line-height:1.6; max-width:62ch; margin:0 auto 1.5rem; }
 .gias-wordmark{ font-weight:600; color:var(--ocean-900); font-size:clamp(3.2rem, 2rem + 5vw, 5.5rem); line-height:1; letter-spacing:-.02em; }
 .gias-hero-sub{ font-size:.95rem; color:var(--slate); letter-spacing:.04em; text-transform:uppercase; margin:.6rem 0; }
-.gias-hero .tagline{ color:var(--ink-2); line-height:1.6; margin-bottom:1.5rem; }
 .gias-eyebrow{ font-size:.8rem; font-weight:600; color:var(--slate); letter-spacing:.1em; text-transform:uppercase; margin:2rem 0 1rem; }
-.gias-step-card .card-body{ display:flex; gap:1rem; align-items:flex-start; }
-.gias-thumb{
-  border:1.5px dashed var(--line); border-radius:8px; display:flex; align-items:center;
-  justify-content:center; width:72px; min-width:72px; height:64px; background:var(--paper);
+.gias-principles{ display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:1rem; margin-top:2.25rem; }
+.gias-principle{ background:var(--surface); border:1px solid var(--line); border-radius:11px; padding:1rem 1.15rem; min-width:0; }
+.gias-principle-head{ display:flex; align-items:center; gap:.6rem; margin-bottom:.4rem; color:var(--ink); }
+.gias-steps{ display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:1rem; }
+.gias-step-card{
+  display:flex; flex-direction:column; gap:.45rem; text-align:left; min-width:0;
+  background:var(--surface); border:1px solid var(--line); border-radius:11px; padding:1rem; color:var(--ink);
+  transition:border-color .15s, box-shadow .15s;
 }
-.gias-step-card h5{ font-weight:500; margin:0 0 .35rem; }
+.gias-step-card:hover, .gias-step-card:focus-visible{ border-color:var(--cyan); box-shadow:0 0 0 3px var(--cyan-wash); }
+.gias-step-card-head{ display:flex; align-items:center; justify-content:space-between; }
+.gias-step-num{
+  width:26px; height:26px; border-radius:50%; display:grid; place-items:center;
+  background:var(--cyan-wash); color:var(--ocean-700); font-size:.8rem; font-weight:600;
+}
+.gias-step-card-title{ font-weight:600; }
+.gias-step-card p{ font-size:.92rem; }
 .gias-credit{
-  display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:1.5rem;
-  margin-top:2.5rem; padding-top:1.2rem; border-top:1px solid var(--line); color:var(--slate);
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1.5rem;
+  margin-top:3rem; padding-top:1.2rem; border-top:1px solid var(--line); color:var(--slate);
 }
-.gias-credit img{ max-height:56px; width:auto; }
+.gias-credit-logos{ display:flex; flex-wrap:wrap; align-items:center; gap:1.5rem; }
+.gias-credit img{ max-height:52px; width:auto; }
 
 /* ============ DEEP RESEARCH ============ */
 /* Topic checkboxes as a responsive card grid */
@@ -214,8 +253,9 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
   justify-content:space-between; gap:.75rem;
   background:linear-gradient(135deg, rgba(0,107,166,.06), rgba(74,144,164,.03)); border:1px solid rgba(0,107,166,.18);
 }
-.gias-search-box{ max-width:720px; margin:0 auto; }
-.gias-search-box input{ text-align:center; }
+.gias-search-box{ display:flex; flex-wrap:wrap; align-items:flex-start; gap:.5rem; max-width:860px; margin-bottom:1.5rem; }
+.gias-search-box .form-group{ flex:1 1 320px; min-width:0; margin:0; }
+.gias-search-box .form-control, .gias-search-box .btn{ height:44px; }
 .gias-merge-banner{ border-left:3px solid var(--kelp); }
 .tag-new{
   font-size:.7rem; font-weight:600; background:var(--kelp-soft); color:#1a6b5e;
@@ -247,17 +287,28 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
   border:1px solid #f0d49a; border-radius:20px; padding:0 .45rem; cursor:help;
 }
 .gias-map{ width:100%; height:auto; }
-.gias-topic-tile .value-box-value{ color:var(--ocean-900); }
-.gias-topic-tile.is-empty .value-box-value{ color:var(--slate-2); }
-.gias-topic-tile .value-box-value{ font-size:2.2rem; font-weight:600; line-height:1.1; }
+.gias-topic-wrap{ display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:1rem; }
+.gias-topic-tile{
+  display:flex; flex-direction:column; gap:.2rem; width:100%; height:100%; min-width:0; text-align:left;
+  background:var(--surface); border:1px solid var(--line); border-radius:11px; padding:1rem 1.1rem; color:var(--ink);
+  transition:border-color .15s, box-shadow .15s;
+}
+.gias-topic-tile:hover, .gias-topic-tile:focus-visible{ border-color:var(--cyan); box-shadow:0 0 0 3px var(--cyan-wash); }
+.gias-topic-tile.is-empty{ background:var(--paper); }
+.gias-tile-label{ font-weight:600; line-height:1.35; min-height:2.7em; }
+.gias-tile-value{ font-size:2rem; font-weight:600; line-height:1.1; color:var(--ocean-900); }
+.gias-topic-tile.is-empty .gias-tile-value{ color:var(--slate-2); }
+.gias-tile-unit{ font-size:.9rem; font-weight:500; color:var(--slate); }
+.gias-tile-meta{ font-size:.85rem; color:var(--slate); }
 #distribution_map{ margin-top:1.5rem; }
 .gias-research-sidebar{ background:var(--surface); border:1px solid var(--line); border-radius:11px; }
-.gias-side-title{ font-weight:600; color:var(--ink); margin-top:.25rem; }
+/* The sidebar keeps room at the top for its collapse arrow; the main column
+   gets the same, so "1 · Topics" and "3 · Sources" line up. */
+@media (min-width: 576px){ .bslib-sidebar-layout:has(> .gias-research-sidebar) > .main{ padding-top:48px; } }
 /* Topics in the narrow research sidebar: one column. */
 .gias-research-sidebar #research_topics .shiny-options-group,
 .gias-research-sidebar .gias-topic-grid{ grid-template-columns:1fr; }
 .gias-study-card{ min-height:420px; }
-.gias-report-preview{ min-height:70vh; }
 .gias-report-preview iframe{ height:75vh !important; }
 .bslib-full-screen .gias-report-preview iframe, .bslib-full-screen iframe{ height:calc(100vh - 160px) !important; }
 .gias-db-tile .value-box-value{ font-size:1.05rem; font-weight:600; }
@@ -270,13 +321,13 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-db-tile.is-failed .value-box-value{ color:#a2342c; }
 /* Phones: two topic tiles per row instead of one tall column. */
 @media (max-width: 575.98px){
-  .gias-topic-wrap{ grid-template-columns:repeat(2, minmax(0, 1fr)) !important; gap:.5rem !important; }
-  .gias-topic-tile .value-box-area{ padding:.75rem !important; }
-  .gias-topic-tile .value-box-value{ font-size:1.6rem; }
+  .gias-topic-wrap{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:.5rem; }
+  .gias-topic-tile{ padding:.75rem; }
+  .gias-tile-value{ font-size:1.6rem; }
 }
 
 /* Your searches (Home) */
-.gias-your-searches{ max-width:900px; margin:0 auto 2rem; }
+.gias-your-searches{ margin:0 0 1rem; }
 .gias-search-list{ display:flex; flex-direction:column; gap:.5rem; }
 .gias-search-row{
   display:flex; align-items:center; gap:1rem; min-width:0; padding:.75rem 1rem;
@@ -323,3 +374,14 @@ button.gias-recent:hover{ background:rgba(255,255,255,.1); }
 .gias-recent-when{ font-size:.72rem; color:rgba(255,255,255,.6); }
 .gias-account-more{ font-size:.82rem; color:rgba(255,255,255,.85); }
 .gias-account-more:hover{ color:#fff; }
+
+/* Deep research detail panel */
+.gias-study-title{
+  font-size:1.2rem; font-weight:600; line-height:1.3; color:var(--ink); margin:0 0 .4rem;
+  display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;
+}
+details > summary.btn{ list-style:none; }
+details > summary.btn::-webkit-details-marker{ display:none; }
+
+/* Phones: the hero brand stacks, so centre its text too. */
+@media (max-width: 575.98px){ .gias-hero-brand{ text-align:center !important; } }

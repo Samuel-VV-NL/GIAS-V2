@@ -231,7 +231,7 @@ def distribution_details_ui(summary: dict | None):
         ))
     if summary["unmapped"]:
         panels.append(ui.accordion_panel(
-            f"🌊 Marine / unmapped localities ({len(summary['unmapped'])})",
+            f"Marine / unmapped localities ({len(summary['unmapped'])})",
             ui.p("These records name a sea or open ocean with no single sovereign country, so they can't fill a "
                  "country polygon — listed here rather than dropped.", class_="small"),
             _table(("Locality", "Status", "Source"), summary["unmapped"]),
@@ -267,20 +267,18 @@ def topic_keys(categorized_fields: dict, custom_topics: list[str]) -> list[str]:
 
 
 def topic_card(key: str, topic_data: dict):
-    """A stat tile: facts in large type, sources below, the topic description as
-    a tooltip, and the button that opens the records."""
+    """A stat tile: the whole tile opens the topic's records; facts in large
+    type, sources below, the topic description as a hover tip."""
     points, sources = count_topic_stats(topic_data)
     description = StandardTopicRegistry.get_short_descriptions().get(key)
-    title = ui.span(topic_label(key), " ", shell.help_icon(description)) if description else topic_label(key)
-    return ui.value_box(
-        title,
-        str(points) if points else "—",
-        ui.p(f"{sources} source{'s' if sources != 1 else ''}" if points else "No data yet — run deep research", class_="small mb-2"),
-        ui.tags.button("↗ inspect", type="button", class_="btn btn-sm btn-outline-primary",
-                       onclick=set_input_js("inspect_topic", key)),
-        theme="light" if points else "bg-gradient-light",
-        class_="gias-topic-tile" + ("" if points else " is-empty"),
+    tile = ui.tags.button(
+        ui.div(topic_label(key), class_="gias-tile-label"),
+        ui.div(str(points) if points else "—", ui.span(" facts" if points else "", class_="gias-tile-unit"), class_="gias-tile-value"),
+        ui.div(f"{sources} source{'s' if sources != 1 else ''}" if points else "No data yet. Run Deep research.", class_="gias-tile-meta"),
+        type="button", class_="gias-topic-tile" + ("" if points else " is-empty"),
+        onclick=set_input_js("inspect_topic", key), aria_label=f"Open {topic_label(key)} records",
     )
+    return ui.tooltip(tile, description, placement="top") if description else tile
 
 
 def topic_modal(key: str, topic_data: dict):
@@ -312,7 +310,7 @@ def sources_ui(ext: dict, cabi):
             buttons.append(ui.tags.a(ui.em(link["species_name"]), href=link["url"], target="_blank", rel="noopener",
                                      class_="gias-db-link", style=f"border-color:{colour};color:{colour};"))
             if link.get("introduced_url"):
-                buttons.append(ui.tags.a("introduced ↗", href=link["introduced_url"], target="_blank", rel="noopener",
+                buttons.append(ui.tags.a("introduced ", shell.icon("external", 12), href=link["introduced_url"], target="_blank", rel="noopener",
                                          class_="gias-db-link", style=f"background:{colour};border-color:{colour};color:#fff;",
                                          title="WRiMS introduced-register page"))
         rows.append(ui.div(ui.strong(f"{db}:", class_="gias-db-name", style=f"color:{colour};"),
@@ -332,7 +330,7 @@ def cabi_ui(urls: list[str], error: str | None):
     if error:
         action = ui.span("Could not load the CABI Compendium link.", class_="text-warning small")
     elif urls:
-        action = ui.div(*[ui.tags.a("Open Datasheet ↗", href=url, target="_blank", rel="noopener noreferrer", class_="btn btn-primary btn-sm")
+        action = ui.div(*[ui.tags.a("Open datasheet ", shell.icon("external", 14), href=url, target="_blank", rel="noopener noreferrer", class_="btn btn-primary btn-sm")
                           for url in urls], class_="d-flex flex-wrap gap-2")
     else:
         action = ui.span("No CABI Compendium datasheet found for this scientific name.", class_="gias-muted small")
