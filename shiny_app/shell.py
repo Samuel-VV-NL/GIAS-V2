@@ -65,17 +65,13 @@ def set_input_js(input_id: str, value) -> str:
 
 
 def step_states(view: str, has_species: bool, has_merged: bool, has_report: bool) -> dict[str, str]:
-    """done / active / todo per journey step; same rules as the Streamlit spine."""
-    return {
-        "home": "active" if view == "home" else "done",
-        "search": "done" if has_species else ("active" if view == "search" else "todo"),
-        "knowledge_base": (
-            "done" if has_species and view in ("research", "report")
-            else "active" if has_species else "todo"
-        ),
-        "research": "active" if view == "research" else ("done" if has_merged else "todo"),
-        "report": "active" if view == "report" else ("done" if has_report else "todo"),
-    }
+    """done / active / todo per journey step. Only the open page is "active";
+    a step is "done" by its result, not by being visited. (Streamlit marked the
+    knowledge base active on every page once a species was loaded, which read
+    as a second selection.)"""
+    done = {"home": True, "search": has_species, "knowledge_base": has_species,
+            "research": has_merged, "report": has_report}
+    return {key: "active" if key == view else "done" if done[key] else "todo" for key, _, _ in STEPS}
 
 
 def spine_ui(states: dict[str, str], view: str, has_species: bool):

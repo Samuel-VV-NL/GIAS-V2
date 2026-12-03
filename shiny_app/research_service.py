@@ -20,6 +20,7 @@ from pathlib import Path
 from core.registries.topic_registry import StandardTopicRegistry
 from core.cache_layer.workspace_snapshot import PDF_SUBDIR
 from core.research_state import initialize_research_state_with_dcp_sources
+from core.utils.json_io import write_json_atomic
 from core.utils.session_context import get_session_id
 from core.utils.species_name_utils import standardize_species_name
 from functionalities.source_finding.paginated_fetch import all_sources_key, find_existing_source
@@ -43,9 +44,29 @@ def topic_label(key: str) -> str:
 
 
 def ensure_research_state(state: dict, species_name: str, universal_id: str, synonyms: list[str]) -> None:
-    """First research in a workspace: anchor topics and the six databases as sources."""
+    """First research for a search: anchor topics and the six databases as sources.
+    The state records which search (universal_id) it belongs to."""
     if not state.get("anchor_topics"):
         state.update(initialize_research_state_with_dcp_sources(species_name, universal_id, synonyms))
+    state.setdefault("universal_id", universal_id)
+
+
+def archive_research_for_new_search(state: dict, new_universal_id: str, previous_universal_id: str | None,
+                                    workspace_folder: Path) -> str | None:
+    """A new search starts fresh research; the previous search's research is
+    kept in research_archive/<universal_id>.json, never deleted, so a later
+    "previous searches" view can restore it. Returns the archive path, if any.
+
+    Research states from before this tag (and from Streamlit) belong to the
+    search that was selected when they were made: previous_universal_id."""
+    owner = state.get("universal_id") or previous_universal_id
+    if not state.get("anchor_topics") or not owner or owner == new_universal_id:
+        return None
+    archive = workspace_folder / "research_archive" / f"{owner}.json"
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(archive, {**state, "universal_id": owner})
+    state.clear()
+    return str(archive)
 
 
 def _topic_entry(state: dict, topic: str) -> dict:

@@ -100,8 +100,12 @@ def _search_and_select(species_name: str, update) -> dict:
     Done inside the job, not in a session, because the job may finish while no
     tab is open."""
     result = species_search_job(species_name, update)
+    ws = get_session_id()  # the job's workspace, set by run_in_workspace
+    previous = STATE.get(ws).get("universal_id")
+    RESEARCH.mutate(ws, lambda s: research_service.archive_research_for_new_search(
+        s, result.get("universal_id"), previous, get_session_cache_base()))
     STATE.update(
-        get_session_id(),  # the job's workspace, set by run_in_workspace
+        ws,
         selected_species=result.get("corrected_name"),
         universal_id=result.get("universal_id"),
         gbif_key=result.get("gbif_key"),
@@ -416,8 +420,13 @@ def _search_progress_ui(job):
         )
 
     sources = ui.div(ui.strong("Database sources"), *[db_row(n, r) for n, r in databases.items()])
-    header = ui.p(ui.strong(status), f" — “{progress.get('query', '')}”",
-                  *([" → ", ui.em(progress["corrected_name"], class_="gias-species", style="font-size:1.6rem;")] if progress.get("corrected_name") else []))
+    header = ui.div(
+        ui.div(ui.span(f"“{progress.get('query', '')}”", class_="gias-query"),
+               *([ui.span("→", class_="gias-arrow"), ui.em(progress["corrected_name"], class_="gias-resolved")]
+                 if progress.get("corrected_name") else []),
+               class_="gias-resolve-line"),
+        ui.p(status, class_="gias-muted small mb-2"),
+    )
     return ui.div(header, ui.layout_columns(ui.card(pipeline), ui.card(sources), col_widths={"sm": (12, 12), "md": (7, 5)}))
 
 
