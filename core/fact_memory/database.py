@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.fact_memory.field_kinds import FACT_KINDS, field_kind, is_empty
 from core.fact_memory.ids import database_source_id, fact_id, observation_id
-from core.fact_memory.places import country_iso2
+from core.services.gazetteer import country_iso2, find_places
 
 _MAPPING_FILE = (Path(__file__).resolve().parents[2] / "functionalities" / "data_aggregation"
                  / "tools" / "database_field_mapping.json")
@@ -205,7 +205,19 @@ def _easin_cbd(rec, v):
 
 
 def _occurrence(rec, country, place, status, **extra):
-    return [_obs(rec, "occurrence", {"country": country, "place": place, "status": status, **extra})]
+    """An occurrence; a free-text locality without a country goes through the gazetteer (#54)."""
+    slots = {"country": country, "place": place, "status": status, **extra}
+    if not country and place:
+        found = find_places(place)
+        countries = {p["iso2"] for p in found if p["iso2"]}
+        if len(countries) == 1:
+            slots["country"] = countries.pop()
+            slots["admin1"] = next((p["admin1"] for p in found if p["admin1"]), None)
+            slots["mapped_by"] = "gazetteer"
+        else:
+            slots["unmapped"] = ("several countries" if countries else
+                                 found[0]["type"].replace("_", " ") if found else "no place found")
+    return [_obs(rec, "occurrence", slots)]
 
 
 _ITEM_MAPPERS = {
@@ -219,13 +231,11 @@ _ITEM_MAPPERS = {
     ("EASIN", "impact_on_sectors"): lambda r, v: [_obs(r, "impact", {
         "sector": v.get("SectorName"), "negative": v.get("Negative"), "positive": v.get("Positive")})],
     ("WRiMS", "distribution_records"): lambda r, v: _occurrence(
-        r, country_iso2(v.get("higher_geography")) or country_iso2(v.get("locality")),
-        v.get("locality"),
+        r, country_iso2(v.get("higher_geography")), v.get("locality"),
         _status_word(v.get("establishment_means")) or "present",
         establishment=v.get("establishment_status"), mrgid=v.get("location_id")),
     ("GBIF", "distribution_records"): lambda r, v: _occurrence(
-        r, country_iso2(v.get("countryCode")) or country_iso2(v.get("country"))
-        or country_iso2(v.get("locality")), v.get("locality"),
+        r, country_iso2(v.get("countryCode")) or country_iso2(v.get("country")), v.get("locality"),
         _status_word(v.get("establishment_means")) or "present",
         establishment=v.get("establishment_status")),
     ("IUCN", "countries"): lambda r, v: _occurrence(

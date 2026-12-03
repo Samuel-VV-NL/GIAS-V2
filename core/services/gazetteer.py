@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 The GIAS Authors
+
+"""
+Gazetteer: places in text, found and mapped by code (#54).
+
+Replaces "the LLM writes ISO codes" as the first step of location handling:
+code finds every place name with its character span, decides its type
+(country / admin-1 region / water body / continent-scale region) and maps it to
+ISO-2 (plus an ISO 3166-2 code for admin-1). A name code cannot decide is
+marked `ambiguous` for a judge, never guessed.
+
+Status per place is code too: the nearest status cue in the same clause
+(native, endemic / introduced, invasive, established, ...), else `uncertain`.
+"""
+
+import json
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from core.utils.admin1 import ADMIN1
+from core.utils.country_codes import ISO2_TO_ISO3, ISO3_TO_ISO2
+
+_GEOJSON_PATH = Path(__file__).resolve().parents[1] / "assets" / "world_countries.geojson"
+# Short forms papers use for countries on the map list.
+_COUNTRY_ALIASES = {
+    "United States": "US", "USA": "US", "U.S.": "US", "U.S.A.": "US",
+    "UK": "GB", "Great Britain": "GB", "England": "GB", "Scotland": "GB",
+    "Wales": "GB", "Northern Ireland": "GB", "Tanzania": "TZ",
+}
+_REGIONS = (
+    "Africa", "Europe", "Asia", "North America", "South America", "Central America",
+    "Middle America", "Latin America", "Oceania", "Antarctica", "Caribbean",
+    "Scandinavia", "Iberian Peninsula", "Balkans", "Middle East",
+)
+# Water bodies are matched before countries: "Gulf of Mexico" is not Mexico,
+# "Mississippi River" not the state.
+_WATER_WORDS = r"(?:Sea|Ocean|River|Lake|Lagoon|Estuary|Bay|Gulf|Strait|Channel|Delta)"
+_NAME = r"[A-Z][\w'-]+"
+_WATER_PATTERNS = (
+    rf"(?:Gulf|Sea|Bay|Lake|Strait|Straits) of (?:the )?{_NAME}(?: {_NAME})?",
+    rf"(?:Lake|River) {_NAME}",
+    rf"{_NAME}(?: {_NAME})? {_WATER_WORDS}(?![\w])",
+    r"Mediterranean",
+)
+# Names whose place type code cannot settle alone: left to the judge (#54).
+AMBIGUOUS = {"Georgia", "Victoria", "Washington", "Jordan", "Chad", "Guinea"}
+
+_US_CONTEXT = re.compile(r"(?<![A-Za-z])(?:USA|U\.S\.A?\.?|United States)(?![A-Za-z])")
+
+
+@lru_cache(maxsize=1)
+def country_names() -> Dict[str, str]:
+    """Country name (map list + short forms) -> ISO-2."""
+    with open(_GEOJSON_PATH, encoding="utf-8") as f:
+        features = json.load(f)["features"]
+    names = {feat["properties"]["name"]: ISO3_TO_ISO2[feat["id"]]
+             for feat in features
+             if feat.get("properties", {}).get("name") and feat.get("id") in ISO3_TO_ISO2}
+    names.update(_COUNTRY_ALIASES)
+    return names
+
+
+def _alternation(names) -> "re.Pattern":
+    # Letter lookarounds instead of \b, so "U.S." also matches before a space.
+    alts = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
+    return re.compile(rf"(?<![A-Za-z])(?:{alts})(?![A-Za-z])")
+
+
+@lru_cache(maxsize=1)
+def _patterns():
+    admin1 = {name: (iso2, code) for iso2, regions in ADMIN1.items() for name, code in regions.items()}
+    return {
+        "water_body": [re.compile(p) for p in _WATER_PATTERNS],
+        "region": [_alternation(_REGIONS)],
+        "admin1": [_alternation(admin1)],
+        "country": [_alternation(country_names())],
+    }, admin1
+
+
+def country_iso2(name: Optional[str]) -> Optional[str]:
+    """ISO-2 for an exact country name or ISO-2 code, else None (never guessed)."""
+    if not name or not isinstance(name, str):
+        return None
+    name = name.strip()
+    if len(name) == 2 and name.upper() in ISO2_TO_ISO3:
+        return name.upper()
+    return country_names().get(name)
+
+
+def find_places(text: str) -> List[dict]:
+    """Every place named in the text, in order, longest match first, no overlaps.
+
+    Each place: start, end, name, type, iso2 (None for water bodies and regions),
+    admin1 (ISO 3166-2 or None), ambiguous.
+    """
+    if not text:
+        return []
+    patterns, admin1 = _patterns()
+    priority = {"water_body": 0, "admin1": 1, "country": 2, "region": 3}
+    candidates = []
+    for kind, regexes in patterns.items():
+        for rx in regexes:
+            for m in rx.finditer(text):
+                candidates.append((m.start(), -(m.end() - m.start()), priority[kind], kind, m.group(0)))
+    # "Georgia" is the US state when the text names another state or the US (#47);
+    # otherwise the country. Either way it stays flagged for the judge.
+    other_state = any(c[3] == "admin1" and c[4] != "Georgia" and admin1[c[4]][0] == "US" for c in candidates)
+    georgia_is_state = other_state or bool(_US_CONTEXT.search(text))
+    places, taken_until = [], -1
+    for start, neg_len, _, kind, name in sorted(candidates):
+        end = start - neg_len
+        if start < taken_until:
+            continue
+        if name == "Georgia" and kind != ("admin1" if georgia_is_state else "country"):
+            continue
+        iso2, code = None, None
+        if kind == "admin1":
+            iso2, code = admin1[name]
+        elif kind == "country":
+            iso2 = country_names()[name]
+        places.append({"start": start, "end": end, "name": name, "type": kind,
+                       "iso2": iso2, "admin1": code, "ambiguous": name in AMBIGUOUS})
+        taken_until = end
+    return places
+
+
+def named_countries(text: str) -> set:
+    """ISO-2 codes of the countries named in the text; admin-1 regions count as their country."""
+    return {p["iso2"] for p in find_places(text) if p["iso2"]}
+
+
+# ── Status per place ────────────────────────────────────────────────────────
+
+_INTRODUCED_CUES = re.compile(
+    r"\b(?:introduc\w*|invasive|invaded|invasion|non-?native|non-?indigenous|alien|exotic|"
+    r"established|first record\w*|first recorded|colonized|colonised|spread to)\b", re.I)
+_NATIVE_CUES = re.compile(r"\b(?:native|endemic|indigenous)\b", re.I)
+# A full stop ends a clause unless it closes a common abbreviation ("Fig. 3", "et al.").
+_CLAUSE_BREAK = re.compile(
+    r"(?<!Fig)(?<!Figs)(?<!\bal)(?<!e\.g)(?<!i\.e)(?<!\bca)(?<!\bvs)(?<!\bsp)(?<!spp)\.\s"
+    r"|[;:!?]\s|\b(?:but|whereas|while|however)\b", re.I)
+
+
+def place_status(text: str, start: int, end: int) -> str:
+    """native / introduced / uncertain for the place at text[start:end].
+
+    The nearest cue before the place in its clause wins, else the first cue after
+    it; no cue in the clause means `uncertain`. "non-native" counts as introduced.
+    """
+    clause_start = max((m.end() for m in _CLAUSE_BREAK.finditer(text, 0, start)), default=0)
+    after = _CLAUSE_BREAK.search(text, end)
+    clause_end = after.start() if after else len(text)
+    cues = [(m.start(), "introduced") for m in _INTRODUCED_CUES.finditer(text, clause_start, clause_end)]
+    taken = [(m.start(), m.end()) for m in _INTRODUCED_CUES.finditer(text, clause_start, clause_end)]
+    cues += [(m.start(), "native") for m in _NATIVE_CUES.finditer(text, clause_start, clause_end)
+             if not any(s <= m.start() < e for s, e in taken)]
+    before = [c for c in cues if c[0] < start]
+    if before:
+        return max(before)[1]
+    following = [c for c in cues if c[0] >= end]
+    return min(following)[1] if following else "uncertain"

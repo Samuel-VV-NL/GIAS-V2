@@ -16,7 +16,8 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from core.fact_memory.ids import fact_id, paper_source_id, short_hash
+from core.fact_memory.ids import fact_id, observation_id, paper_source_id, short_hash
+from core.services.gazetteer import find_places, place_status
 
 # "<topic>_<YYYYMMDD>_<HHMMSS>_<micro>_extraction.json" and
 # "removed_fields_<topic>_<YYYYMMDD>_<HHMMSS>.json"
@@ -140,3 +141,33 @@ def literature_evidence(extracted_dir: Path, categorized_dir: Path, pdf_dir: Pat
                 if isinstance(item, dict):
                     add(topic, field, item, "removed", item.get("removal_reason") or "unverified")
     return evidence, sources
+
+
+def passage_occurrences(evidence: List[dict]) -> List[dict]:
+    """Places named in kept paper passages, as derived occurrences (#54).
+
+    Per fact, from every topic: "introduced to Japan in 1927" filed under
+    pathways reaches the map too. Code finds and maps each place and reads its
+    status from a cue in the same clause; names code cannot settle are marked
+    `needs_judge` instead of guessed. The span is relative to the quote.
+    """
+    out = []
+    for rec in evidence:
+        if rec["source_type"] != "literature" or rec["status"] != "kept" or not rec.get("quote"):
+            continue
+        quote = rec["quote"]
+        for place in find_places(quote):
+            slots = {"country": place["iso2"], "admin1": place["admin1"], "place": place["name"],
+                     "place_type": place["type"],
+                     "status": place_status(quote, place["start"], place["end"]),
+                     "span": [place["start"], place["end"]]}
+            if place["ambiguous"]:
+                slots["needs_judge"] = True
+            if not place["iso2"]:
+                slots["unmapped"] = place["type"].replace("_", " ")
+            slots = {k: v for k, v in slots.items() if v is not None}
+            out.append({"obs_id": observation_id([rec["fact_id"]], "occurrence", slots),
+                        "kind": "occurrence", "fact_ids": [rec["fact_id"]],
+                        "source_id": rec["source_id"], "source_type": "derived",
+                        "method": "gazetteer", "derived_from": rec["fact_id"], "slots": slots})
+    return out

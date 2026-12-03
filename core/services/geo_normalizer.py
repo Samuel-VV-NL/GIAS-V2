@@ -17,9 +17,6 @@ distribution_and_status.json category file, making it available to the
 distribution map and report generation without re-running normalization.
 """
 
-import json
-import re
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from functionalities.extraction.utils.json_parser import recover_json_array_from_response
@@ -33,9 +30,9 @@ from core.cache_layer.categorized_data_helpers import (
     get_species_folder,
     load_category_file,
 )
-from core.utils.country_codes import ISO2_TO_ISO3, ISO3_TO_ISO2
+from core.utils.country_codes import ISO2_TO_ISO3
 from core.utils.json_io import write_json_atomic
-from core.utils.us_states import US_STATES
+from core.services.gazetteer import named_countries
 
 _PROMPT_FILE = Path(__file__).parent / "prompts" / "geo_normalization_prompt.md"
 _NORMALIZATION_PROMPT = _PROMPT_FILE.read_text(encoding="utf-8")
@@ -50,58 +47,10 @@ _STATUS_PRIORITY = {"NATIVE": 3, "INTRODUCED": 2, "UNCERTAIN": 1}
 
 # The LLM decides each country's status, but it misses countries named outright
 # (empty answers on multi-line text) and turns regions into country lists
-# ("Africa" -> AF). A deterministic name check corrects both (#87): codes that
-# are not countries are dropped, and every country named in the text is kept,
-# as UNCERTAIN if the model left it out. Names come from the map's own country
-# list plus the short forms papers use.
-_GEOJSON_PATH = Path(__file__).resolve().parents[1] / "assets" / "world_countries.geojson"
-_COUNTRY_ALIASES = {
-    "United States": "US", "USA": "US", "U.S.": "US",
-    "UK": "GB", "Great Britain": "GB", "England": "GB", "Scotland": "GB",
-    "Wales": "GB", "Northern Ireland": "GB", "Tanzania": "TZ",
-}
-# "Gulf of Mexico", "Sea of Japan", "Bay of Bengal" name water bodies, not countries.
-_WATER_BODY = re.compile(r"\b(?:Gulf|Sea|Bay) of [A-Z][\w-]+")
-
-
-@lru_cache(maxsize=1)
-def _country_names() -> Dict[str, str]:
-    """Country name (map list + short forms) -> ISO-2."""
-    with open(_GEOJSON_PATH, encoding="utf-8") as f:
-        features = json.load(f)["features"]
-    names = {feat["properties"]["name"]: ISO3_TO_ISO2[feat["id"]]
-             for feat in features
-             if feat.get("properties", {}).get("name") and feat.get("id") in ISO3_TO_ISO2}
-    names.update(_COUNTRY_ALIASES)
-    return names
-
-
-@lru_cache(maxsize=1)
-def _country_name_pattern() -> "re.Pattern":
-    alternatives = sorted(_country_names(), key=len, reverse=True)
-    # Letter lookarounds instead of \b, so "U.S." also matches before a space.
-    return re.compile(r"(?<![A-Za-z])(?:" + "|".join(map(re.escape, alternatives)) + r")(?![A-Za-z])")
-
-
-# US states are matched before countries: "New Mexico" must not name Mexico, and a
-# state must read as US, not as the country sharing its name or postal code (#47).
-def _state_pattern(states) -> "re.Pattern":
-    return re.compile(r"(?<![A-Za-z])(?:" + "|".join(map(re.escape, sorted(states, key=len, reverse=True))) + r")(?![A-Za-z])")
-
-
-_US_STATES_PATTERN = _state_pattern(US_STATES)
-_US_STATES_NO_GEORGIA = _state_pattern(set(US_STATES) - {"Georgia"})
-_US_CONTEXT = re.compile(r"(?<![A-Za-z])(?:USA|U\.S\.|United States)(?![A-Za-z])")
-
-
-def _named_countries(text: str) -> set:
-    """ISO-2 codes of the countries named in the text. US states count as US."""
-    names = _country_names()
-    text = _WATER_BODY.sub(" ", text)
-    # "Georgia" is the state when the text names another state or the US; else the country.
-    georgia_is_state = bool(_US_STATES_NO_GEORGIA.search(text) or _US_CONTEXT.search(text))
-    text = (_US_STATES_PATTERN if georgia_is_state else _US_STATES_NO_GEORGIA).sub(" USA ", text)
-    return {names[m] for m in _country_name_pattern().findall(text)}
+# ("Africa" -> AF). The gazetteer's deterministic name check corrects both (#87,
+# #47): codes for countries not named are dropped, and every country named in the
+# text is kept, as UNCERTAIN if the model left it out. US states count as US.
+_named_countries = named_countries
 
 
 def _check_countries(result: List[Dict[str, str]], text: str) -> List[Dict[str, str]]:
