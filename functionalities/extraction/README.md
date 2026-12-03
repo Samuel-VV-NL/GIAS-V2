@@ -164,7 +164,17 @@ validated_data = parse_and_validate_extraction(
 
 ### 4. Flat JSON Validation
 
-**"Photocopy machine" principle - extract only what's in the document:**
+**System rule: no value enters the data unless code copied it from a source, or it was
+chosen from a closed list** (#46). Standard topic prompts reply only with `find_passage`
+tool calls and the quote is copied by code, so the model is not asked to "photocopy" text.
+Known gaps where an LLM or code still writes a value: verifier `cleaned_value` (#50, now
+sentence-index selection), `paper_summary` context fields, geo normalisation ISO codes
+(#47/#54), Narrative Generator prose (#56), regulatory classifier and categoriser labels,
+and code defaults that look like data (#49). The custom-topic template
+(`prompts/templates/extraction_prompt_template_mistral.md`) still carries the old
+pre-tool wording; rewriting it needs a quality run on custom topics.
+
+Output shape:
 
 ```json
 {
@@ -348,7 +358,7 @@ See the full plan document for comprehensive testing strategy covering:
 ## Important Conventions
 
 1. **Flat JSON only** for extraction output
-2. **"Photocopy machine" principle** - extract only what's in the document
+2. **No value unless copied by code** - values come from `find_passage` copies or closed lists, never from model text
 3. **Empty `{}` is valid** when document has no relevant information
 4. **Context extractions get `context_` prefix** in filename
 5. **One context extraction round per source** (paper_summary) + N topic extractions
