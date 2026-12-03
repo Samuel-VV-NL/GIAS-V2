@@ -569,6 +569,7 @@ def run_source_finding_pipeline(
     search_terms: Optional[List[str]] = None,
     enable_caching: bool = True,
     search_filters: Optional[Dict[str, Any]] = None,
+    on_api_results: Optional[Callable[[str, List[Dict[str, Any]]], None]] = None,
 ) -> Dict[str, Any]:
     """
     Convenience function to run the source finding pipeline with predefined search terms.
@@ -584,6 +585,9 @@ def run_source_finding_pipeline(
         search_filters:  Optional filter dict with keys:
                            year_min, year_max, min_citations,
                            open_access_only, include_grey_literature
+        on_api_results:  Optional callback(api, results), called from a worker
+                         thread as each API finishes (#104), with that API's
+                         results before cross-API deduplication.
 
     Returns:
         Dictionary containing pipeline results with search_results, total_results,
@@ -597,6 +601,7 @@ def run_source_finding_pipeline(
         )
 
     pipeline = create_source_finding_pipeline(enable_caching=enable_caching)
+    pipeline.get_component("search_executor").on_api_results = on_api_results
 
     result = pipeline.run({
         "search_executor": {
