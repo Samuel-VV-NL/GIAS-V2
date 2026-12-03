@@ -658,18 +658,22 @@ def server(input, output, session):
     def _step_info():
         ui.modal_show(shell.step_modal(input.step_info()))
 
-    # ── Your searches (Home) ────────────────────────────────────────────────
+    # ── Your searches (Home list + sidebar account) ─────────────────────────
 
-    # Reading every search takes a moment, so it runs as an extended task: the
-    # output shows the last result, and a newer request cancels a stale one.
-    @reactive.extended_task
-    async def searches_task(folder: Path, current_uid, research_state: dict, reports: dict):
+    # Reading every search takes a moment, so it runs off the reactive cycle and
+    # lands in a plain value; a newer request cancels a stale one. (An extended
+    # task broke the client: re-invoked mid-run, its output got a value while in
+    # the "persistent" state and every later update stopped, spine included.)
+    searches_view = reactive.value(([], {}))
+    searches_load: dict = {"task": None}
+
+    async def _load_searches(folder: Path, current_uid, research_state: dict, reports: dict):
         rows = await asyncio.to_thread(searches.list_searches, folder, current_uid, research_state, reports)
         species = sorted({r["species"] for r in rows})
         found = await asyncio.gather(*[asyncio.to_thread(fetch_silhouette, name) for name in species])
         silhouettes = {name: "data:image/png;base64," + base64.b64encode(Path(f["path"]).read_bytes()).decode()
                        for name, f in zip(species, found) if f}
-        return rows, silhouettes
+        session.run_once_when_idle(lambda: searches_view.set((rows, silhouettes)))
 
     @reactive.effect
     def _refresh_searches():
@@ -678,13 +682,17 @@ def server(input, output, session):
         # Deduped inputs only: a new search, a merge or a report refreshes the
         # list; job progress ticks do not.
         args = (run_in_workspace(ws, get_session_cache_base), selection()[0], research_view(), reports_view())
-        searches_task.cancel()
-        searches_task.invoke(*args)
+        if searches_load["task"]:
+            searches_load["task"].cancel()
+        searches_load["task"] = asyncio.create_task(_load_searches(*args))
 
     @render.ui
     def your_searches():
-        rows, silhouettes = searches_task.result()
-        return searches.searches_ui(rows, silhouettes)
+        return searches.searches_ui(*searches_view())
+
+    @render.ui
+    def account():
+        return searches.account_ui(*searches_view())
 
     @reactive.effect
     @reactive.event(input.open_search)

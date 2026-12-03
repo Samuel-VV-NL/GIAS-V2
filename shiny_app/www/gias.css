@@ -283,3 +283,41 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-search-row.is-current{ border-color:var(--ocean); box-shadow:0 0 0 2px var(--cyan-soft); }
 .gias-search-icon{ width:44px; height:44px; object-fit:contain; flex-shrink:0; }
 .gias-search-name{ font-size:1.15rem; color:var(--ink); overflow-wrap:anywhere; }
+
+/* Account section (sidebar): guest workspace until sign-in (#76), recent searches */
+.gias-account{
+  background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.14);
+  border-radius:9px; padding:.75rem .85rem; display:flex; flex-direction:column; gap:.55rem;
+}
+.gias-account-head{ display:flex; align-items:center; gap:.6rem; min-width:0; }
+.gias-account-head .gias-help{ margin-left:auto; color:rgba(255,255,255,.7); }
+.gias-avatar{
+  width:34px; height:34px; border-radius:50%; flex-shrink:0; display:grid; place-items:center;
+  background:rgba(255,255,255,.18); font-weight:600;
+}
+.gias-account-name{ font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gias-account-sub{ font-size:.78rem; color:rgba(255,255,255,.6); }
+.gias-copy-link{
+  width:100%; padding:.35rem .5rem; border-radius:7px; font-size:.82rem;
+  background:transparent; color:#fff; border:1px solid rgba(255,255,255,.35);
+}
+.gias-copy-link:hover{ background:rgba(255,255,255,.1); }
+.gias-copy-done, .gias-copy-link.is-done .gias-copy-idle{ display:none; }
+.gias-copy-link.is-done .gias-copy-done{ display:inline; }
+.gias-account-label{
+  font-size:.7rem; letter-spacing:.06em; text-transform:uppercase; color:rgba(255,255,255,.6);
+  border-top:1px solid rgba(255,255,255,.14); padding-top:.55rem;
+}
+.gias-recent-list{ display:flex; flex-direction:column; gap:.15rem; }
+.gias-recent{
+  display:flex; align-items:center; gap:.5rem; min-width:0; width:100%; text-align:left;
+  padding:.3rem .4rem; border-radius:7px; border:0; background:transparent; color:#fff; font-size:.9rem;
+}
+button.gias-recent:hover{ background:rgba(255,255,255,.1); }
+.gias-recent.is-current{ background:rgba(255,255,255,.12); }
+.gias-recent-icon{ width:22px; height:22px; object-fit:contain; flex-shrink:0; filter:invert(1); }
+.gias-recent-text{ display:flex; flex-direction:column; min-width:0; line-height:1.25; }
+.gias-recent-name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gias-recent-when{ font-size:.72rem; color:rgba(255,255,255,.6); }
+.gias-account-more{ font-size:.82rem; color:rgba(255,255,255,.85); }
+.gias-account-more:hover{ color:#fff; }

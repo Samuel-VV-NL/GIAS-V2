@@ -105,6 +105,7 @@ def sidebar(served_by: str):
         ui.img(src="images/GuardIASleftlogowhite.png", alt="GuardIAS", class_="gias-logo"),
         ui.div("Intelligence Analyst System", class_="gias-sublabel"),
         ui.output_ui("spine"),
+        ui.output_ui("account"),
         ui.div(
             ui.strong("⚠ Disclaimer"),
             ui.div("GIAS assists your research. It does not replace your judgment."),

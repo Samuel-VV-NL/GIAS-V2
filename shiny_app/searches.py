@@ -104,3 +104,56 @@ def searches_ui(rows: list[dict], silhouettes: dict[str, str | None]):
         ui.div(*cards, class_="gias-search-list"),
         class_="gias-your-searches",
     )
+
+
+# Copies the workspace link; outside a secure context (plain http) the browser
+# has no clipboard API, so the link is shown to copy by hand.
+COPY_LINK_JS = (
+    "const b=this;if(navigator.clipboard){navigator.clipboard.writeText(location.href).then(()=>{"
+    "b.classList.add('is-done');setTimeout(()=>b.classList.remove('is-done'),2000);});}"
+    "else{window.prompt('Copy your workspace link',location.href);}"
+)
+ACCOUNT_HELP = ("You are not signed in. This workspace lives in the link in your address bar: "
+                "bookmark or copy it to come back to your searches. Sign-in with an account is coming.")
+
+
+def account_ui(rows: list[dict], silhouettes: dict[str, str | None], limit: int = 3):
+    """Sidebar account section: who you are (a guest workspace until #76) and your recent searches."""
+    recent = []
+    for row in rows[:limit]:
+        silhouette = silhouettes.get(row["species"])
+        # Date under the name: repeat searches of one species stay distinguishable.
+        when = row["searched_at"][:16].replace("T", " ") if row["searched_at"] else ""
+        content = (ui.img(src=silhouette, alt="", class_="gias-recent-icon") if silhouette
+                   else ui.span(class_="gias-recent-icon"),
+                   ui.span(ui.em(row["species"], class_="gias-recent-name"),
+                           ui.span("open now" if row["current"] else when, class_="gias-recent-when"),
+                           class_="gias-recent-text"))
+        if row["current"]:
+            recent.append(ui.div(*content, class_="gias-recent is-current", title="The search open now"))
+        else:
+            recent.append(ui.tags.button(*content, type="button", class_="gias-recent",
+                                         title=f"Open {row['species']}",
+                                         onclick=set_input_js("open_search", row["universal_id"])))
+    all_searches = ui.tags.a(
+        "All searches →", href="#", class_="gias-account-more",
+        onclick=set_input_js("nav_to", "home")
+        + "; setTimeout(()=>document.getElementById('your_searches')?.scrollIntoView({behavior:'smooth'}),300); return false;",
+    )
+    return ui.div(
+        ui.div(
+            ui.span("G", class_="gias-avatar", aria_hidden="true"),
+            ui.div(ui.div("Guest", class_="gias-account-name"),
+                   ui.div("Not signed in", class_="gias-account-sub"), style="min-width:0;"),
+            ui.tooltip(ui.span("ⓘ", class_="gias-help", tabindex="0", aria_label="About your workspace"),
+                       ACCOUNT_HELP, placement="right"),
+            class_="gias-account-head",
+        ),
+        ui.tags.button(ui.span("Copy workspace link", class_="gias-copy-idle"),
+                       ui.span("Link copied ✓", class_="gias-copy-done"),
+                       type="button", class_="gias-copy-link", onclick=COPY_LINK_JS),
+        ui.div("Recent searches", class_="gias-account-label"),
+        ui.div(*recent, class_="gias-recent-list") if recent else ui.div("No searches yet.", class_="gias-account-sub"),
+        all_searches if len(rows) > limit else None,
+        class_="gias-account",
+    )
