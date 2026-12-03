@@ -17,10 +17,12 @@ Run from the repo root:  PYTHONPATH=. shiny run shiny_app/app.py
 """
 
 import asyncio
+import base64
 import itertools
 import json
 import uuid
 from functools import partial
+from pathlib import Path
 from urllib.parse import parse_qs
 
 from shiny import App, reactive, render, req, ui
@@ -34,8 +36,14 @@ from core.cache_layer.categorized_data_helpers import (
 from core.dashboard.image_fetchers import get_species_image_url
 from core.dashboard.species_data import get_taxonomic_data
 from core.registries.topic_registry import StandardTopicRegistry
-from core.utils.session_context import CLIENT_TOKEN_RE, get_session_id, run_in_workspace
+from core.utils.session_context import (
+    CLIENT_TOKEN_RE,
+    get_session_cache_subdirectory,
+    get_session_id,
+    run_in_workspace,
+)
 from frontend.ui_components.field_structure import humanize_field_name
+from functionalities.report_generation.map_renderer import render_distribution_map_png
 from shiny_app.jobs import ACTIVE, JobRunner
 from shiny_app.species_search import species_search_job
 from shiny_app.workspace_state import WorkspaceState
@@ -45,7 +53,10 @@ SEARCH = "species_search"
 # Categories the Streamlit knowledge base leaves out of the topic grid.
 _NOT_TOPICS = ("taxonomic_identity", "data_metadata", "needs_review")
 
-RUNNER = JobRunner(max_workers=4, per_workspace=1, grace_seconds=600)
+MAP_EXTENTS = ("world", "europe")
+
+# Two jobs per workspace, one per kind, so the map can render during a search.
+RUNNER = JobRunner(max_workers=4, per_workspace=2, grace_seconds=600)
 # One subscription per session covers jobs and state: the store announces
 # changes through the runner.
 STATE = WorkspaceState(on_change=RUNNER.notify)
@@ -85,6 +96,45 @@ app_ui = ui.page_navbar(
     id="view",
     title="GIAS",
 )
+
+
+def _map_dir(universal_id: str):
+    """The current workspace's folder for this species' map PNGs."""
+    return get_session_cache_subdirectory(f"shiny_assets/{universal_id}")
+
+
+def _map_files(universal_id: str) -> tuple[str, ...]:
+    folder = _map_dir(universal_id)
+    return tuple(str(p) for p in (folder / f"distribution_map_{e}.png" for e in MAP_EXTENTS) if p.exists())
+
+
+def _render_map(universal_id: str, update) -> dict:
+    """Map job: the report's PNG renderer (10–40 s, kaleido), run once per species.
+
+    Same images as the PDF report, so the dashboard and report share one map
+    code path. The renderer still imports the Streamlit map component (#101)."""
+    update(stage="render")
+    written, _conflicts, _unmapped = render_distribution_map_png(universal_id, _map_dir(universal_id))
+    return {extent: str(path) for extent, path in written.items()}
+
+
+def _map_ui(view):
+    """view = (status, error, png paths) of the selected species' map."""
+    status, error, files = view
+    if files:
+        panels = []
+        for path in files:
+            extent = path.rsplit("_", 1)[-1].removesuffix(".png")
+            data = base64.b64encode(Path(path).read_bytes()).decode()
+            panels.append(ui.nav_panel(extent.title(), ui.img(src=f"data:image/png;base64,{data}", alt=f"{extent} distribution map", style="width:100%;height:auto;")))
+        return ui.navset_card_tab(*panels, title="Distribution & status")
+    if status in ACTIVE:
+        return ui.p("Rendering the distribution map… (10–40 s, once per species)")
+    if status == "failed":
+        return ui.p(f"Distribution map failed: {error}", class_="text-danger")
+    if status == "done":
+        return ui.p("No distribution data to map.")
+    return None  # not started yet; the next pass starts it
 
 
 def _value_text(value) -> str:
@@ -286,6 +336,32 @@ def server(input, output, session):
         data = await kb_data()
         ui.modal_show(_topic_modal(key, data["fields"].get(key, {})))
 
+    # (status, error, png paths) of the selected species' map. Deduped like
+    # `selection`, so search progress does not re-send the images.
+    map_view = reactive.value((None, "", ()))
+
+    @reactive.effect
+    def _follow_map():
+        workspace_version()
+        universal_id = selection()[0]
+        req(universal_id)
+        ws = workspace_id()
+        kind = f"distribution_map:{universal_id}"
+        job = RUNNER.latest(ws, kind)
+        files = run_in_workspace(ws, _map_files, universal_id)
+        # Render on first view, and again if an earlier render was stopped
+        # because nobody was watching. A failed render is not retried in a loop.
+        if not files and (job is None or job.status == "cancelled"):
+            try:
+                RUNNER.start(ws, kind, partial(_render_map, universal_id))
+            except RuntimeError:
+                pass  # another tab started it, or the workspace is at its cap; retried on the next change
+        map_view.set((job.status if job else None, job.error if job else "", files))
+
+    @render.ui
+    def distribution_map():
+        return _map_ui(map_view())
+
     @reactive.effect
     @reactive.event(input.search)
     def _start_search():
@@ -329,6 +405,7 @@ def server(input, output, session):
                 "Results may be missing name variants. Re-run the search to retry.",
                 class_="text-warning",
             ) if failed else None,
+            ui.output_ui("distribution_map", class_="mt-3"),
             ui.h4("Topic details", class_="mt-4"),
             ui.layout_column_wrap(*[_topic_card(key, fields.get(key, {})) for key in _topic_keys(fields)], width=1 / 2),
         )
