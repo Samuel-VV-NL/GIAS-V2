@@ -149,13 +149,19 @@ def read_rows(sql: str, params: tuple = ()) -> list[dict]:
 
 
 def _connect() -> sqlite3.Connection:
-    path = db_path()
+    return connect(db_path(), MIGRATIONS)
+
+
+def connect(path: Path, migrations: list[tuple[str, ...]]) -> sqlite3.Connection:
+    """Open the SQLite file at `path`, bringing its schema up to `migrations`
+    once per process. Shared with the accounts store (#90), which keeps its own
+    file and migration list."""
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path, timeout=BUSY_TIMEOUT_S)
     try:
         with _migrated_lock:
             if path not in _migrated:
-                _migrate(con)
+                _migrate(con, migrations)
                 _migrated.add(path)
     except BaseException:
         con.close()
@@ -163,7 +169,7 @@ def _connect() -> sqlite3.Connection:
     return con
 
 
-def _migrate(con: sqlite3.Connection) -> None:
+def _migrate(con: sqlite3.Connection, migrations: list[tuple[str, ...]]) -> None:
     """Apply missing migrations. BEGIN IMMEDIATE takes the write lock first, so
     two processes starting at once do not both create the same table."""
     con.execute("PRAGMA journal_mode=WAL")  # stored in the file; must run outside a transaction
@@ -171,7 +177,7 @@ def _migrate(con: sqlite3.Connection) -> None:
     con.execute("BEGIN IMMEDIATE")
     try:
         version = con.execute("PRAGMA user_version").fetchone()[0]
-        for number, statements in enumerate(MIGRATIONS[version:], start=version + 1):
+        for number, statements in enumerate(migrations[version:], start=version + 1):
             for statement in statements:
                 con.execute(statement)
             con.execute(f"PRAGMA user_version = {number}")

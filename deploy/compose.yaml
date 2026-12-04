@@ -2,7 +2,9 @@
 # Run from this folder:  podman-compose up -d   →  http://localhost:8080
 # Both copies share one cache folder (outside the repo) and read-only secrets.
 # Monitoring records (#125) get their own folder: cache cleanup deletes folders
-# inside cache/. Create it once: mkdir -p ../../gias-metrics
+# inside cache/. Accounts (#28) likewise: they map users to workspaces and must
+# survive both cleanup and image rebuilds. Create both once:
+# mkdir -p ../../gias-metrics ../../gias-accounts
 
 x-app: &app
   image: localhost/gias-shiny:spike
@@ -10,6 +12,7 @@ x-app: &app
   volumes:
     - ../../gias-container-cache:/app/cache
     - ../../gias-metrics:/app/metrics
+    - ../../gias-accounts:/app/accounts
     - ../.streamlit/secrets.toml:/app/.streamlit/secrets.toml:ro
 
 services:
