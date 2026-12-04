@@ -23,7 +23,6 @@ import itertools
 import logging
 import re
 import socket
-import uuid
 from functools import partial
 from pathlib import Path
 from urllib.parse import parse_qs, quote
@@ -31,6 +30,7 @@ from urllib.parse import parse_qs, quote
 from shiny import App, reactive, render, req, ui
 from starlette.responses import FileResponse, PlainTextResponse
 
+from core.accounts import open_workspace
 from core.cache_layer.cache_cleanup import delete_source_cache, start_session_gc
 from core.cache_layer.workspace_snapshot import PDF_SUBDIR, serialize_research_state
 from core.cache_layer.workspace_snapshot import STATE_FILENAME as SNAPSHOT_FILENAME
@@ -98,6 +98,11 @@ RUNNER = JobRunner(max_workers=8, per_workspace=4, grace_seconds=600, describe=_
 # changes through the runner.
 STATE = WorkspaceState(on_change=RUNNER.notify)
 logger = logging.getLogger(__name__)
+# Signs every visitor in as this user, for trying accounts (#28) without a
+# sign-in proxy. Never set it on a shared server.
+_DEV_USER = os.environ.get("GIAS_DEV_USER") or None
+if _DEV_USER:
+    logger.warning("GIAS_DEV_USER is set: every visitor is signed in as %r", _DEV_USER)
 # The Streamlit workspace snapshot file, shared by both apps: research_state
 # is read and written by the Shiny app; routing is only read, to open a
 # workspace that was started in Streamlit.
@@ -516,12 +521,18 @@ def server(input, output, session):
     async def _resolve_workspace():
         query = parse_qs(session.clientdata.url_search().lstrip("?"))
         token = query.get("gias_cid", [""])[0]
-        # The token becomes a cache folder name; anything else (e.g. "../")
-        # gets a fresh workspace instead of a path traversal.
-        if not CLIENT_TOKEN_RE.fullmatch(token):
-            token = uuid.uuid4().hex
-            await session.bookmark.update_query_string(f"?gias_cid={token}")
-        workspace_id.set(token)
+        # The token becomes a cache folder name, so anything else (e.g. "../")
+        # gets a fresh workspace; an owned workspace opens only for its owner (#91).
+        workspace = await asyncio.to_thread(open_workspace, token, _DEV_USER or session.user)
+        if workspace == token:
+            workspace_id.set(workspace)
+        elif CLIENT_TOKEN_RE.fullmatch(token):
+            # A different valid workspace loads as a new page, so a proxy that
+            # routes by workspace (deploy/nginx.conf) sends it to the right copy.
+            await session.send_custom_message("gias_open_workspace", workspace)
+        else:
+            await session.bookmark.update_query_string(f"?gias_cid={workspace}")
+            workspace_id.set(workspace)
 
     @reactive.effect
     def _watch_workspace():

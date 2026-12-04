@@ -40,6 +40,16 @@ HEAD = ui.head_content(
     # Versioned by modification time so browsers fetch a changed stylesheet
     # after a deploy instead of using a cached copy.
     ui.tags.link(rel="stylesheet", href=f"www/gias.css?v={int((Path(__file__).parent / 'www' / 'gias.css').stat().st_mtime)}"),
+    # Opening another workspace (#91) is a full page load. Behind nginx the
+    # workspace id in the path picks the app copy, so the path changes too.
+    ui.tags.script("""
+$(function () {
+  Shiny.addCustomMessageHandler('gias_open_workspace', function (id) {
+    var path = location.pathname.replace(/\\/w\\/[0-9a-f]{32}\\//, '/w/' + id + '/');
+    location.replace(path + '?gias_cid=' + id);
+  });
+});
+"""),
 )
 
 # (view value, label, icon key in STEP_ICONS)
