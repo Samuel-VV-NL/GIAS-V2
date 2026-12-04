@@ -138,10 +138,16 @@ class PDFToMarkdownConverter:
                 pages, figures = _ocr_pages(pdf_bytes)
             except Exception as e:
                 print(f"[PDFConverter] OCR failed: {e}")
+                # A 4xx other than auth or rate limit: OCR refused this file, so
+                # "try again later" would send the user round in circles.
+                status = getattr(getattr(e, "response", None), "status_code", None)
+                bad_file = status is not None and 400 <= status < 500 and status not in (401, 403, 429)
+                message = ("The file could not be read as a PDF (it may be damaged or protected)" if bad_file
+                           else "Text recognition (OCR) is unavailable, please try again later")
                 return {
                     "markdown_text": "",
                     "extraction_status": "failed",
-                    "error_message": f"Text recognition (OCR) is unavailable, please try again later ({e})",
+                    "error_message": f"{message} ({e})",
                     "page_count": 0,
                     "character_count": 0,
                     "figures": []

@@ -577,6 +577,20 @@ def find_more_job(store, species_name: str, filters: dict, update) -> dict:
     return {"new": total, "errors": []}
 
 
+MAX_PDF_MB = 50  # Mistral OCR's file size limit
+
+
+def pdf_file_problem(path: Path) -> str | None:
+    """Why an uploaded file cannot be a paper ("is not a PDF", too big), or None.
+
+    Checked before the bytes are read or sent to the paid OCR, which answers a
+    non-PDF with a bare 400."""
+    if path.stat().st_size > MAX_PDF_MB * 1024 * 1024:
+        return f"is larger than {MAX_PDF_MB} MB"
+    with path.open("rb") as f:
+        return None if f.read(4) == b"%PDF" else "is not a PDF"
+
+
 def add_manual_papers(state: dict, files: list[tuple[str, bytes]]) -> list[str]:
     """Uploaded PDFs as research sources (Streamlit's Add Papers). Returns their keys."""
     keys = []

@@ -868,7 +868,16 @@ def server(input, output, session):
         req(files, selection()[0])
         ws = workspace_id()
         universal_id, species_name, _ = selection()
-        papers = [(f["name"], await asyncio.to_thread(Path(f["datapath"]).read_bytes)) for f in files]
+        papers, rejected = [], []
+        for f in files:
+            if problem := await asyncio.to_thread(research_service.pdf_file_problem, Path(f["datapath"])):
+                rejected.append(f"{f['name']} {problem}")
+            else:
+                papers.append((f["name"], await asyncio.to_thread(Path(f["datapath"]).read_bytes)))
+        if rejected:
+            ui.notification_show("Not added: " + "; ".join(rejected) + ".", type="warning", duration=10)
+        if not papers:
+            return
         synonyms = STATE.get(ws).get("synonyms_searched", [])
 
         def add(s: dict) -> list[str]:
@@ -1146,6 +1155,9 @@ def server(input, output, session):
         files = input.study_pdf_upload()
         req(key, files)
         ws = workspace_id()
+        if problem := await asyncio.to_thread(research_service.pdf_file_problem, Path(files[0]["datapath"])):
+            ui.notification_show(f"Not attached: {files[0]['name']} {problem}.", type="warning", duration=10)
+            return
         pdf_bytes = await asyncio.to_thread(Path(files[0]["datapath"]).read_bytes)
         RESEARCH.mutate(ws, lambda s: research_service.attach_pdf(s, key, pdf_bytes, files[0]["name"]))
 
