@@ -463,20 +463,31 @@ def results_tabs_id(source: dict) -> str:
     return "study_tabs_" + extract_topics_id(source).removeprefix("extract_topics_")
 
 
-def _extract_section(view: StudyView):
+def live_extract_section(view: StudyView | None, inputs):
+    if view is None or view.source.get("merged"):
+        return None
+    if _running(view.extract_job):
+        return _extract_section(view, [])
+    input_id = extract_topics_id(view.source)
+    ticked = list(inputs[input_id]() or ()) if input_id in inputs else default_ticks(view.source)
+    return _extract_section(view, ticked)
+
+
+def _extract_section(view: StudyView, ticked: list[str]):
     source, key, job = view.source, view.key, view.extract_job
     if _running(job):
         p = job.progress
         return ui.div(_busy(f"{p.get('stage') or 'Extracting…'} ({p.get('done', 0)}/{p.get('total', '?')} topics done)"),
                       ui.tags.progress(value=str(p.get("done", 0)), max=str(p.get("total") or 1), style="width:100%;"))
     failed = ui.p(f"Extraction failed: {job.error}", class_="text-danger small") if job is not None and job.status == "failed" else None
-    pending = research_service.topics_to_extract(source)
-    ticked = view.ticked if view.ticked is not None else default_ticks(source)
-    # Ticked topics already assigned to the source are counted once, as pending.
-    n = len(set(pending) | {t for t in ticked if t not in source.get("topics", [])})
+    included = len(research_service.topics_to_extract(source))
+    n = len(research_service.topics_to_extract(source, ticked))
     if n == 0:
         return failed
-    return ui.div(failed, _button(f"Extract data for {n} topic{'s' if n != 1 else ''}", "extract", key, primary=True,
+    label = f"Extract data for {n} topic{'s' if n != 1 else ''}"
+    if included:
+        label += f" ({included} already included + {n - included} selected)"
+    return ui.div(failed, _button(label, "extract", key, primary=True,
                                   tip="Run AI extraction for these topics using this source's PDF"), class_="my-2")
 
 
@@ -561,7 +572,7 @@ def study_panel_ui(view: StudyView | None):
     else:
         body.append(_analysis_section(view))
         if source.get("suggested_topics_analysis") is not None or source.get("extraction_results"):
-            body.append(_extract_section(view))
+            body.append(ui.output_ui("study_extract_section"))
     body.append(_results_tabs(view))
     if not source.get("merged"):
         body.append(_merge_section(view))

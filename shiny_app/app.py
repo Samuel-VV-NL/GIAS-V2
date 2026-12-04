@@ -1102,6 +1102,11 @@ def server(input, output, session):
     def study_panel():
         return research.study_panel_ui(study_view())
 
+    # Topic ticks update this output without remounting the study's PDF iframe.
+    @render.ui
+    def study_extract_section():
+        return research.live_extract_section(study_view(), input)
+
     def _source_job(kind: str, source: dict):
         """Latest job of this kind for this source (kinds are per source id)."""
         return RUNNER.latest(workspace_id(), f"{kind}:{source.get('id')}")

@@ -349,9 +349,11 @@ def add_source_topics(state: dict, key: str, topics: list[str]) -> None:
             entry["total_count"] += 1
 
 
-def topics_to_extract(source: dict) -> list[str]:
+def topics_to_extract(source: dict, extra_topics: list[str] | None = None) -> list[str]:
+    """Pending topics, in job order, including any not-yet-assigned selections."""
     results = source.get("extraction_results") or {}
-    return [t for t in source.get("topics", []) if t not in results]
+    topics = dict.fromkeys([*source.get("topics", []), *(extra_topics or [])])
+    return [t for t in topics if t not in results]
 
 
 def ensure_custom_prompt(state: dict, topic: str, species_name: str) -> bool:
