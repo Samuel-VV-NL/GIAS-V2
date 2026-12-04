@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -33,6 +34,10 @@ logger = logging.getLogger(__name__)
 _API = "https://api.phylopic.org"
 _TIMEOUT = 15
 _DEFAULT_CACHE = Path(__file__).resolve().parent / ".cache" / "phylopic"
+# Names PhyloPic has no silhouette for, with when that was found: the app asks
+# on every redraw, so a miss is remembered for a day instead of asked again.
+_MISS_TTL_S = 24 * 3600
+_misses: dict[str, float] = {}
 
 
 def _area(sizes: str) -> int:
@@ -52,6 +57,8 @@ def _query_images(name: str, build: int) -> Optional[dict]:
                 "page": 0, "embed_items": "true"},
         timeout=_TIMEOUT,
     )
+    if resp.status_code == 404:  # PhyloPic's answer for a name it does not know
+        return None
     resp.raise_for_status()
     items = resp.json().get("_embedded", {}).get("items", [])
     return items[0] if items else None
@@ -87,6 +94,10 @@ def fetch_silhouette(
             png_path.unlink(missing_ok=True)
             meta_path.unlink(missing_ok=True)
 
+    missed = _misses.get(safe)
+    if missed is not None and time.monotonic() - missed < _MISS_TTL_S:
+        return None
+
     try:
         build = timed_request(requests.request, "GET", f"{_API}/", timeout=_TIMEOUT).json().get("build")
         if not build:
@@ -104,6 +115,7 @@ def fetch_silhouette(
             if item:
                 break
         if not item:
+            _misses[safe] = time.monotonic()
             return None
 
         rasters = item.get("_links", {}).get("rasterFiles") or []
