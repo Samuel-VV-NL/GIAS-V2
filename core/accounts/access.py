@@ -22,7 +22,9 @@ def open_workspace(token: str | None, user: str | None) -> str:
 
     Guest: the token's workspace if it is a valid guest one, else a fresh id.
     Signed-in user: the token's workspace if they own it, else their personal
-    workspace, created on first sign-in.
+    workspace. On first sign-in that is the guest workspace they were in (#92),
+    so searches and usage from before sign-in count for the account; a user
+    who already has a workspace goes to it and the guest one stays a guest's.
     """
     valid = token if isinstance(token, str) and CLIENT_TOKEN_RE.fullmatch(token) else None
     owner = store.owner_of(valid) if valid else None
@@ -30,6 +32,9 @@ def open_workspace(token: str | None, user: str | None) -> str:
         return valid if valid and owner is None else uuid.uuid4().hex
     if valid and owner == user:
         workspace = valid
+    elif valid and owner is None and store.workspace_of(user) is None:
+        # None only if another account claimed it a moment ago.
+        workspace = store.claim(user, valid) or store.claim(user, uuid.uuid4().hex)
     else:
         # A fresh id is never owned, so claim() returns it, or the personal
         # workspace another tab of this user created a moment ago.
