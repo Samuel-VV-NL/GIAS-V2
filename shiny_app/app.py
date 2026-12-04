@@ -134,7 +134,9 @@ def _job_notice(job) -> tuple[str | None, str]:
         return (None if quiet else f"{kind.replace('_', ' ').capitalize()} failed: {job.error}", "error")
     if job.status == "cancelled":
         return (None if kind == "distribution_map" else "Stopped.", "message")
-    result = job.result or {}
+    # Every message below is built, so a non-dict result (fetch_pdf returns a
+    # status string) must not reach .get(): that error closed the session.
+    result = job.result if isinstance(job.result, dict) else {}
     return {
         "species_search": (f"Search finished: {result.get('corrected_name', '')}", "message"),
         "research_round": (f"Research complete: {result.get('new', 0)} new source(s).", "message"),
