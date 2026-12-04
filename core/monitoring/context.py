@@ -40,7 +40,7 @@ def start_run(run_id: str, kind: str, session_id: str,
     store.execute(
         "INSERT INTO runs (run_id, session_id, kind, species, universal_id, host, started_at, status)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, 'running')",
-        (run_id, session_id, kind, species, universal_id, socket.gethostname(), _now()),
+        (run_id, session_id, kind, species, universal_id, socket.gethostname(), utc_now()),
     )
 
 
@@ -52,9 +52,9 @@ def end_run(run_id: str, status: str,
         "UPDATE runs SET ended_at = ?, status = ?,"
         " species = COALESCE(?, species), universal_id = COALESCE(?, universal_id)"
         " WHERE run_id = ?",
-        (_now(), status, species, universal_id, run_id),
+        (utc_now(), status, species, universal_id, run_id),
     )
 
 
-def _now() -> str:
+def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")

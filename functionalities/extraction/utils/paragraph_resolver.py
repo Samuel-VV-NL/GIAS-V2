@@ -17,9 +17,11 @@ import hashlib
 import json
 import math
 import re
+import time
 from dataclasses import dataclass
 from typing import Optional
 
+from core.monitoring.llm import LlmCall, ms_since, record_llm_call
 from core.utils.bounded_cache import BoundedCache
 
 # ---------------------------------------------------------------------------
@@ -95,14 +97,22 @@ def _embed_texts(texts: list) -> "Optional[object]":
         for batch in batches:
             orig_indices = [pair[0] for pair in batch]
             batch_texts  = [pair[1] for pair in batch]
-            resp = requests.post(
-                "https://api.mistral.ai/v1/embeddings",
-                headers=headers,
-                json={"model": _MISTRAL_EMBED_MODEL, "input": batch_texts},
-                timeout=60,  # longer timeout for multi-batch flows
-            )
-            resp.raise_for_status()
-            data = resp.json()["data"]
+            started = time.perf_counter()
+            try:
+                resp = requests.post(
+                    "https://api.mistral.ai/v1/embeddings",
+                    headers=headers,
+                    json={"model": _MISTRAL_EMBED_MODEL, "input": batch_texts},
+                    timeout=60,  # longer timeout for multi-batch flows
+                )
+                resp.raise_for_status()
+                body = resp.json()
+            except Exception as exc:
+                record_llm_call(LlmCall("embeddings", _MISTRAL_EMBED_MODEL, ms_since(started), error=type(exc).__name__))
+                raise
+            record_llm_call(LlmCall("embeddings", _MISTRAL_EMBED_MODEL, ms_since(started), model_served=body.get("model"),
+                                    input_tokens=(body.get("usage") or {}).get("prompt_tokens")))
+            data = body["data"]
             data.sort(key=lambda x: x["index"])  # sort within batch by Mistral's index
             for batch_pos, item in enumerate(data):
                 all_embeddings[orig_indices[batch_pos]] = item["embedding"]

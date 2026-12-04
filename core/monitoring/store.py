@@ -49,6 +49,29 @@ MIGRATIONS: list[tuple[str, ...]] = [
         """,
         "CREATE INDEX runs_started_at ON runs (started_at)",
     ),
+    (  # 2 (#75): one row per Mistral call (chat, OCR, embeddings). Tokens, never money:
+       # cost comes from core/config/model_prices.json at query time.
+        """
+        CREATE TABLE llm_calls (
+            id              INTEGER PRIMARY KEY,
+            run_id          TEXT,           -- NULL when called outside a job
+            session_id      TEXT NOT NULL,  -- workspace id: links every call to an account (#76)
+            ts              TEXT NOT NULL,  -- UTC, ISO 8601
+            agent           TEXT NOT NULL,  -- agents.json name, or 'ocr' / 'embeddings'
+            model_requested TEXT,           -- as configured, often a '-latest' alias
+            model_served    TEXT,           -- as Mistral reports it
+            input_tokens    INTEGER,
+            output_tokens   INTEGER,
+            cached_tokens   INTEGER,        -- part of input_tokens
+            pages           INTEGER,        -- OCR only (billed per page)
+            latency_ms      INTEGER NOT NULL,
+            finish_reason   TEXT,
+            error           TEXT            -- exception class name; no message, no prompt
+        )
+        """,
+        "CREATE INDEX llm_calls_run ON llm_calls (run_id)",
+        "CREATE INDEX llm_calls_session_ts ON llm_calls (session_id, ts)",
+    ),
 ]
 
 _migrated_lock = threading.Lock()

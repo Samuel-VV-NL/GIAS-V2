@@ -16,15 +16,19 @@ Config files:
   functionalities/report_generation/agents.json
   functionalities/source_finding/agents.json
   core/config/agents.json
+
+Every generator records its calls' token usage (#75): see TrackedGenerator.
 """
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 from haystack.utils import Secret
 from haystack_integrations.components.generators.mistral import MistralChatGenerator
 
+from core.monitoring.llm import LlmCall, chat_call, ms_since, record_llm_call
 from core.utils.config_loader import get_api_key, get_project_root
 
 _merged_config: dict | None = None
@@ -89,7 +93,7 @@ def create_generator(agent_name: str) -> Any:
         agent_name: Key from any agents.json file (e.g. "data_extraction", "synonym_cleaner")
 
     Returns:
-        MistralChatGenerator with model and temperature pre-set.
+        TrackedGenerator around a MistralChatGenerator with model and temperature pre-set.
 
     Example:
         generator = create_generator("data_extraction")
@@ -109,8 +113,33 @@ def create_generator(agent_name: str) -> Any:
 
     # Read on use, not at import: a missing key used to make every module that
     # imports this file fail to load, even ones that never call an LLM (#2).
-    return MistralChatGenerator(
+    generator = MistralChatGenerator(
         api_key=Secret.from_token(get_api_key("MISTRAL_API_KEY")),
         model=model,
         generation_kwargs=generation_kwargs,
     )
+    return TrackedGenerator(agent_name, model, generator)
+
+
+class TrackedGenerator:
+    """A chat generator that records each call's tokens and latency (#75).
+
+    Callers only use run(); it is not a Haystack component, so do not add it to
+    a Pipeline (wrap it in a component, as NarrativeGenerator does)."""
+
+    def __init__(self, agent_name: str, model: str, generator: MistralChatGenerator):
+        self._agent_name = agent_name
+        self._model = model
+        self._generator = generator
+
+    def run(self, *args, **kwargs) -> dict:
+        started = time.perf_counter()
+        try:
+            result = self._generator.run(*args, **kwargs)
+        except Exception as exc:
+            record_llm_call(LlmCall(self._agent_name, self._model, ms_since(started), error=type(exc).__name__))
+            raise
+        replies = result.get("replies") or []
+        meta = replies[0].meta if replies else {}
+        record_llm_call(chat_call(self._agent_name, self._model, ms_since(started), meta))
+        return result

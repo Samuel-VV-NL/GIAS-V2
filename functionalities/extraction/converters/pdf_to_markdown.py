@@ -16,9 +16,11 @@ clear error instead of silently producing worse text.
 import base64
 import hashlib
 import re
+import time
 from typing import Dict, Any, List, Optional, Tuple
 from haystack import component
 
+from core.monitoring.llm import LlmCall, ms_since, record_llm_call
 from core.utils.bounded_cache import BoundedCache
 from core.utils.config_loader import get_api_key
 from core.utils.http_client import http_post
@@ -61,10 +63,19 @@ def _request_ocr(pdf_bytes: bytes) -> Tuple[List[str], List[Dict[str, Any]]]:
         },
         "include_image_base64": True,
     }
-    response = http_post(_OCR_URL, json=body, timeout=_OCR_TIMEOUT_S,
-                         headers={"Authorization": f"Bearer {get_api_key('MISTRAL_API_KEY')}"})
-    response.raise_for_status()
-    pages = sorted(response.json().get("pages", []), key=lambda p: p.get("index", 0))
+    started = time.perf_counter()
+    try:
+        response = http_post(_OCR_URL, json=body, timeout=_OCR_TIMEOUT_S,
+                             headers={"Authorization": f"Bearer {get_api_key('MISTRAL_API_KEY')}"})
+        response.raise_for_status()
+        data = response.json()
+    except Exception as exc:
+        record_llm_call(LlmCall("ocr", _OCR_MODEL, ms_since(started), error=type(exc).__name__))
+        raise
+    # OCR is billed per page and reports no tokens (#75).
+    record_llm_call(LlmCall("ocr", _OCR_MODEL, ms_since(started), model_served=data.get("model"),
+                            pages=(data.get("usage_info") or {}).get("pages_processed")))
+    pages = sorted(data.get("pages", []), key=lambda p: p.get("index", 0))
     texts = [_IMAGE_REF.sub("", p.get("markdown", "")).strip() for p in pages]
     figures = [
         {"page": page_num, "id": img.get("id"),

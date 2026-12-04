@@ -1,0 +1,36 @@
+{
+  "_about": "Mistral list prices used to turn recorded tokens/pages into cost (#75). Edit by hand; a price change adds an entry with a new effective_from. null = not known: cost shows as unknown, never as 0. See core/monitoring/prices.py.",
+  "currency": "USD",
+  "models": {
+    "mistral-medium-latest": [
+      {
+        "effective_from": "2026-12-03",
+        "input_per_1m": null,
+        "output_per_1m": null,
+        "source": "Not listed on https://docs.mistral.ai/inference/pricing on 2026-12-03 (alias = Medium 3.5). Fill in from the Mistral console."
+      }
+    ],
+    "mistral-small-latest": [
+      {
+        "effective_from": "2026-12-03",
+        "input_per_1m": 0.15,
+        "output_per_1m": 0.6,
+        "source": "https://docs.mistral.ai/inference/pricing, 2026-12-03, row 'Mistral Small 4'. The page does not tie the -latest alias to Small 4: check."
+      }
+    ],
+    "mistral-embed": [
+      {
+        "effective_from": "2026-12-03",
+        "input_per_1m": 0.1,
+        "source": "https://docs.mistral.ai/inference/pricing, 2026-12-03, row 'Mistral Embed'."
+      }
+    ],
+    "mistral-ocr-latest": [
+      {
+        "effective_from": "2026-12-03",
+        "per_1k_pages": 4,
+        "source": "https://docs.mistral.ai/inference/pricing, 2026-12-03, row 'OCR 4.1' (standard, not batch). The page does not tie the -latest alias to OCR 4.1: check."
+      }
+    ]
+  }
+}
