@@ -10,6 +10,7 @@ One call per topic per pipeline run (1 credit). Never called per search term.
 import logging
 import requests
 from typing import Dict, List, Any, Optional
+from core.monitoring.network import timed_request
 from core.utils.config_loader import get_secret
 
 logger = logging.getLogger(__name__)
@@ -168,7 +169,8 @@ def tavily_search_json(
         payload["exclude_domains"] = exclude_domains
 
     try:
-        response = requests.post(url, json=payload, timeout=15)
+        response = timed_request(requests.request, "POST", url, json=payload, timeout=15,
+                                 credits=lambda r: (r.json().get("usage") or {}).get("credits") if r.ok else None)
 
         if response.status_code == 429:
             try:

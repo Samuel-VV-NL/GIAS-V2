@@ -72,6 +72,48 @@ MIGRATIONS: list[tuple[str, ...]] = [
         "CREATE INDEX llm_calls_run ON llm_calls (run_id)",
         "CREATE INDEX llm_calls_session_ts ON llm_calls (session_id, ts)",
     ),
+    (  # 3 (#67): compute. Process-wide values: one app process serves many runs at
+       # once, so they are exact for a run only when no other run overlapped it.
+        "ALTER TABLE runs ADD COLUMN process_cpu_s REAL",       # process CPU seconds during the run
+        "ALTER TABLE runs ADD COLUMN process_rss_start_mb REAL",  # process memory (RSS) at start
+        "ALTER TABLE runs ADD COLUMN process_rss_end_mb REAL",
+        "ALTER TABLE runs ADD COLUMN process_rss_peak_mb REAL",   # highest RSS seen (5 s samples)
+        """
+        CREATE TABLE process_samples (  -- one row per app process per minute
+            ts          TEXT NOT NULL,     -- UTC, ISO 8601
+            host        TEXT NOT NULL,
+            pid         INTEGER NOT NULL,
+            rss_mb      REAL,              -- NULL off Linux
+            cpu_s       REAL NOT NULL,     -- process CPU seconds since it started
+            threads     INTEGER NOT NULL,
+            active_runs INTEGER NOT NULL
+        )
+        """,
+        "CREATE INDEX process_samples_ts ON process_samples (ts)",
+    ),
+    (  # 4 (#66): one row per external HTTP request. Path only: query strings
+       # carry search terms and some API keys.
+        """
+        CREATE TABLE http_calls (
+            id            INTEGER PRIMARY KEY,
+            run_id        TEXT,
+            session_id    TEXT NOT NULL,
+            ts            TEXT NOT NULL,
+            source        TEXT NOT NULL,   -- GBIF, WRiMS, Tavily, ... ('other' if unknown)
+            host          TEXT NOT NULL,
+            method        TEXT NOT NULL,
+            endpoint_path TEXT NOT NULL,
+            status_code   INTEGER,         -- NULL when no response arrived
+            latency_ms    INTEGER NOT NULL,
+            bytes_in      INTEGER,         -- NULL when unknown (streamed without Content-Length)
+            retries       INTEGER,
+            credits       REAL,            -- paid provider credits (Tavily, SerpAPI); NULL = not billed
+            error         TEXT             -- exception class name
+        )
+        """,
+        "CREATE INDEX http_calls_run ON http_calls (run_id)",
+        "CREATE INDEX http_calls_ts ON http_calls (ts)",
+    ),
 ]
 
 _migrated_lock = threading.Lock()
@@ -93,6 +135,17 @@ def execute(sql: str, params: tuple = ()) -> None:
             con.close()
     except (sqlite3.Error, OSError) as exc:
         logger.warning("Metrics write failed (%s): %s", db_path(), exc)
+
+
+def read_rows(sql: str, params: tuple = ()) -> list[dict]:
+    """Run one read query; rows as dicts. Unlike writes, errors raise: a reader
+    (the admin view) should show that it failed, not empty numbers."""
+    con = _connect()
+    try:
+        con.row_factory = sqlite3.Row
+        return [dict(row) for row in con.execute(sql, params)]
+    finally:
+        con.close()
 
 
 def _connect() -> sqlite3.Connection:

@@ -17,7 +17,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Optional
 
-from core.monitoring import store
+from core.monitoring import compute, store
 
 _run_id: ContextVar[Optional[str]] = ContextVar("gias_run_id", default=None)
 
@@ -42,17 +42,21 @@ def start_run(run_id: str, kind: str, session_id: str,
         " VALUES (?, ?, ?, ?, ?, ?, ?, 'running')",
         (run_id, session_id, kind, species, universal_id, socket.gethostname(), utc_now()),
     )
+    compute.begin(run_id)
 
 
 def end_run(run_id: str, status: str,
             species: Optional[str] = None, universal_id: Optional[str] = None) -> None:
-    """Close the run. A species given here replaces the one recorded at start
-    (a search only knows the accepted name once it is done)."""
+    """Close the run with its process CPU and memory (#67). A species given here
+    replaces the one recorded at start (a search only knows the accepted name once it is done)."""
+    usage = compute.finish(run_id)
     store.execute(
         "UPDATE runs SET ended_at = ?, status = ?,"
-        " species = COALESCE(?, species), universal_id = COALESCE(?, universal_id)"
+        " species = COALESCE(?, species), universal_id = COALESCE(?, universal_id),"
+        " process_cpu_s = ?, process_rss_start_mb = ?, process_rss_end_mb = ?, process_rss_peak_mb = ?"
         " WHERE run_id = ?",
-        (utc_now(), status, species, universal_id, run_id),
+        (utc_now(), status, species, universal_id, usage.get("process_cpu_s"), usage.get("process_rss_start_mb"),
+         usage.get("process_rss_end_mb"), usage.get("process_rss_peak_mb"), run_id),
     )
 
 

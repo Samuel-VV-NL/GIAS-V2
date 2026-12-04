@@ -414,3 +414,10 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-prov-table tr.gias-single th{ color:#8a5a00; }
 .gias-bar-wrap{ container-type:inline-size; }
 @container (max-width: 480px){ .gias-bar-row{ grid-template-columns:minmax(0, 1fr) auto; } .gias-bar{ grid-column:1 / -1; } }
+
+/* ============ ADMIN VIEW (#30) ============ */
+.gias-admin-tiles{ display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:.75rem; margin-bottom:.5rem; }
+.gias-admin-tile{ background:var(--surface); border:1px solid var(--line); border-radius:11px; padding:.8rem 1rem; min-width:0; }
+.gias-admin-label{ color:var(--ink-2); font-size:.85rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gias-admin-value{ color:var(--ink); font-size:1.6rem; font-weight:600; line-height:1.2; font-variant-numeric:tabular-nums; }
+.gias-admin-note{ color:var(--slate); font-size:.8rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

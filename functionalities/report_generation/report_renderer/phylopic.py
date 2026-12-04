@@ -26,6 +26,8 @@ from typing import Dict, Optional
 
 import requests
 
+from core.monitoring.network import timed_request
+
 logger = logging.getLogger(__name__)
 
 _API = "https://api.phylopic.org"
@@ -44,8 +46,8 @@ def _area(sizes: str) -> int:
 
 def _query_images(name: str, build: int) -> Optional[dict]:
     """Return the first embedded image item for a name filter, or None."""
-    resp = requests.get(
-        f"{_API}/images",
+    resp = timed_request(
+        requests.request, "GET", f"{_API}/images",
         params={"build": build, "filter_name": name.lower(),
                 "page": 0, "embed_items": "true"},
         timeout=_TIMEOUT,
@@ -86,7 +88,7 @@ def fetch_silhouette(
             meta_path.unlink(missing_ok=True)
 
     try:
-        build = requests.get(f"{_API}/", timeout=_TIMEOUT).json().get("build")
+        build = timed_request(requests.request, "GET", f"{_API}/", timeout=_TIMEOUT).json().get("build")
         if not build:
             return None
 
@@ -109,7 +111,7 @@ def fetch_silhouette(
             return None
         best = max(rasters, key=lambda rf: _area(rf.get("sizes", "0x0")))
 
-        img = requests.get(best["href"], timeout=_TIMEOUT)
+        img = timed_request(requests.request, "GET", best["href"], timeout=_TIMEOUT)
         img.raise_for_status()
         png_path.write_bytes(img.content)
 

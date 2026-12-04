@@ -52,6 +52,7 @@ from core.utils.session_context import (
 from functionalities.report_generation.map_renderer import render_distribution_map_png
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
 from core.fact_memory.evidence_package import build_package
+from core.monitoring import compute
 from shiny_app import insights, knowledge_base, research, research_service, searches, shell
 from shiny_app.jobs import ACTIVE, JobRunner
 from shiny_app.species_search import species_search_job
@@ -1432,3 +1433,7 @@ app.on_shutdown(RUNNER.shutdown)
 _TTL_MINUTES = int(os.environ.get("GIAS_WORKSPACE_TTL_MINUTES", "300"))
 if _TTL_MINUTES > 0:
     start_session_gc(ttl_minutes=_TTL_MINUTES, interval_minutes=10)
+
+# Process memory and CPU once a minute, also while idle (#67): the admin view's
+# "how big a server" numbers.
+compute.start_sampler()

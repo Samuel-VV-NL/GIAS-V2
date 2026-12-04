@@ -326,8 +326,10 @@ def _cover_photo(species_name: str, universal_id: str, assets_dir: Path) -> tupl
         if not image_url:
             return "", ""
         dest = assets_dir / "species_photo.jpg"
-        with requests.get(
-            image_url,
+        from core.monitoring.network import timed_request
+
+        with timed_request(
+            requests.request, "GET", image_url,
             headers={"User-Agent": f"GuardIAS/1.0 (contact: {get_contact_email()})",
                      "Accept": "image/*"},
             timeout=15,

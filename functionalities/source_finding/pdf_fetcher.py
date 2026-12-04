@@ -14,7 +14,10 @@ Safe to call from background threads — no Streamlit or session state access.
 """
 
 import logging
+import time
 from typing import Optional
+
+from core.monitoring.network import record_http_call
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +46,7 @@ def fetch_pdf_from_url(
     except ImportError:
         return None, "error", "haystack-ai is not installed."
 
+    started = time.perf_counter()
     try:
         fetcher = LinkContentFetcher(
             raise_on_failure=False,
@@ -54,7 +58,13 @@ def fetch_pdf_from_url(
         result = fetcher.run(urls=[url])
         streams = result.get("streams", [])
     except Exception as e:
+        record_http_call("GET", url, None, round((time.perf_counter() - started) * 1000), error=type(e).__name__)
         return None, "error", f"Fetch failed: {e}"
+    # One row per PDF (#66): the fetcher hides status and redirects, so a
+    # response with content counts as 200 and an empty one as no response.
+    data = streams[0].data if streams else None
+    record_http_call("GET", url, 200 if data else None, round((time.perf_counter() - started) * 1000),
+                     bytes_in=len(data) if data else None, error=None if data else "no_content")
 
     if not streams:
         return None, "blocked", (

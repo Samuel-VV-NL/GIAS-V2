@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from core.monitoring.llm import LlmCall, ms_since, record_llm_call
+from core.monitoring.network import timed_request
 from core.utils.bounded_cache import BoundedCache
 
 # ---------------------------------------------------------------------------
@@ -99,8 +100,8 @@ def _embed_texts(texts: list) -> "Optional[object]":
             batch_texts  = [pair[1] for pair in batch]
             started = time.perf_counter()
             try:
-                resp = requests.post(
-                    "https://api.mistral.ai/v1/embeddings",
+                resp = timed_request(
+                    requests.request, "POST", "https://api.mistral.ai/v1/embeddings",
                     headers=headers,
                     json={"model": _MISTRAL_EMBED_MODEL, "input": batch_texts},
                     timeout=60,  # longer timeout for multi-batch flows

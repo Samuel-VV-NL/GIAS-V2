@@ -17,6 +17,8 @@ status checks behave as before.
 
 Not used by Tavily: its 429 can mean "credits exhausted", which retrying
 cannot fix, and it classifies its 429s itself.
+
+Every request is recorded for the admin view (core/monitoring/network.py, #66).
 """
 
 import threading
@@ -25,6 +27,8 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.exceptions import MaxRetryError, ResponseError
 from urllib3.util.retry import Retry
+
+from core.monitoring.network import timed_request
 
 MAX_RETRIES = 3
 BACKOFF_FACTOR = 1          # waits 1 s, 2 s, 4 s between tries
@@ -80,8 +84,9 @@ def _session() -> requests.Session:
 
 
 def http_get(url: str, **kwargs) -> requests.Response:
-    return _session().get(url, **kwargs)
+    kwargs.setdefault("allow_redirects", True)  # Session.get's default; Session.request's too
+    return timed_request(_session().request, "GET", url, **kwargs)
 
 
 def http_post(url: str, **kwargs) -> requests.Response:
-    return _session().post(url, **kwargs)
+    return timed_request(_session().request, "POST", url, **kwargs)
