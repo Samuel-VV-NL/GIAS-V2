@@ -57,7 +57,24 @@ app_ui = ui.page_fluid(
                     ui.card(ui.card_header("Runs per day"), ui.output_ui("runs_chart")),
                     col_widths={"sm": 12, "lg": 6}, class_="mt-3",
                 ),
+                ui.card(ui.card_header(shell.with_help(
+                    "AI cost per agent",
+                    "Every agent GIAS has, also those not used in this range (0 calls). Verification only runs "
+                    "on Extract, the narrative and regulatory agents only on a report build, the custom agents "
+                    "only for custom topics.")), ui.output_data_frame("agents_table"), class_="mt-3"),
                 ui.card(ui.card_header("AI cost per model"), ui.output_data_frame("models_table"), class_="mt-3"),
+            ),
+            ui.nav_panel(
+                "Sessions",
+                ui.card(
+                    ui.card_header(shell.with_help(
+                        "Every session (workspace)",
+                        "A session is one workspace link (gias_cid): one person's browser, across all its searches. "
+                        "Counts every call of the workspace, also those made outside a run. CPU is summed over its "
+                        "runs; peak memory is the app process's. Click a row for its agents, sources and runs.")),
+                    ui.output_data_frame("sessions_table"), class_="mt-3",
+                ),
+                ui.output_ui("session_detail"),
             ),
             ui.nav_panel(
                 "Runs",
@@ -224,6 +241,45 @@ def server(input, output, session):
             "errors": "Errors"}, {"cost": 4})
 
     @render.data_frame
+    def agents_table():
+        return _table(queries.llm_by_agent(*date_range()), {
+            "agent": "Agent", "description": "What it does", "calls": "Calls", "input_tokens": "Input tokens",
+            "output_tokens": "Output tokens", "ocr_pages": "OCR pages", "cost": f"Cost ({currency})",
+            "unpriced_calls": "Without price", "errors": "Errors"}, {"cost": 4})
+
+    @reactive.calc
+    def sessions() -> pd.DataFrame:
+        return queries.session_summaries(*date_range())
+
+    @render.data_frame
+    def sessions_table():
+        s = sessions().copy()
+        s["workspace"] = s["session_id"].map(_workspace_label)
+        s["last"] = s["last_run"].fillna("").str[:16].str.replace("T", " ")
+        return _table(s, {
+            "workspace": "Workspace", "species": "Species", "last": "Last run (UTC)", "runs": "Runs",
+            "run_s": "Run seconds", "llm_cost": f"AI cost ({currency})", "llm_calls": "AI calls",
+            "unpriced_calls": "Without price", "input_tokens": "Input tokens", "output_tokens": "Output tokens",
+            "cpu_s": "CPU s", "peak_mb": "Peak MB", "http_calls": "Requests", "http_failures": "Failed",
+            "mb_in": "MB in", "credits": "Credits"},
+            {"run_s": 0, "llm_cost": 4, "cpu_s": 1, "peak_mb": 0, "mb_in": 2},
+            selection_mode="row", filters=True)
+
+    @render.ui
+    def session_detail():
+        rows = sessions_table.cell_selection()["rows"]
+        if not rows:
+            return None
+        session_id = sessions().iloc[rows[0]]["session_id"]
+        its_runs = runs()[runs()["session_id"] == session_id].copy()
+        its_runs["started"] = its_runs["started_at"].str[:16].str.replace("T", " ")
+        return _detail_card(f"Workspace {_workspace_label(session_id)}", "session_id", session_id, currency, extra=ui.div(
+            ui.h3("Runs", class_="gias-step-title"), _static_table(its_runs, {
+                "started": "Started (UTC)", "kind": "Kind", "status": "Status", "wall_s": "Seconds",
+                "llm_cost": f"AI cost ({currency})", "http_calls": "Requests", "process_cpu_s": "CPU s"},
+                {"wall_s": 1, "llm_cost": 4, "process_cpu_s": 1}), class_="mt-3"))
+
+    @render.data_frame
     def runs_table():
         r = runs().copy()
         r["started"] = r["started_at"].str[:16].str.replace("T", " ")
@@ -233,7 +289,7 @@ def server(input, output, session):
             "unpriced_calls": "Without price", "http_calls": "Requests", "mb_in": "MB in", "credits": "Credits",
             "process_cpu_s": "CPU s", "process_rss_peak_mb": "Peak MB", "overlapping": "Overlapping"},
             {"wall_s": 1, "llm_cost": 4, "mb_in": 2, "process_cpu_s": 1, "process_rss_peak_mb": 0},
-            selection_mode="row", filters=True, height="420px")
+            selection_mode="row", filters=True)
 
     @render.ui
     def run_detail():
@@ -241,21 +297,8 @@ def server(input, output, session):
         if not rows:
             return None
         run = runs().iloc[rows[0]]
-        llm, http = queries.run_detail(run["run_id"])
         title = f"{run['kind']} · {run['species'] or 'no species'} · {run['started_at'][:16].replace('T', ' ')}"
-        return ui.card(
-            ui.card_header(title),
-            ui.layout_columns(
-                ui.div(ui.h3("AI calls per agent", class_="gias-step-title"), _static_table(llm, {
-                    "agent": "Agent", "calls": "Calls", "input_tokens": "In tokens", "output_tokens": "Out tokens",
-                    "cost": f"Cost ({currency})", "unpriced_calls": "No price", "errors": "Errors"}, {"cost": 4})),
-                ui.div(ui.h3("Network calls per source", class_="gias-step-title"), _static_table(http, {
-                    "source": "Source", "calls": "Calls", "failures": "Failed", "mb_in": "MB in",
-                    "credits": "Credits", "mean_ms": "Mean ms"}, {"mb_in": 2})),
-                col_widths={"sm": 12, "lg": 6},
-            ),
-            class_="mt-3",
-        )
+        return _detail_card(title, "run_id", run["run_id"], currency)
 
     @render.data_frame
     def network_table():
@@ -286,6 +329,30 @@ def server(input, output, session):
     @render.data_frame
     def species_table():
         return _table(queries.top_species(*date_range()), {"species": "Species", "runs": "Runs", "workspaces": "Workspaces"})
+
+
+def _workspace_label(session_id: str) -> str:
+    """Short workspace id; 'default' = calls made outside any workspace (app start-up)."""
+    return "outside a workspace" if session_id == "default" else session_id[:8]
+
+
+def _detail_card(title: str, column: str, value: str, currency: str, extra=None):
+    """One run's or one workspace's AI calls per agent and network calls per source."""
+    llm, http = queries.breakdown(column, value)
+    return ui.card(
+        ui.card_header(title),
+        ui.layout_columns(
+            ui.div(ui.h3("AI calls per agent", class_="gias-step-title"), _static_table(llm, {
+                "agent": "Agent", "calls": "Calls", "input_tokens": "In tokens", "output_tokens": "Out tokens",
+                "cost": f"Cost ({currency})", "unpriced_calls": "No price", "errors": "Errors"}, {"cost": 4})),
+            ui.div(ui.h3("Network calls per source", class_="gias-step-title"), _static_table(http, {
+                "source": "Source", "calls": "Calls", "failures": "Failed", "mb_in": "MB in",
+                "credits": "Credits", "median_ms": "Median ms"}, {"mb_in": 2, "median_ms": 0})),
+            col_widths={"sm": 12, "lg": 6},
+        ),
+        extra,
+        class_="mt-3",
+    )
 
 
 def _static_table(df: pd.DataFrame, columns: dict[str, str], rounding: dict[str, int]):
