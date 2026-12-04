@@ -81,6 +81,8 @@ REFERENCE_STYLES = {
 }
 
 MAP_EXTENTS = ("world", "europe")
+# Longer than any species or common name; a pasted paragraph would only cost AI tokens.
+MAX_QUERY_CHARS = 200
 
 
 def _selected_species(ws: str) -> dict:
@@ -662,6 +664,9 @@ def server(input, output, session):
     def _start_search():
         name = input.species().strip()
         req(name)
+        if len(name) > MAX_QUERY_CHARS:
+            ui.notification_show(f"Enter a species name of at most {MAX_QUERY_CHARS} characters.", type="warning")
+            return
         try:
             RUNNER.start(workspace_id(), SEARCH, partial(_search_and_select, name), species=name)
         except RuntimeError as exc:

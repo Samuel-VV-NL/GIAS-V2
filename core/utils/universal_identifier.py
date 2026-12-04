@@ -59,6 +59,9 @@ def sanitize_for_id(name: str) -> str:
     return sanitized
 
 
+MAX_QUERY_ID_CHARS = 80
+
+
 def generate_cache_id(search_query: str) -> str:
     """
     Generate a cache identifier for a species search.
@@ -79,7 +82,9 @@ def generate_cache_id(search_query: str) -> str:
         '20241201_143022_red_swamp_crayfish'
     """
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    sanitized_query = sanitize_for_id(search_query)
+    # Capped: the id is part of file names, and a pasted paragraph would pass the
+    # file system's 255-byte name limit (Errno 36).
+    sanitized_query = sanitize_for_id(search_query)[:MAX_QUERY_ID_CHARS]
     return f"{timestamp}_{sanitized_query}"
 
 
