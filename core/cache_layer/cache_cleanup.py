@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Optional, Dict, Any
 
+from core.accounts import owned_workspaces
 from core.utils.session_context import get_session_id
 from core.utils.cache_manager import get_cache_manager
 from core.utils.json_io import write_json_atomic
@@ -139,38 +140,51 @@ def get_session_cache_statistics(session_id: Optional[str] = None) -> Dict[str, 
 
 
 def _gc_worker(cache_base: Path, ttl_minutes: int, interval_minutes: int) -> None:
+    """Background daemon: every interval_minutes, remove stale session folders
+    (see _sweep). Runs forever as a daemon thread."""
+    while True:
+        time.sleep(interval_minutes * 60)
+        _sweep(cache_base, ttl_minutes)
+
+
+def _sweep(cache_base: Path, ttl_minutes: int) -> None:
     """
-    Background daemon that periodically removes stale session folders.
+    Remove stale guest session folders once.
 
     A session folder is stale when its .last_active file has not been touched
     for longer than ttl_minutes. Folders named 'default' are never expired
-    (CLI / test usage). Runs forever as a daemon thread.
+    (CLI / test usage), nor are workspaces an account owns (#93): they are kept
+    until a retention rule is decided (#28 D4). If the accounts store cannot be
+    read, the whole pass is skipped: deleting on an error would lose users' work.
     """
-    while True:
-        time.sleep(interval_minutes * 60)
+    try:
+        if not cache_base.exists():
+            return
         try:
-            if not cache_base.exists():
-                continue
-            cutoff = time.time() - ttl_minutes * 60
-            for session_dir in cache_base.iterdir():
-                if not session_dir.is_dir():
-                    continue
-                if session_dir.name == 'default':
-                    continue  # Never expire CLI/test sessions
-                last_active_file = session_dir / '.last_active'
-                mtime = (
-                    last_active_file.stat().st_mtime
-                    if last_active_file.exists()
-                    else session_dir.stat().st_mtime
-                )
-                if mtime < cutoff:
-                    try:
-                        shutil.rmtree(session_dir)
-                        print(f"GC: removed stale session cache {session_dir.name}")
-                    except Exception as e:
-                        print(f"GC: error removing {session_dir.name}: {e}")
+            owned = owned_workspaces()
         except Exception as e:
-            print(f"GC: scan error: {e}")
+            print(f"GC: skipped, accounts store unreadable: {e}")
+            return
+        cutoff = time.time() - ttl_minutes * 60
+        for session_dir in cache_base.iterdir():
+            if not session_dir.is_dir():
+                continue
+            if session_dir.name == 'default' or session_dir.name in owned:
+                continue
+            last_active_file = session_dir / '.last_active'
+            mtime = (
+                last_active_file.stat().st_mtime
+                if last_active_file.exists()
+                else session_dir.stat().st_mtime
+            )
+            if mtime < cutoff:
+                try:
+                    shutil.rmtree(session_dir)
+                    print(f"GC: removed stale session cache {session_dir.name}")
+                except Exception as e:
+                    print(f"GC: error removing {session_dir.name}: {e}")
+    except Exception as e:
+        print(f"GC: scan error: {e}")
 
 
 def start_session_gc(
