@@ -213,8 +213,9 @@ def package_action_ui(ready: str | None, route: str | None, busy: bool, error: s
     from urllib.parse import quote
     link = None
     if ready and route:
+        # download + new tab: a same-tab click closes the session (and this route) first (#95).
         link = ui.tags.a("⬇ Download evidence package", href=f"{route}&file={quote(ready)}&download=1",
-                         class_="btn btn-primary btn-sm")
+                         download=ready, target="_blank", class_="btn btn-primary btn-sm")
     return ui.div(
         ui.div(
             ui.input_action_button("build_evidence", "Building…" if busy else "Build evidence package",

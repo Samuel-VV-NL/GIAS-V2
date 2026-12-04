@@ -7,9 +7,12 @@ Layout (links work after unzipping; open index.html):
 
     README.txt            what is inside, licence policy, how to open it
     index.html            sources and facts, each fact linking to its highlight
+    evidence.sqlite       the same, as one linked database (#95): sources,
+                          raw_replies, facts, observations, observation_facts
     facts.csv / .jsonl    evidence layer of the fact memory (#53)
     observations.csv / .jsonl
-    sources.json, build_log.json, run_log.jsonl (when the search logged one)
+    sources.json, build_log.json, run_log.jsonl (when the search logged one);
+                          a source's "file" is its path inside the package
     raw/<DB>/<name>.json  the API replies as received, with their timestamps
     sources/<id>.html     a paper with every extracted passage highlighted
     sources/<id>.md       the same as markdown, highlights as Obsidian ^block ids
@@ -33,6 +36,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import tempfile
 import zipfile
 from pathlib import Path
@@ -185,6 +189,14 @@ Unzip first: links only work between unzipped files. Then open index.html.
   removed by the verifier, or dropped (empty, duplicate, code default).
 - observations.csv / .jsonl: typed rows (occurrence, introduction_event,
   pathway, impact, listing) pointing back to their facts.
+- evidence.sqlite: all of the above as one database, linked by ids:
+  sources -> raw_replies (the database reply JSON), facts -> sources,
+  observations -> observation_facts -> facts. Open it in DB Browser for
+  SQLite, R, Python or DuckDB. Example, every introduction with its source:
+    SELECT o.slots, s.label, f.locator FROM observations o
+    JOIN observation_facts l USING (obs_id) JOIN facts f USING (fact_id)
+    JOIN sources s ON s.source_id = f.source_id
+    WHERE o.kind = 'introduction_event';
 - sources/*.md: the same as markdown; highlights carry ^fact-id block ids
   for Obsidian.
 
@@ -196,6 +208,81 @@ the package holds the citation, DOI, page and the extracted passages.
 """
 
 
+_SCHEMA = """
+CREATE TABLE sources (
+    source_id    TEXT PRIMARY KEY,
+    source_type  TEXT NOT NULL,      -- database | literature
+    label        TEXT,
+    db           TEXT,
+    url          TEXT,
+    doi          TEXT,
+    year         INTEGER,
+    retrieved_at TEXT,
+    file         TEXT,               -- path inside the package
+    n_facts      INTEGER,
+    data         TEXT NOT NULL       -- the full source record (JSON)
+);
+CREATE TABLE raw_replies (           -- one per database source: the API reply as received
+    source_id TEXT PRIMARY KEY REFERENCES sources (source_id),
+    file      TEXT NOT NULL,
+    body      TEXT NOT NULL          -- JSON; query it with json_extract
+);
+CREATE TABLE facts (
+    fact_id     TEXT PRIMARY KEY,
+    source_id   TEXT NOT NULL REFERENCES sources (source_id),
+    {fact_columns}
+);
+CREATE TABLE observations (
+    obs_id      TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    source_id   TEXT REFERENCES sources (source_id),
+    source_type TEXT,
+    method      TEXT,
+    slots       TEXT                 -- JSON
+);
+CREATE TABLE observation_facts (
+    obs_id  TEXT NOT NULL REFERENCES observations (obs_id),
+    fact_id TEXT NOT NULL REFERENCES facts (fact_id),
+    PRIMARY KEY (obs_id, fact_id)
+);
+CREATE INDEX facts_source ON facts (source_id);
+CREATE INDEX observation_facts_fact ON observation_facts (fact_id);
+"""
+
+
+def _cell(value):
+    """SQLite value: lists and dicts as JSON text, everything else as is."""
+    return json.dumps(value, ensure_ascii=False, default=str) if isinstance(value, (dict, list)) else value
+
+
+def _sqlite_bytes(memory: dict, sources: List[dict], raw_bodies: Dict[str, tuple]) -> bytes:
+    """evidence.sqlite (#95): the package's sources, raw replies, facts and observations,
+    linked by their ids. `sources` carry package paths; raw_bodies maps a database
+    source_id to (package path, reply text)."""
+    fact_columns = [c for c in _FACT_COLUMNS if c not in ("fact_id", "source_id")]
+    con = sqlite3.connect(":memory:")
+    try:
+        con.executescript(_SCHEMA.replace("{fact_columns}", ",\n    ".join(fact_columns)))
+        con.executemany(
+            "INSERT INTO sources VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [(s["source_id"], s["source_type"], s.get("label"), s.get("db"), s.get("url"), s.get("doi"),
+              s.get("year"), s.get("retrieved_at"), s.get("file"), s.get("n_facts"), _cell(s)) for s in sources])
+        con.executemany("INSERT INTO raw_replies VALUES (?,?,?)",
+                        [(sid, path, body) for sid, (path, body) in raw_bodies.items()])
+        con.executemany(
+            f"INSERT INTO facts VALUES ({','.join('?' * (len(fact_columns) + 2))})",
+            [(e["fact_id"], e["source_id"], *(_cell(e.get(c)) for c in fact_columns)) for e in memory["evidence"]])
+        con.executemany("INSERT INTO observations VALUES (?,?,?,?,?,?)",
+                        [(o["obs_id"], o["kind"], o.get("source_id"), o.get("source_type"), o.get("method"),
+                          _cell(o.get("slots"))) for o in memory["observations"]])
+        con.executemany("INSERT OR IGNORE INTO observation_facts VALUES (?,?)",
+                        [(o["obs_id"], fid) for o in memory["observations"] for fid in o.get("fact_ids") or []])
+        con.commit()
+        return con.serialize()
+    finally:
+        con.close()
+
+
 def build_package(workspace: Path, universal_id: str, out_path: Path,
                   report_pdf: Optional[Path] = None, full_text: bool = False) -> Path:
     """Write the evidence package zip to out_path and return it."""
@@ -203,6 +290,7 @@ def build_package(workspace: Path, universal_id: str, out_path: Path,
     memory = load_memory(workspace, universal_id)
     markdown = paper_markdown(workspace)
     links: Dict[str, str] = {}
+    raw_bodies: Dict[str, tuple] = {}
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique temp file: two tabs building the same package never write one file.
     fd, tmp = tempfile.mkstemp(dir=out_path.parent, prefix=f".{out_path.name}.", suffix=".tmp")
@@ -215,6 +303,7 @@ def build_package(workspace: Path, universal_id: str, out_path: Path,
                 links[src["source_id"]] = f"raw/{rel}"
                 if (raw_dir / rel).is_file():
                     z.write(raw_dir / rel, f"raw/{rel}")
+                    raw_bodies[src["source_id"]] = (f"raw/{rel}", (raw_dir / rel).read_text(encoding="utf-8"))
                 continue
             slug = _slug(src["source_id"])
             passages = [e for e in memory["evidence"] if e["source_id"] == src["source_id"]]
@@ -232,7 +321,10 @@ def build_package(workspace: Path, universal_id: str, out_path: Path,
         z.writestr("observations.jsonl", "".join(json.dumps(o, ensure_ascii=False) + "\n"
                                                  for o in memory["observations"]))
         z.writestr("observations.csv", _csv(memory["observations"], _OBS_COLUMNS))
-        z.writestr("sources.json", json.dumps(memory["sources"], indent=2, ensure_ascii=False))
+        # In the package a source's file is where it sits in the zip, not in the workspace.
+        sources = [{**s, "file": links.get(s["source_id"])} for s in memory["sources"]]
+        z.writestr("sources.json", json.dumps(sources, indent=2, ensure_ascii=False))
+        z.writestr("evidence.sqlite", _sqlite_bytes(memory, sources, raw_bodies))
         z.writestr("build_log.json", json.dumps(memory["build_log"], indent=2, ensure_ascii=False))
         if memory["runlog"]:
             z.writestr("run_log.jsonl", "".join(json.dumps(r) + "\n" for r in memory["runlog"]))

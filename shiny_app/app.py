@@ -1343,7 +1343,10 @@ def server(input, output, session):
         return ui.div(
             ui.div(
                 ui.span(ui.strong("Report ready"), f" · {len(report['categories_included'])} topic(s) · {REFERENCE_STYLES[report['reference_style']]}"),
-                ui.tags.a("⬇ Download PDF", href=f"{route}&file={quote(report['filename'])}&download=1", class_="btn btn-primary btn-sm"),
+                # download + new tab, as Shiny's own download buttons: a same-tab click starts a
+                # navigation that closes the session and its route before the file is served (#95).
+                ui.tags.a("⬇ Download PDF", href=f"{route}&file={quote(report['filename'])}&download=1",
+                          download=report["filename"], target="_blank", class_="btn btn-primary btn-sm"),
                 class_="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2",
             ),
             _pdf_iframe(route, report["filename"]),
