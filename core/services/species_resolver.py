@@ -34,7 +34,7 @@ Usage:
 """
 
 import json
-from typing import Dict, List, Any, Optional
+from typing import Callable, Dict, List, Any, Optional
 from core.utils.cache_manager import get_cache_manager
 from core.utils.json_io import write_json_atomic
 
@@ -42,7 +42,8 @@ from core.utils.json_io import write_json_atomic
 def resolve_species(
     user_input: str,
     universal_id: str,
-    session_id: Optional[str] = None
+    session_id: Optional[str] = None,
+    on_step: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
     """
     Resolve a species input to a validated name and authoritative synonym list.
@@ -54,6 +55,8 @@ def resolve_species(
         user_input: Raw user input (common name, misspelled name, or scientific name)
         universal_id: Universal species ID used for cache file naming
         session_id: Explicit session ID for cache path (pass from main thread in Streamlit)
+        on_step: Called with a short label as each resolution step starts, so a
+            frontend can show where a slow resolution is (#94)
 
     Returns:
         Dict with:
@@ -76,14 +79,14 @@ def resolve_species(
             return json.load(f)
 
     print(f"  [species_resolver] Resolving '{user_input}'...")
-    result = _build_resolution(user_input)
+    result = _build_resolution(user_input, on_step or (lambda _label: None))
 
     write_json_atomic(cache_file, result, ensure_ascii=True)
 
     return result
 
 
-def _build_resolution(user_input: str) -> Dict[str, Any]:
+def _build_resolution(user_input: str, on_step: Callable[[str], None]) -> Dict[str, Any]:
     """
     Run the full species resolution pipeline:
     1. Validate/correct name with Mistral AI
@@ -94,11 +97,13 @@ def _build_resolution(user_input: str) -> Dict[str, Any]:
 
     Args:
         user_input: Raw user input string
+        on_step: Called with a label as each step starts
 
     Returns:
         Resolved species dict (same shape as resolve_species return value)
     """
     # Step 1: Validate and correct the species name
+    on_step("Checking the name")
     from functionalities.data_aggregation.agents.species_name_validator_agent import SpeciesNameValidatorAgent
     validator = SpeciesNameValidatorAgent()
     validation = validator.run(user_input=user_input)
@@ -112,6 +117,7 @@ def _build_resolution(user_input: str) -> Dict[str, Any]:
         raise ValueError(f"'{user_input}' was not recognised as a species name. Try the Latin name.")
 
     # Step 2: Get GBIF usageKey — required for GBIF synonym lookup
+    on_step(f"Matching {corrected_name} in GBIF")
     from functionalities.data_aggregation.api.gbif import _get_gbif_species_match, get_species_synonyms as get_gbif_synonyms
     gbif_match = _get_gbif_species_match(corrected_name)
     if not gbif_match or not gbif_match.get("usageKey"):
@@ -120,13 +126,14 @@ def _build_resolution(user_input: str) -> Dict[str, Any]:
     print(f"  GBIF key: {gbif_key}")
 
     # Step 3: Fetch synonyms from GBIF and WoRMS
-    raw_by_source, sources_failed = _fetch_db_synonyms(corrected_name, gbif_key, get_gbif_synonyms)
+    raw_by_source, sources_failed = _fetch_db_synonyms(corrected_name, gbif_key, get_gbif_synonyms, on_step)
     raw_synonyms = [name for names in raw_by_source.values() for name in names]
 
     from functionalities.data_aggregation.agents.synonym_cleaner_agent import SynonymCleanerAgent
 
     # Step 4: Clean synonyms — strip author strings and discard non-latin-binomial entries
     if raw_synonyms:
+        on_step(f"Cleaning {len(raw_synonyms)} synonyms")
         print(f"  Cleaning {len(raw_synonyms)} raw synonyms...")
         cleaned_synonyms = SynonymCleanerAgent().run(raw_synonyms=raw_synonyms)["cleaned_synonyms"]
     else:
@@ -169,7 +176,13 @@ def _build_resolution(user_input: str) -> Dict[str, Any]:
     }
 
 
-def _fetch_db_synonyms(corrected_name: str, gbif_key: int, get_gbif_synonyms) -> tuple:
+# WoRMS synonyms are a bonus here (GBIF gives synonyms too), so a slow or
+# unreachable WoRMS gets one short try instead of 4 × 30 s per call (#94).
+WORMS_RESOLVE_TIMEOUT_S = 10
+
+
+def _fetch_db_synonyms(corrected_name: str, gbif_key: int, get_gbif_synonyms,
+                       on_step: Callable[[str], None]) -> tuple:
     """
     Fetch raw synonyms from GBIF and WoRMS. Failures are non-fatal but reported.
 
@@ -181,6 +194,8 @@ def _fetch_db_synonyms(corrected_name: str, gbif_key: int, get_gbif_synonyms) ->
         corrected_name: Validated scientific name for WoRMS lookup
         gbif_key: GBIF usageKey for GBIF synonym lookup
         get_gbif_synonyms: The GBIF synonym function (passed to avoid re-import)
+        on_step: Called with a label before each source (outside the try blocks,
+            so a cancel raised there is not taken for a source failure)
 
     Returns:
         Tuple of:
@@ -195,6 +210,7 @@ def _fetch_db_synonyms(corrected_name: str, gbif_key: int, get_gbif_synonyms) ->
     sources_failed = []
 
     # GBIF synonyms
+    on_step("Finding synonyms in GBIF")
     try:
         gbif_synonyms = get_gbif_synonyms(gbif_key)
         if gbif_synonyms:
@@ -207,11 +223,15 @@ def _fetch_db_synonyms(corrected_name: str, gbif_key: int, get_gbif_synonyms) ->
         sources_failed.append(f"GBIF: {e}")
 
     # WoRMS synonyms
+    on_step("Finding synonyms in WoRMS")
     try:
-        aphia_id = get_aphia_id(corrected_name)
+        aphia_id = get_aphia_id(corrected_name, timeout=WORMS_RESOLVE_TIMEOUT_S, retry=False)
         if aphia_id:
             print(f"  WoRMS AphiaID: {aphia_id}")
-            worms_result = get_worms_synonyms(aphia_id)
+            worms_result = get_worms_synonyms(aphia_id, timeout=WORMS_RESOLVE_TIMEOUT_S, retry=False)
+            if worms_result.get("status") == "error":
+                # Not "no synonyms": WoRMS did not answer, so the list may be incomplete.
+                raise RuntimeError(worms_result.get("message", "WoRMS did not answer"))
             worms_synonyms = [
                 entry["scientificname"]
                 for entry in worms_result.get("synonyms", [])

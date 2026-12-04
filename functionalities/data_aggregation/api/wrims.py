@@ -132,7 +132,13 @@ def _parse_distributions_response(data: List[Dict]) -> Dict[str, Any]:
     }
 
 
-def _worms_request(endpoint_type: str, identifier: str, marine_only: Optional[bool] = None) -> Dict[str, Any]:
+class WormsUnavailable(Exception):
+    """WoRMS did not answer (network error, timeout or server error), as opposed
+    to answering that it has no record."""
+
+
+def _worms_request(endpoint_type: str, identifier: str, marine_only: Optional[bool] = None,
+                   timeout: float = 30, retry: bool = True) -> Dict[str, Any]:
     """
     Generic WoRMS API request function with shared error handling.
 
@@ -140,16 +146,18 @@ def _worms_request(endpoint_type: str, identifier: str, marine_only: Optional[bo
         endpoint_type: Type of endpoint ('aphia_id', 'record', 'distributions', etc.)
         identifier: Species name or AphiaID
         marine_only: For the name lookup only, whether to restrict to marine taxa
+        timeout, retry: passed to http_get; name resolution uses a short, single try
 
     Returns:
-        Dictionary containing request results with 'status' key
+        Dictionary containing request results with 'status' key; an error that
+        means WoRMS did not answer also has 'unavailable': True
     """
     url = _build_worms_url(endpoint_type, identifier, marine_only)
     if not url:
         return {"status": "error", "message": f"Invalid endpoint type: {endpoint_type}"}
 
     try:
-        response = http_get(url, headers=HEADERS, timeout=30)
+        response = http_get(url, headers=HEADERS, timeout=timeout, retry=retry)
 
         if response.status_code == 200:
             # Special handling for AphiaID endpoint
@@ -170,15 +178,16 @@ def _worms_request(endpoint_type: str, identifier: str, marine_only: Optional[bo
             status = f"no_{endpoint_type}" if endpoint_type in _ENDPOINTS_WITH_NO_STATUS else "not_found"
             return {"status": status, "message": f"No {endpoint_type} found for {identifier}"}
 
-        return {"status": "error", "message": f"HTTP {response.status_code} getting {endpoint_type} for {identifier}"}
+        return {"status": "error", "message": f"HTTP {response.status_code} getting {endpoint_type} for {identifier}",
+                "unavailable": response.status_code >= 500 or response.status_code == 429}
 
     except requests.exceptions.RequestException as e:
-        return {"status": "error", "message": f"Network error getting {endpoint_type}: {str(e)}"}
+        return {"status": "error", "message": f"Network error getting {endpoint_type}: {str(e)}", "unavailable": True}
     except json.JSONDecodeError as e:
         return {"status": "error", "message": f"Invalid JSON response for {endpoint_type}: {str(e)}"}
 
 
-def get_aphia_id(species_name: str) -> Optional[int]:
+def get_aphia_id(species_name: str, timeout: float = 30, retry: bool = True) -> Optional[int]:
     """Get AphiaID for a species using WoRMS REST API.
 
     Resolution is attempted in widening steps so a near-miss name does not
@@ -187,21 +196,23 @@ def get_aphia_id(species_name: str) -> Optional[int]:
       2. a marine_only=false retry, since WRiMS lists introduced species WoRMS
          may not flag as strictly marine.
     A miss is logged (with the name tried) rather than failing silently.
+    Raises WormsUnavailable when WoRMS does not answer: trying more name
+    variants against a server that is down only multiplies the wait.
     """
     candidates = [species_name]
     for variation in get_species_name_variations(species_name):
         if variation not in candidates:
             candidates.append(variation)
 
-    for name in candidates:
-        result = _worms_request('aphia_id', name)
+    attempts = [(name, None) for name in candidates]
+    # Last resort: allow non-marine matches for the original name
+    attempts.append((species_name, False))
+    for name, marine_only in attempts:
+        result = _worms_request('aphia_id', name, marine_only, timeout=timeout, retry=retry)
         if result.get('status') == 'success':
             return result.get('data')
-
-    # Last resort: allow non-marine matches for the original name
-    result = _worms_request('aphia_id', species_name, marine_only=False)
-    if result.get('status') == 'success':
-        return result.get('data')
+        if result.get('unavailable'):
+            raise WormsUnavailable(result.get('message', 'WoRMS did not answer'))
 
     logger.warning(
         "WoRMS: could not resolve AphiaID for '%s' (tried %d name variant(s) + non-marine retry)",
@@ -225,9 +236,9 @@ def get_species_classification(aphia_id: int) -> Dict[str, Any]:
     return _worms_request('classification', str(aphia_id))
 
 
-def get_species_synonyms(aphia_id: int) -> Dict[str, Any]:
+def get_species_synonyms(aphia_id: int, timeout: float = 30, retry: bool = True) -> Dict[str, Any]:
     """Get synonyms for a species."""
-    return _worms_request('synonyms', str(aphia_id))
+    return _worms_request('synonyms', str(aphia_id), timeout=timeout, retry=retry)
 
 
 def get_species_vernacular_names(aphia_id: int) -> Dict[str, Any]:
@@ -512,7 +523,14 @@ def get_wrims_structured_data(species_name: str) -> Dict[str, Any]:
     """
     Get comprehensive WRiMS data for a species in a clean format for SQL database integration.
     """
-    aphia_id = get_aphia_id(species_name)
+    try:
+        aphia_id = get_aphia_id(species_name)
+    except WormsUnavailable as e:
+        return {
+            'species_name': species_name,
+            'found_in_worms': False,
+            'error': f"WoRMS could not be reached: {e}"
+        }
     if not aphia_id:
         return {
             'species_name': species_name,

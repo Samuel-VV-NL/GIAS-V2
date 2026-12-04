@@ -447,7 +447,8 @@ def _search_progress_ui(job):
         return "done" if done else "running" if running and job.status in ACTIVE else "queued"
 
     stages = [
-        ("Resolve species name", state(bool(progress.get("corrected_name")), stage == "resolve"), progress.get("corrected_name", "")),
+        ("Resolve species name", state(bool(progress.get("corrected_name")), stage == "resolve"),
+         progress.get("corrected_name") or (f"{progress['resolve_step']}…" if progress.get("resolve_step") else "")),
         ("Expand synonyms", state(bool(synonyms), False), f"{len(synonyms)} variant(s): " + " · ".join(synonyms) if synonyms else ""),
         ("Query databases", state(queried_all, stage == "query"),
          f"synonym {synonym['current']} of {synonym['total']}: {synonym['name']}" if synonym and not queried_all else ""),

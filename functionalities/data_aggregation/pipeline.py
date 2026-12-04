@@ -237,7 +237,8 @@ def create_synonym_aware_pipeline(max_runs: int) -> Pipeline:
     return pipeline
 
 
-def run_species_database_pipeline_with_synonyms(user_input: str, progress_callback=None, db_progress_callback=None, resolution_callback=None) -> Dict[str, Any]:
+def run_species_database_pipeline_with_synonyms(user_input: str, progress_callback=None, db_progress_callback=None, resolution_callback=None,
+                                                 resolution_step_callback=None) -> Dict[str, Any]:
     """
     Run the synonym-aware species data collection pipeline.
 
@@ -272,7 +273,7 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
         # Step 1: Resolve species name and synonyms from taxonomic databases
         print("Step 1: Resolving species name and synonyms...")
         cache_id = generate_cache_id(user_input)
-        resolution = resolve_species(user_input, universal_id=cache_id)
+        resolution = resolve_species(user_input, universal_id=cache_id, on_step=resolution_step_callback)
         corrected_name = resolution["corrected_name"]
         gbif_key = resolution["gbif_key"]
         synonym_list = resolution["synonym_list"]

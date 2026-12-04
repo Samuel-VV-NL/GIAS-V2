@@ -83,10 +83,17 @@ def _session() -> requests.Session:
     return session
 
 
-def http_get(url: str, **kwargs) -> requests.Response:
+def http_get(url: str, *, retry: bool = True, **kwargs) -> requests.Response:
+    """retry=False: one try only, for a lookup that is optional and must stay
+    within its timeout (a slow server would otherwise hold it 4 × timeout)."""
     kwargs.setdefault("allow_redirects", True)  # Session.get's default; Session.request's too
-    return timed_request(_session().request, "GET", url, **kwargs)
+    return timed_request(_send(retry), "GET", url, **kwargs)
 
 
-def http_post(url: str, **kwargs) -> requests.Response:
-    return timed_request(_session().request, "POST", url, **kwargs)
+def http_post(url: str, *, retry: bool = True, **kwargs) -> requests.Response:
+    return timed_request(_send(retry), "POST", url, **kwargs)
+
+
+def _send(retry: bool):
+    # Plain requests.request has no retry adapter.
+    return _session().request if retry else requests.request
