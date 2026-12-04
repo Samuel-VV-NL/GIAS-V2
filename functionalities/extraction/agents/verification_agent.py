@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, TYPE_CHECKING
 from haystack import component
 from haystack.dataclasses import ChatMessage
 
-from functionalities.extraction.utils.output_saver import get_source_folder
+from functionalities.extraction.utils.output_saver import get_source_folder, topic_file_part
 from functionalities.extraction.utils.json_parser import recover_json_from_response
 from functionalities.extraction.utils.tool_args import coerce_tool_args
 from functionalities.extraction.utils.prompt_loader import format_synonym_note
@@ -470,7 +470,7 @@ class ExtractionVerificationAgent:
             output_dir = get_source_folder(self.universal_id, self.source_id, self.source_title, self.extracted_data_dir)
 
             # Create filename (source_id is in folder name, not filename)
-            topic_safe = self.research_topic.lower().replace(' ', '_')
+            topic_safe = topic_file_part(self.research_topic)
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             filename = f"removed_fields_{topic_safe}_{timestamp}.json"
             filepath = output_dir / filename

@@ -14,6 +14,7 @@ Directory structure:
         removed_fields_morphological_traits_{timestamp}.json
 """
 
+import hashlib
 import threading
 import json
 import re
@@ -23,8 +24,19 @@ from typing import Dict, Any, Optional
 
 from core.utils.cache_manager import get_extracted_data_dir
 from core.utils.json_io import write_json_atomic
+from core.utils.universal_identifier import sanitize_for_id
 
 _SOURCES_METADATA_LOCK = threading.Lock()
+
+
+
+def topic_file_part(topic: str) -> str:
+    """The topic as it appears in extraction file names.
+
+    Standard keys stay as they are. Custom topics are free text: a "/" would point
+    into a folder that does not exist, and a long name passes the 255-byte file
+    name limit, so both are reduced to [a-z0-9_-], at most 80 characters."""
+    return sanitize_for_id(topic)[:80] or "topic_" + hashlib.sha1(topic.encode()).hexdigest()[:8]
 
 
 def _sanitize_folder_name(title: str, max_length: int = 60) -> str:
@@ -120,7 +132,7 @@ def save_extraction_output(
     output_dir = get_source_folder(universal_id, source_id, source_title, extracted_data_dir)
 
     # Build the filename; source_id lives in the folder name, not the filename
-    topic_safe = research_topic.lower().replace(' ', '_')
+    topic_safe = topic_file_part(research_topic)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
 
     if extraction_type == "context":
