@@ -113,6 +113,7 @@ def _search_and_select(species_name: str, update) -> dict:
     result = species_search_job(species_name, update)
     ws = get_session_id()  # the job's workspace, set by run_in_workspace
     previous = STATE.get(ws).get("universal_id")
+    previous = previous if searches.is_plain_id(previous) else None  # its research is archived under this name
     RESEARCH.mutate(ws, lambda s: research_service.archive_research_for_new_search(
         s, result.get("universal_id"), previous, get_session_cache_base()))
     STATE.update(
@@ -597,7 +598,9 @@ def server(input, output, session):
     @reactive.effect
     def _follow_selection():
         state = workspace_state()
-        selection.set((state.get("universal_id"), state.get("selected_species"), tuple(state.get("synonym_sources_failed") or ())))
+        # A state written before ids were checked may hold a path: no selection then.
+        uid = state.get("universal_id") if searches.is_plain_id(state.get("universal_id")) else None
+        selection.set((uid, state.get("selected_species"), tuple(state.get("synonym_sources_failed") or ())))
         kb_revision.set(state.get("kb_revision") or "base")
 
     @reactive.calc
@@ -755,6 +758,8 @@ def server(input, output, session):
             ui.notification_show("Wait for the running job to finish before opening another search.", type="warning")
             return
         folder = run_in_workspace(ws, get_session_cache_base)
+        if not searches.is_search(folder, target):
+            return
         current = selection()[0]
         RESEARCH.mutate(ws, lambda s: research_service.switch_research(s, target, current, folder))
         STATE.update(ws, **searches.selection_for(folder, target))

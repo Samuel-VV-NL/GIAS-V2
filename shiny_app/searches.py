@@ -33,6 +33,20 @@ def _resolution(folder: Path, universal_id: str) -> dict:
     return _read(folder / "species_context" / f"{universal_id}_species_resolution.json")
 
 
+def is_plain_id(universal_id) -> bool:
+    """True for an id that is a plain folder name, never a path such as "../../etc".
+
+    Ids become folder names under the workspace, so one that is not plain would
+    read and write outside it."""
+    return (isinstance(universal_id, str) and universal_id not in ("", ".", "..")
+            and Path(universal_id).name == universal_id)
+
+
+def is_search(folder: Path, universal_id) -> bool:
+    """True if universal_id (sent by the browser) names one of this workspace's searches."""
+    return is_plain_id(universal_id) and (folder / "categorized_data" / universal_id / "manifest.json").is_file()
+
+
 def selection_for(folder: Path, universal_id: str) -> dict:
     """The workspace-state fields that make a past search the current one."""
     manifest = _read(folder / "categorized_data" / universal_id / "manifest.json")
