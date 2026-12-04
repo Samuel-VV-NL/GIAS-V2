@@ -106,6 +106,11 @@ def _build_resolution(user_input: str) -> Dict[str, Any]:
     confidence = validation.get("confidence", "low")
     print(f"  Corrected name: '{corrected_name}' (confidence: {confidence})")
 
+    if not corrected_name:
+        # The name check found no species in the input (gibberish, a number):
+        # name what the user typed, not the empty correction.
+        raise ValueError(f"'{user_input}' was not recognised as a species name. Try the Latin name.")
+
     # Step 2: Get GBIF usageKey — required for GBIF synonym lookup
     from functionalities.data_aggregation.api.gbif import _get_gbif_species_match, get_species_synonyms as get_gbif_synonyms
     gbif_match = _get_gbif_species_match(corrected_name)
