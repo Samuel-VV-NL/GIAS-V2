@@ -210,6 +210,12 @@ def has_pdf(source: dict) -> bool:
     return bool(source.get("uploaded_pdf") or source.get("_uploaded_pdf_file"))
 
 
+def existing_source(state: dict, key) -> dict | None:
+    """The source under key, or None. Actions arrive from a tab that may show a
+    source another tab has deleted: they become no-ops instead of a KeyError."""
+    return (state.get("all_sources") or {}).get(key)
+
+
 def can_fetch_pdf(source: dict) -> bool:
     return not (has_pdf(source) or source.get("is_dcp_source")
                 or source.get("is_manual_upload") or not (source.get("pdf_url") or source.get("url")))
@@ -225,7 +231,9 @@ def auto_pdf_filename(source: dict) -> str:
 
 def attach_pdf(state: dict, key: str, pdf_bytes: bytes, filename: str) -> None:
     """Give a source its PDF; the store's serializer writes it to research_pdfs/."""
-    source = state["all_sources"][key]
+    source = existing_source(state, key)
+    if source is None:
+        return
     source["uploaded_pdf"] = pdf_bytes
     source["pdf_filename"] = filename
 
@@ -234,7 +242,9 @@ def clear_pdf(state: dict, key: str, workspace_folder: Path) -> None:
     """Remove a source's PDF and everything derived from it (as Streamlit's Clear PDF).
 
     The file is deleted too: the serializer writes a source's PDF only once."""
-    source = state["all_sources"][key]
+    source = existing_source(state, key)
+    if source is None:
+        return
     if (path := source_pdf_path(workspace_folder, source)):
         path.unlink()
     for k in ("uploaded_pdf", "pdf_filename", "_uploaded_pdf_file", "document", "suggested_topics_analysis",
@@ -316,7 +326,9 @@ def analyze_source_job(store, key: str, species_name: str, universal_id: str, wo
 
 def reset_analysis(state: dict, key: str) -> None:
     """Re-analyze: drop the analysis so it runs again (the prepared document is kept)."""
-    source = state["all_sources"][key]
+    source = existing_source(state, key)
+    if source is None:
+        return
     for k in ("suggested_topics_analysis", "pre_analysis_topics", "context_results"):
         source.pop(k, None)
 
@@ -443,7 +455,9 @@ def rejected_facts(source: dict, topic: str) -> set[str]:
 
 
 def set_fact_included(state: dict, key: str, topic: str, field: str, included: bool) -> None:
-    source = state["all_sources"][key]
+    source = existing_source(state, key)
+    if source is None:
+        return
     rejected = rejected_facts(source, topic)
     (rejected.discard if included else rejected.add)(field)
     source.setdefault("rejected_facts", {})

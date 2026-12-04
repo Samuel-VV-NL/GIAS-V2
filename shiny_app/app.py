@@ -704,11 +704,16 @@ def server(input, output, session):
     @reactive.effect
     @reactive.event(input.step_info)
     def _step_info():
-        ui.modal_show(shell.step_modal(input.step_info()))
+        # Event values come from the browser: an unknown one is ignored, not raised
+        # (an error in an effect closes the session).
+        if input.step_info() in shell.STEP_CONTENT:
+            ui.modal_show(shell.step_modal(input.step_info()))
 
     @reactive.effect
     @reactive.event(input.page_help)
     def _page_help():
+        if input.page_help() not in PAGE_HELP:
+            return
         title, body = PAGE_HELP[input.page_help()]
         ui.modal_show(ui.modal(ui.markdown(body), title=title, size="l", easy_close=True))
 
@@ -947,13 +952,15 @@ def server(input, output, session):
     @reactive.event(input.custom_topic_action)
     async def _custom_topic_action():
         action = input.custom_topic_action()
+        if not isinstance(action, dict):
+            return
         ws = workspace_id()
         chat = custom_chat()
-        if action["action"] == "reply" and chat is not None:
+        if action.get("action") == "reply" and chat is not None:
             await _chat_turn(chat, action["text"])
-        elif action["action"] == "cancel":
+        elif action.get("action") == "cancel":
             custom_chat.set(None)
-        elif action["action"] == "confirm" and chat is not None:
+        elif action.get("action") == "confirm" and chat is not None:
             universal_id, species_name, _ = selection()
             synonyms = STATE.get(ws).get("synonyms_searched", [])
 
@@ -965,8 +972,8 @@ def server(input, output, session):
                 custom_chat.set(None)
             else:
                 ui.notification_show(f"Topic '{chat['topic']}' already exists.", type="warning")
-        elif action["action"] == "delete":
-            RESEARCH.mutate(ws, lambda s: research_service.remove_custom_topic(s, action["topic"]))
+        elif action.get("action") == "delete":
+            RESEARCH.mutate(ws, lambda s: research_service.remove_custom_topic(s, action.get("topic")))
 
     # ── Deep research slice 2: the research round ───────────────────────────
 
@@ -1085,7 +1092,10 @@ def server(input, output, session):
     @reactive.effect
     @reactive.event(input.study_action)
     def _study_action():
-        action, key = input.study_action()["action"], input.study_action()["key"]
+        event = input.study_action()
+        if not isinstance(event, dict):
+            return
+        action, key = event.get("action"), event.get("key")
         ws = workspace_id()
         folder = run_in_workspace(ws, get_session_cache_base)
         universal_id, species_name, _ = selection()
@@ -1120,7 +1130,9 @@ def server(input, output, session):
     @reactive.event(input.fact_toggle)
     def _fact_toggle():
         t = input.fact_toggle()
-        RESEARCH.mutate(workspace_id(), lambda s: research_service.set_fact_included(s, t["key"], t["topic"], t["field"], bool(t["included"])))
+        if not isinstance(t, dict):
+            return
+        RESEARCH.mutate(workspace_id(), lambda s: research_service.set_fact_included(s, t.get("key"), t.get("topic"), t.get("field"), bool(t.get("included"))))
 
     @reactive.effect
     @reactive.event(input.study_pdf_upload)
