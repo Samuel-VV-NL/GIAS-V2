@@ -334,6 +334,8 @@ app_ui = ui.page_sidebar(
                         ),
                         ui.output_ui("report_status"),
                         ui.output_ui("report_stale"),
+                        ui.div("3 · Evidence package (zip)", class_="gias-step-title"),
+                        insights.package_ui(ui.output_ui("evidence_package_action")),
                         width=340, open={"desktop": "open", "mobile": "always-above"}, max_height_mobile="none",
                         gap="0.75rem", class_="gias-research-sidebar",
                     ),
@@ -1358,7 +1360,7 @@ def server(input, output, session):
             ui.output_ui("kb_insights", class_="mt-4"),
         )
 
-    # Insights (#56, #59) from the fact memory, and the evidence package (#57).
+    # Insights (#56, #59) from the fact memory, and the evidence package (#57, on the Report page).
     # (file name, building, error) of the selected species' package.
     evidence_package = reactive.value((None, False, None))
 
@@ -1384,7 +1386,7 @@ def server(input, output, session):
         except Exception:  # the knowledge base above stays usable; details go to the log
             logger.exception("Insights could not be built")
             return ui.p("Insights could not be built for this species.", class_="text-warning small")
-        return insights.insights_ui(data, insights.package_ui(ui.output_ui("evidence_package_action")))
+        return insights.insights_ui(data)
 
     @render.ui
     def evidence_package_action():
