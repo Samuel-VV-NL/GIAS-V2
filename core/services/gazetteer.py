@@ -93,11 +93,17 @@ def _patterns():
     }, admin1
 
 
+# EU codes that differ from ISO 3166 (EASIN uses them): Greece is EL, not GR (#133).
+_EU_COUNTRY_CODES = {"EL": "GR", "UK": "GB"}
+
+
 def country_iso2(name: Optional[str]) -> Optional[str]:
-    """ISO-2 for an exact country name or ISO-2 code, else None (never guessed)."""
+    """ISO-2 for an exact country name, ISO-2 code or EU code, else None (never guessed)."""
     if not name or not isinstance(name, str):
         return None
     name = name.strip()
+    if name in _EU_COUNTRY_CODES:  # exact case: "el" in a text field is not Greece
+        return _EU_COUNTRY_CODES[name]
     if len(name) == 2 and name.upper() in ISO2_TO_ISO3:
         return name.upper()
     return country_names().get(name)

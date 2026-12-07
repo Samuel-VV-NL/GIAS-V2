@@ -45,6 +45,7 @@ import pandas as pd
 from typing import Dict, List, Any, Optional, Tuple
 from frontend.utils.icons import glyph_svg
 from core.utils.country_codes import ISO2_TO_ISO3, ISO3_TO_ISO2
+from core.services.gazetteer import country_iso2
 
 # Shipped ISO-3 world-country polygons (used for country-name → ISO-3 resolution)
 _GEOJSON_PATH = Path(__file__).resolve().parents[2] / "core" / "assets" / "world_countries.geojson"
@@ -323,9 +324,10 @@ def extract_from_present_in_countries(field_entries: List[Dict]) -> Dict[str, st
             if isinstance(item, dict):
                 code = item.get('Country') or item.get('country') or item.get('countryCode')
                 if code and isinstance(code, str):
-                    result[code.upper().strip()] = "INTRODUCED"
+                    # EASIN writes Greece as EL (#133)
+                    result[country_iso2(code) or code.upper().strip()] = "INTRODUCED"
             elif isinstance(item, str):
-                result[item.upper().strip()] = "INTRODUCED"
+                result[country_iso2(item) or item.upper().strip()] = "INTRODUCED"
     return result
 
 
@@ -343,7 +345,7 @@ def extract_from_first_introductions(field_entries: List[Dict]) -> Dict[str, str
             if isinstance(item, dict):
                 code = item.get('Country') or item.get('country')
                 if code and isinstance(code, str):
-                    result[code.upper().strip()] = "INTRODUCED"
+                    result[country_iso2(code) or code.upper().strip()] = "INTRODUCED"
     return result
 
 

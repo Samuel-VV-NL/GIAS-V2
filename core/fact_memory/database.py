@@ -136,7 +136,7 @@ def database_evidence(raw_dir: Path, accepted_name: Optional[str]) -> Tuple[list
                         continue
                     kind = field_kind(field)
                     status, reason = "kept", None
-                    if kind in ("raw_duplicate", "code_default"):
+                    if kind in ("raw_duplicate", "code_default", "derived"):
                         status, reason = "dropped", kind
                     elif is_empty(item):
                         status, reason = "dropped", "empty"

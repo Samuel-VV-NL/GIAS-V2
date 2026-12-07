@@ -38,6 +38,14 @@ RAW_DUPLICATE = {"raw_easin_data", "raw_aquanis_data"}
 # Defaults the client used to invent when the API sent nothing (#49).
 CODE_DEFAULT = {"is_established", "invasion_status", "risk_level"}
 
+# AquaNIS summaries built from its own `introduction_records` (each item is in a
+# record; checked on 3 species, 2026-12-07): counting them again doubles
+# pathways, habitats and source regions.
+DERIVED = {"pathways_aquanis", "pathways_easin", "habitat_types", "source_regions"}
+
+# Point records for the map (GBIF `occurrence_sample`): kept, not counted as facts.
+MAP_LAYER = {"occurrence_sample"}
+
 
 def field_kind(field: str) -> str:
     if field in HOUSEKEEPING:
@@ -48,6 +56,10 @@ def field_kind(field: str) -> str:
         return "listing"
     if field in RAW_DUPLICATE:
         return "raw_duplicate"
+    if field in DERIVED:
+        return "derived"
+    if field in MAP_LAYER:
+        return "map_layer"
     if field in CODE_DEFAULT:
         return "code_default"
     return "content"
