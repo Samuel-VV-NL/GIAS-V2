@@ -452,6 +452,14 @@ def extract_source_job(store, key: str, extra_topics: list[str], species_name: s
             store.mutate(ws, save)
             done += 1
             update(done=done)  # also the cancel point between topics
+    # #55: the AI marks places, years, measurements and pathways in the new kept
+    # passages; the fact memory checks them by code. Names the gazetteer lacks go
+    # to the place judge (#54). Both never raise: a failure leaves code-only rows.
+    from core.services.passage_tagger import tag_new_passages
+    from core.services.place_judge import judge_unsettled_places
+    update(stage="Marking places, years and figures…")
+    if tag_new_passages(extracted_dir / universal_id, species):
+        judge_unsettled_places(extracted_dir.parent, universal_id)
     return {"topics": topics}
 
 
