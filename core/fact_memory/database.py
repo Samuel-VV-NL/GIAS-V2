@@ -202,7 +202,40 @@ def _aquanis_intro(rec, v):
         for sub in p.get("Subcategory") or [None]:
             out.append(_obs(rec, "pathway", {"category": p.get("Category"), "subcategory": sub,
                                              "to_country": country_iso2(v.get("RecipientCountry"))}))
+    for habitat in v.get("HabitatType") or []:
+        out.extend(_habitat(rec, "AquaNIS", "aquanis", habitat,
+                            to_country=country_iso2(v.get("RecipientCountry"))))
     return out
+
+
+def _habitat(rec, scheme: str, section: str, term, **extra) -> List[dict]:
+    """A habitat observation on the water_body / salinity axes (vocab/habitat.json).
+
+    A term the table lacks still gives an observation, marked `unmapped_terms`,
+    so it is counted and visible; an empty term gives none.
+    """
+    value, miss = lookup("habitat", section, term)
+    if value is None and miss is None:
+        return []
+    slots = {"scheme": scheme, **(value or {}), **extra}
+    if miss:
+        slots["unmapped_terms"] = [miss]
+    return [_obs(rec, "habitat", slots)]
+
+
+def _salinity_words(rec, scheme: str, text) -> List[dict]:
+    """GBIF / WRiMS `habitat` ("Brackish, Freshwater"): one observation per word."""
+    return [o for word in str(text).split(",") for o in _habitat(rec, scheme, "salinity_word", word)]
+
+
+_SCHEME_CODE = re.compile(r"\s*\([^)]*\)\s*$")
+
+# GBIF descriptions by their `type`; a type not listed gives no observation.
+_GBIF_DESCRIPTIONS = {
+    # "Lentic benthic (C12 level 3)": the table is keyed on the name without the code.
+    "eunis habitat": lambda r, v: _habitat(r, "EUNIS", "eunis",
+                                           _SCHEME_CODE.sub("", str(v.get("description") or ""))),
+}
 
 
 def _easin_cbd(rec, v):
@@ -235,6 +268,12 @@ def _occurrence(rec, country, place, status: dict, **extra):
 
 
 _ITEM_MAPPERS = {
+    ("GBIF", "descriptions"): lambda r, v: _GBIF_DESCRIPTIONS.get(v.get("type"), lambda *_: [])(r, v),
+    ("IUCN", "habitats_list"): lambda r, v: _habitat(
+        r, "IUCN", "iucn", v.get("code"), suitability=v.get("suitability"),
+        major_importance=v.get("majorImportance")),
+    ("GBIF", "habitat"): lambda r, v: _salinity_words(r, "GBIF", v),
+    ("WRiMS", "habitat"): lambda r, v: _salinity_words(r, "WRiMS", v),
     ("AquaNIS", "introduction_records"): _aquanis_intro,
     ("EASIN", "first_introductions_in_eu"): lambda r, v: [_obs(r, "introduction_event", {
         "to_country": country_iso2(v.get("Country")), "year_from": _year(v.get("Year")),
@@ -256,6 +295,8 @@ _ITEM_MAPPERS = {
         r, country_iso2(v.get("code") or v.get("country") if isinstance(v, dict) else v), None,
         _status(origin=v.get("origin") if isinstance(v, dict) else None)),
 }
+
+_STRING_FIELDS = {("IUCN", "countries"), ("GBIF", "habitat"), ("WRiMS", "habitat")}
 
 # Listing flags: the database's own list name, value as sent. All EASIN flags are
 # regulatory lists (EU Reg. 1143/2014, Member State lists); IUCN is conservation
@@ -279,8 +320,8 @@ def database_observations(evidence: List[dict]) -> List[dict]:
         db, field, value = rec["db"], rec["field"], rec["value"]
         mapper = _ITEM_MAPPERS.get((db, field))
         if mapper:
-            # IUCN countries may arrive as plain names; every other mapper reads a dict.
-            if isinstance(value, dict) or (db, field) == ("IUCN", "countries"):
+            # These fields hold plain strings; every other mapper reads a dict.
+            if isinstance(value, dict) or (db, field) in _STRING_FIELDS:
                 observations.extend(mapper(rec, value))
         elif field == "conservation_status" and isinstance(value, dict):
             observations.append(_obs(rec, "listing", {"list": "IUCN Red List", "list_type": "conservation",

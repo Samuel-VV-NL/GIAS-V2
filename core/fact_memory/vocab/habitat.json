@@ -1,0 +1,55 @@
+{
+  "_about": "Habitat terms of each database scheme -> two GIAS axes (#53): water_body and salinity. Written once for all species; a term not listed is kept as unmapped. IUCN entries only for codes seen in data with their own labels (checked 2026-12-07).",
+  "_water_body": ["river", "standing_water", "wetland", "estuary_lagoon", "coastal", "open_sea", "canal_ditch", "reservoir", "harbour", "aquaculture_site", "subterranean"],
+  "_salinity": ["freshwater", "brackish", "marine"],
+  "aquanis": {
+    "aquaculture sites": {"water_body": "aquaculture_site"},
+    "drain": {"water_body": "canal_ditch"},
+    "estuary": {"water_body": "estuary_lagoon", "salinity": "brackish"},
+    "lagoon": {"water_body": "estuary_lagoon", "salinity": "brackish"},
+    "lake": {"water_body": "standing_water", "salinity": "freshwater"},
+    "marina": {"water_body": "harbour"},
+    "marine protected area (mpa)": {"salinity": "marine"},
+    "open coast": {"water_body": "coastal", "salinity": "marine"},
+    "pond": {"water_body": "standing_water", "salinity": "freshwater"},
+    "port vicinity": {"water_body": "harbour"},
+    "ports": {"water_body": "harbour"},
+    "reservoir": {"water_body": "reservoir", "salinity": "freshwater"},
+    "river": {"water_body": "river", "salinity": "freshwater"},
+    "strait/sound": {"water_body": "coastal", "salinity": "marine"},
+    "tidal freshwater": {"water_body": "estuary_lagoon", "salinity": "freshwater"}
+  },
+  "iucn": {
+    "5_1": {"water_body": "river", "salinity": "freshwater"},
+    "5_3": {"water_body": "wetland", "salinity": "freshwater"},
+    "5_4": {"water_body": "wetland", "salinity": "freshwater"},
+    "5_5": {"water_body": "standing_water", "salinity": "freshwater"},
+    "5_7": {"water_body": "wetland", "salinity": "freshwater"},
+    "5_8": {"water_body": "wetland", "salinity": "freshwater"},
+    "5_14": {"water_body": "standing_water", "salinity": "brackish"},
+    "5_16": {"water_body": "wetland", "salinity": "brackish"},
+    "5_18": {"water_body": "subterranean", "salinity": "freshwater"},
+    "9_10": {"water_body": "estuary_lagoon", "salinity": "brackish"},
+    "13_4": {"water_body": "estuary_lagoon", "salinity": "brackish"},
+    "13_5": {"water_body": "standing_water", "salinity": "freshwater"},
+    "15_1": {"water_body": "reservoir", "salinity": "freshwater"},
+    "15_7": {"water_body": "canal_ditch", "salinity": "freshwater"},
+    "15_9": {"water_body": "canal_ditch", "salinity": "freshwater"}
+  },
+  "eunis": {
+    "brackish habitats": {"salinity": "brackish"},
+    "brackish littoral hard": {"water_body": "coastal", "salinity": "brackish"},
+    "brackish littoral soft": {"water_body": "coastal", "salinity": "brackish"},
+    "brackish sublittoral hard": {"water_body": "coastal", "salinity": "brackish"},
+    "lentic benthic": {"water_body": "standing_water", "salinity": "freshwater"},
+    "lotic benthic": {"water_body": "river", "salinity": "freshwater"},
+    "surface running waters": {"water_body": "river", "salinity": "freshwater"},
+    "surface standing waters": {"water_body": "standing_water", "salinity": "freshwater"}
+  },
+  "salinity_word": {
+    "freshwater": {"salinity": "freshwater"},
+    "brackish": {"salinity": "brackish"},
+    "marine": {"salinity": "marine"}
+  },
+  "_empty": ["no habitat details available.", "unknown", ""]
+}

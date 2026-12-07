@@ -11,7 +11,7 @@ original word always stays in the evidence record the observation points to.
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 _DIR = Path(__file__).resolve().parent
 
@@ -22,13 +22,17 @@ def table(name: str) -> dict:
         return json.load(f)
 
 
-def lookup(name: str, axis: str, word) -> Tuple[Optional[str], Optional[str]]:
-    """(standard value, unmapped word): (None, None) for an empty or 'not specified' word."""
+def lookup(name: str, section: str, word) -> Tuple[Optional[Any], Optional[str]]:
+    """(standard value, unmapped word) from one section of a table.
+
+    (None, None) for an empty or 'not specified' word. The value is whatever the
+    table holds: a word (status axes) or a dict of axes (habitat schemes).
+    """
     if word is None:
         return None, None
     key = str(word).strip().lower()
     t = table(name)
     if key in t.get("_empty", []):
         return None, None
-    value = t[axis].get(key)
-    return (value, None) if value else (None, str(word))
+    value = t[section].get(key)
+    return (value, None) if value else (None, str(word).strip())
