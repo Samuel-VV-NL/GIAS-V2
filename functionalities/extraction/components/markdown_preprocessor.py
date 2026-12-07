@@ -5,7 +5,8 @@
 MarkdownPreprocessor Component
 
 Deterministic pre-extraction glue as a single Haystack component: citation
-backfill, language detection/translation, and boilerplate noise stripping.
+backfill, language detection/translation, boilerplate noise stripping and text
+cleaning (LaTeX, emphasis).
 Runs between PDF conversion and extraction.
 """
 
@@ -15,6 +16,7 @@ from haystack import component
 
 from functionalities.extraction.agents.citation_extractor import extract_citation_from_markdown
 from functionalities.extraction.utils.paragraph_resolver import strip_noise_sections
+from functionalities.extraction.utils.text_cleaner import clean as clean_text
 from core.utils.language_utils import detect_language, translate_to_english
 
 
@@ -76,6 +78,10 @@ class MarkdownPreprocessor:
         # Strip boilerplate noise sections (Acknowledgments, Funding, References, …)
         # so both the extraction prompt and the ParagraphResolver see content only.
         markdown_text = strip_noise_sections(markdown_text)
+        # LaTeX math to plain Unicode, emphasis and affiliation markers removed, by code so no
+        # number can change (#126). The cleaned text is the canonical document: extraction
+        # reads it, quotes are copied from it, the viewer highlights in it.
+        markdown_text = clean_text(markdown_text)
 
         return {"markdown_text": markdown_text, "source_metadata": source_metadata,
                 "original_markdown_text": original_markdown_text}
