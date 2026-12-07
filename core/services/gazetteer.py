@@ -20,6 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from core.registries.vocab import lookup
 from core.utils.admin1 import ADMIN1
 from core.utils.country_codes import ISO2_TO_ISO3, ISO3_TO_ISO2
 
@@ -93,8 +94,15 @@ def _patterns():
     }, admin1
 
 
-# EU codes that differ from ISO 3166 (EASIN uses them): Greece is EL, not GR (#133).
-_EU_COUNTRY_CODES = {"EL": "GR", "UK": "GB"}
+def place_code(scheme: str, code: Optional[str]) -> Optional[dict]:
+    """A database's own place code (EASIN "EL", "8B") from vocab/place_codes.json, else None.
+
+    Codes are matched in upper case only: "el" in a text field is not Greece.
+    """
+    if not code or not isinstance(code, str) or not code.strip().isupper():
+        return None
+    value, _ = lookup("place_codes", scheme, code.strip())
+    return value
 
 
 def country_iso2(name: Optional[str]) -> Optional[str]:
@@ -102,8 +110,9 @@ def country_iso2(name: Optional[str]) -> Optional[str]:
     if not name or not isinstance(name, str):
         return None
     name = name.strip()
-    if name in _EU_COUNTRY_CODES:  # exact case: "el" in a text field is not Greece
-        return _EU_COUNTRY_CODES[name]
+    coded = place_code("easin", name)  # EU codes EASIN uses: EL is Greece, not GR (#133)
+    if coded and coded.get("iso2"):
+        return coded["iso2"]
     if len(name) == 2 and name.upper() in ISO2_TO_ISO3:
         return name.upper()
     return country_names().get(name)

@@ -30,7 +30,7 @@ from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 8
+BUILD_VERSION = 9
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()

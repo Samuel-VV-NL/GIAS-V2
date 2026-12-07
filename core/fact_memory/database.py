@@ -20,9 +20,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.fact_memory.field_kinds import FACT_KINDS, field_kind, is_empty
 from core.fact_memory.ids import database_source_id, fact_id, observation_id
-from core.fact_memory.vocab import lookup
+from core.registries.vocab import lookup
 from core.registries.topic_registry import StandardTopicRegistry
-from core.services.gazetteer import country_iso2, find_places
+from core.services.gazetteer import country_iso2, find_places, place_code
 
 MAPPING_FILE = (Path(__file__).resolve().parents[2] / "functionalities" / "data_aggregation"
                  / "tools" / "database_field_mapping.json")
@@ -301,9 +301,21 @@ def _occurrence(rec, country, place, status: dict, **extra):
     `status` holds the standard origin / establishment / invasiveness slots (`_status`).
     """
     slots = {"country": country, "place": place, **status, **extra}
-    if not country and place:
+    if not country and place and not extra.get("mapped_by"):  # a code table already placed it
         slots.update(_resolve_place(place))
     return [_obs(rec, "occurrence", slots)]
+
+
+def _easin_place(rec, code, status: dict) -> List[dict]:
+    """An EASIN country or sea code as an occurrence; an unknown code stays visible as unmapped."""
+    iso2 = country_iso2(code)
+    if iso2:
+        return _occurrence(rec, iso2, None, status)
+    coded = place_code("easin", code)
+    if coded:
+        return _occurrence(rec, None, coded["name"], status, place_type=coded["type"],
+                           mrgid=coded.get("mrgid"), place_code=code, mapped_by="place_codes")
+    return _occurrence(rec, None, None, status, place_code=code, unmapped="unknown place code")
 
 
 def _resolve_place(place: str) -> dict:
@@ -387,11 +399,8 @@ _ITEM_MAPPERS = {
     ("EASIN", "present_in_countries"): lambda r, v: _occurrence(
         r, country_iso2(v.get("Country")), None, _status(establishment="present")),
     ("EASIN", "cbd_pathways"): _easin_cbd,
-    # Native range: ISO codes, plus region codes ("8B") whose scheme is not identified yet (#133).
-    ("EASIN", "native_range"): lambda r, v: _occurrence(
-        r, country_iso2(v.get("Country")), None, _status(origin="native"),
-        **({} if country_iso2(v.get("Country")) else {"region_code": v.get("Country"),
-                                                       "unmapped": "region code"})),
+    # Native range: ISO codes, plus EASIN sea codes ("8B" = Black Sea) from vocab/place_codes.json.
+    ("EASIN", "native_range"): lambda r, v: _easin_place(r, v.get("Country"), _status(origin="native")),
     ("EASIN", "impact_on_sectors"): lambda r, v: [_obs(r, "impact", {
         "sector": v.get("SectorName"), "negative": v.get("Negative"), "positive": v.get("Positive")})],
     ("WRiMS", "distribution_records"): lambda r, v: _occurrence(
