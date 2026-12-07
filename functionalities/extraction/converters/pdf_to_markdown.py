@@ -62,6 +62,12 @@ def _request_ocr(pdf_bytes: bytes) -> Tuple[List[str], List[Dict[str, Any]]]:
             "document_url": "data:application/pdf;base64," + base64.b64encode(pdf_bytes).decode(),
         },
         "include_image_base64": True,
+        # Running headers/footers (journal name, page number, DOI) come back separately
+        # instead of between paragraphs; tables come back as their own clean objects
+        # (no LaTeX in the cells) and are put back in place below (#126).
+        "extract_header": True,
+        "extract_footer": True,
+        "table_format": "markdown",
     }
     started = time.perf_counter()
     try:
@@ -76,7 +82,7 @@ def _request_ocr(pdf_bytes: bytes) -> Tuple[List[str], List[Dict[str, Any]]]:
     record_llm_call(LlmCall("ocr", _OCR_MODEL, ms_since(started), model_served=data.get("model"),
                             pages=(data.get("usage_info") or {}).get("pages_processed")))
     pages = sorted(data.get("pages", []), key=lambda p: p.get("index", 0))
-    texts = [_IMAGE_REF.sub("", p.get("markdown", "")).strip() for p in pages]
+    texts = [_IMAGE_REF.sub("", _with_tables(p)).strip() for p in pages]
     figures = [
         {"page": page_num, "id": img.get("id"),
          "bbox": [img.get("top_left_x"), img.get("top_left_y"),
@@ -87,6 +93,15 @@ def _request_ocr(pdf_bytes: bytes) -> Tuple[List[str], List[Dict[str, Any]]]:
         if img.get("image_base64")
     ]
     return texts, figures
+
+
+def _with_tables(page: Dict[str, Any]) -> str:
+    """The page markdown with each table placeholder ([tbl-0.md](tbl-0.md)) replaced by
+    the table OCR returned separately, so tables stay where they were on the page."""
+    markdown = page.get("markdown", "")
+    for table in page.get("tables") or []:
+        markdown = markdown.replace(f"[{table['id']}]({table['id']})", table.get("content", ""))
+    return markdown
 
 
 @component
