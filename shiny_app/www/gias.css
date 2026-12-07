@@ -425,3 +425,11 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-admin-label{ color:var(--ink-2); font-size:.85rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .gias-admin-value{ color:var(--ink); font-size:1.6rem; font-weight:600; line-height:1.2; font-variant-numeric:tabular-nums; }
 .gias-admin-note{ color:var(--slate); font-size:.8rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* Charts (#142): Altair figures drawn by vega-embed, takeaway first, table on demand. */
+.gias-takeaway{ font-weight:600; color:var(--ink); margin:0 0 .5rem; }
+.gias-chart{ width:100%; min-width:0; }
+.gias-chart .vega-embed{ width:100%; display:block; }
+.gias-chart .vega-embed summary{ display:none; } /* no actions menu */
+.gias-chart-table{ margin-top:.5rem; }
+.gias-chart-table > summary{ font-size:.85rem; color:var(--slate); cursor:pointer; }

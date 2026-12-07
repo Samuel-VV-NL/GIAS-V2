@@ -40,6 +40,25 @@ HEAD = ui.head_content(
     # Versioned by modification time so browsers fetch a changed stylesheet
     # after a deploy instead of using a cached copy.
     ui.tags.link(rel="stylesheet", href=f"www/gias.css?v={int((Path(__file__).parent / 'www' / 'gias.css').stat().st_mtime)}"),
+    # Charts (#142): Altair specs in `.gias-chart[data-spec]` are drawn by vega-embed
+    # when they appear on the page (dynamic UI), as SVG, filling their container.
+    # As a module: the bundle's top-level names stay out of the page's global scope
+    # (as a classic script they clashed with bslib); it sets window.vegaEmbed itself.
+    ui.tags.script(src="www/vendor/vega-embed.js", type="module"),
+    ui.tags.script("""
+(function () {
+  function draw() {
+    if (!window.vegaEmbed) return;
+    document.querySelectorAll('.gias-chart[data-spec]:not([data-drawn])').forEach(function (el) {
+      el.setAttribute('data-drawn', '1');
+      vegaEmbed(el, JSON.parse(el.getAttribute('data-spec')), {actions: false, renderer: 'svg'})
+        .catch(function (e) { el.textContent = 'Chart could not be drawn.'; console.error(e); });
+    });
+  }
+  new MutationObserver(draw).observe(document.documentElement, {childList: true, subtree: true});
+  window.addEventListener('load', draw);
+})();
+"""),
     # Opening another workspace (#91) is a full page load. Behind nginx the
     # workspace id in the path picks the app copy, so the path changes too.
     ui.tags.script("""

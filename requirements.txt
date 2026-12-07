@@ -11,6 +11,10 @@ httpx>=0.27.0
 pydantic>=2.0.0
 pandas>=2.3.0
 plotly==6.5.2
+# Charts for the dashboard and report (#139). Streamlit 1.50 needs altair<6.
+# vl-convert renders static SVG without Chrome and supplies the browser JS bundle.
+altair>=5.5,<6
+vl-convert-python>=1.9,<2
 requests>=2.32.4
 toml>=0.10.2
 pymupdf>=1.24.0

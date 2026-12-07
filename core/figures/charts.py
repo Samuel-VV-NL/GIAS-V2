@@ -1,0 +1,279 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 The GIAS Authors
+
+"""Figures from the fact-memory views (#142), drawn with Altair.
+
+Each builder takes the rows a `core.fact_memory.views` function returns and
+gives a `Figure`: the chart, one takeaway sentence written by code from the
+same rows, or, when there is too little data, no chart and a one-line gap
+note (the caller shows its table instead). No value is written by an LLM.
+
+The same chart is shown live in the dashboard (`spec()`, Vega-Lite JSON for
+vega-embed) and printed in the report (`svg()`, static, no browser needed).
+
+Data rules (figure catalogue v0.2, #142):
+- never add counts from two databases: one mark per database;
+- red only for harm;
+- ordinal levels (low/medium/high) drawn as filled blocks, not bar length.
+"""
+
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Dict, List, Optional
+
+import altair as alt
+
+from core.figures import theme as T
+from core.registries.topic_registry import StandardTopicRegistry
+from core.services.gazetteer import country_names
+
+# Fewest rows a figure needs before a chart says more than its table (catalogue: F6 3 events, 2 pathway rows).
+MIN_ROWS = {"arrival": 3, "pathways": 2, "impacts": 2, "source_overview": 1, "synonyms": 1}
+
+
+@dataclass
+class Figure:
+    id: str
+    title: str
+    chart: Optional[alt.TopLevelMixin] = None
+    takeaway: Optional[str] = None
+    gap: Optional[str] = None  # why no chart: too little data
+
+    def spec(self) -> dict:
+        """Vega-Lite JSON for the browser."""
+        return self.chart.to_dict()
+
+    def svg(self, width: int = 520) -> str:
+        """Static SVG for the PDF report (vl-convert, no browser). A page has no
+        container to fill, so the width is fixed here."""
+        import vl_convert as vlc
+        return vlc.vegalite_to_svg(self.chart.properties(width=width).to_json(), vl_version="5.20")
+
+
+def _finish(chart) -> alt.TopLevelMixin:
+    return chart.configure(**T.CONFIG)
+
+
+def _too_little(fig_id: str, title: str, n: int, one: str, many: str) -> Optional[Figure]:
+    if n < MIN_ROWS[fig_id]:
+        count = f"No {many}" if n == 0 else f"Only {n} {one if n == 1 else many}"
+        return Figure(fig_id, title, gap=f"{count}: shown as a table.")
+    return None
+
+
+@lru_cache(maxsize=1)
+def _iso2_names() -> Dict[str, str]:
+    names = {}
+    for name, iso2 in country_names().items():  # map names first, short aliases after
+        names.setdefault(iso2, name)
+    return names
+
+
+def country(iso2: Optional[str]) -> str:
+    return _iso2_names().get(iso2 or "", iso2 or "unknown")
+
+
+def topic(key: str) -> str:
+    t = StandardTopicRegistry.get_topic(key)
+    return t.display_name if t else key.replace("_", " ").title()
+
+
+def _db(label: str) -> str:
+    """'AquaNIS (Procambarus clarkii)' -> 'AquaNIS': the name searched is not part of the source here."""
+    return label.split(" (")[0]
+
+
+def _scale(names: List[str]) -> alt.Scale:
+    return alt.Scale(domain=names, range=[T.source_colour(n) for n in names])
+
+
+# --- Arrival -----------------------------------------------------------------
+
+def arrival(rows: List[dict]) -> Figure:
+    """Dated introductions per country (views.introductions), one mark per record and database."""
+    title = "Dated introductions by country"
+    if fig := _too_little("arrival", title, len(rows), "dated introduction", "dated introductions"):
+        return fig
+    data = []
+    for r in rows:
+        start = r["year"]
+        end = r["year_to"] or start
+        if end - start <= 2:  # catalogue: ranges of two years or less are drawn as the start year
+            end = start
+        data.append({"country": country(r["country"]), "start": start, "end": end, "mid": (start + end) / 2,
+                     "source": _db(r["source"]), "place": r["place"] or country(r["country"]),
+                     "years": f"{start}" if end == start else f"{start}–{end}"})
+    order = sorted({d["country"] for d in data}, key=lambda c: min(d["start"] for d in data if d["country"] == c))
+    sources = sorted({d["source"] for d in data})
+    colour = alt.Color("source:N", scale=_scale(sources), title=None)
+    base = alt.Chart(alt.Data(values=data)).encode(
+        y=alt.Y("country:N", sort=order, title=None, axis=alt.Axis(grid=False)))
+    ranges = base.transform_filter("datum.end > datum.start").mark_rule(strokeWidth=2).encode(
+        x="start:Q", x2="end:Q", color=colour)
+    dots = base.mark_point(size=110, filled=False, strokeWidth=2, opacity=1).encode(
+        x=alt.X("mid:Q", title="year of introduction", scale=alt.Scale(zero=False, nice=False, padding=16),
+                axis=alt.Axis(format="d", tickMinStep=1, tickCount=8)),
+        color=colour,
+        # Filled dot: one year. Hollow dot on a line: the record gives a range; the dot is its middle.
+        fill=alt.condition("datum.end == datum.start", colour, alt.value("white")),
+        tooltip=[alt.Tooltip("place:N", title="Place"), alt.Tooltip("years:N", title="Year"),
+                 alt.Tooltip("source:N", title="Database")])
+    chart = (ranges + dots).properties(width="container", height=max(80, 30 * len(order)))
+    first = min(data, key=lambda d: d["start"])
+    takeaway = (f"First dated introduction: {first['country']}, {first['years']} ({first['source']}). "
+                f"{len(order)} countries have a dated introduction, from {len(sources)} database"
+                f"{'s' if len(sources) > 1 else ''}.")
+    return Figure("arrival", title, _finish(chart), takeaway)
+
+
+# --- Pathways ----------------------------------------------------------------
+
+def pathways(rows: List[dict]) -> Figure:
+    """Records per pathway category and database (views.pathways). Counts are never added across databases."""
+    title = "Introduction pathways"
+    per = {}
+    for r in rows:
+        key = (r["category"] or "Unknown", r["source"])
+        per[key] = per.get(key, 0) + r["records"]  # subcategories of one database add up; databases do not
+    data = [{"category": k[0], "source": k[1], "records": n} for k, n in per.items()]
+    if fig := _too_little("pathways", title, len(data), "pathway record", "pathway records"):
+        return fig
+    order = sorted({d["category"] for d in data},
+                   key=lambda c: -max(d["records"] for d in data if d["category"] == c))
+    sources = sorted({d["source"] for d in data})
+    base = alt.Chart(alt.Data(values=data)).encode(
+        y=alt.Y("category:N", sort=order, title=None, axis=alt.Axis(grid=False)))
+    link = base.mark_rule(color=T.LINE, strokeWidth=3).encode(x="min(records):Q", x2="max(records):Q")
+    dots = base.mark_circle(size=150, opacity=1).encode(
+        x=alt.X("records:Q", title="records in each database (not added together)",
+                scale=alt.Scale(domainMin=0), axis=alt.Axis(tickMinStep=1, format="d")),
+        color=alt.Color("source:N", scale=_scale(sources), title=None),
+        tooltip=[alt.Tooltip("category:N", title="Pathway"), alt.Tooltip("source:N", title="Database"),
+                 alt.Tooltip("records:Q", title="Records")])
+    chart = (link + dots).properties(width="container", height=max(80, 34 * len(order)))
+    top = max(data, key=lambda d: d["records"])
+    shared = [c for c in order if len({d["source"] for d in data if d["category"] == c}) > 1]
+    takeaway = f"Most records: {top['category']} ({top['records']} in {top['source']})."
+    if shared:
+        takeaway += f" {len(shared)} of {len(order)} pathways are named by more than one database."
+    return Figure("pathways", title, _finish(chart), takeaway)
+
+
+# --- Impact by sector --------------------------------------------------------
+
+_FILL = {"LOW": 1, "MEDIUM": 2, "HIGH": 3}
+_COLUMNS = ["harm high", "harm medium", "harm low", "benefit low", "benefit medium", "benefit high"]
+
+
+def impacts(rows: List[dict]) -> Figure:
+    """EASIN impact per sector (views.impacts): blocks fill outwards from the middle,
+    harm to the left, benefit to the right; one block is low, three is high."""
+    title = "Impact by sector (EASIN)"
+    rows = [r for r in rows if r.get("sector")]
+    if fig := _too_little("impacts", title, len(rows), "sector assessed", "sectors assessed"):
+        return fig
+    rows = sorted(rows, key=lambda r: (-_FILL.get(r["negative"] or "", 0), -_FILL.get(r["positive"] or "", 0),
+                                       r["sector"]))
+    data = []
+    for r in rows:
+        level = {"harm": r["negative"], "benefit": r["positive"]}
+        for col in _COLUMNS:
+            side, step = col.split()
+            distance = {"low": 1, "medium": 2, "high": 3}[step]  # blocks from the middle line
+            filled = distance <= _FILL.get(level[side] or "", 0)
+            data.append({"sector": r["sector"], "col": col, "state": side if filled else "none",
+                         "side": side, "level": (level[side] or "not assessed").lower()})
+    chart = alt.Chart(alt.Data(values=data)).mark_rect(cornerRadius=3, stroke="white", strokeWidth=3).encode(
+        x=alt.X("col:N", sort=_COLUMNS, title=None,
+                # Short labels fit a half-width card; the side shows by label colour and the legend.
+                axis=alt.Axis(orient="top", labelAngle=0,
+                              # Narrow (phone): one letter per column (H M L | L M H).
+                              labelExpr="width < 220 ? upper(slice(split(datum.value, ' ')[1], 0, 1))"
+                                        " : replace(split(datum.value, ' ')[1], 'medium', 'med')",
+                              labelColor=alt.condition("indexof(datum.value, 'harm') == 0",
+                                                       alt.value(T.HARM), alt.value(T.BENEFIT)))),
+        y=alt.Y("sector:N", sort=[r["sector"] for r in rows], title=None, axis=alt.Axis(labelLimit=150)),
+        color=alt.Color("state:N", scale=alt.Scale(domain=["harm", "benefit", "none"],
+                                                   range=[T.HARM, T.BENEFIT, T.EMPTY]),
+                        legend=alt.Legend(values=["harm", "benefit"])),
+        tooltip=[alt.Tooltip("sector:N", title="Sector"), alt.Tooltip("side:N", title="Effect"),
+                 alt.Tooltip("level:N", title="Level")],
+    ).properties(width="container", height=26 * len(rows))
+    high = [r for r in rows if r["negative"] == "HIGH"]
+    benefit = [r for r in rows if r["positive"]]
+    takeaway = f"High harm in {len(high)} of {len(rows)} sectors"
+    takeaway += f"; some benefit reported in {len(benefit)}." if benefit else "; no benefit reported."
+    return Figure("impacts", title, _finish(chart), takeaway)
+
+
+# --- Where the facts come from ------------------------------------------------
+
+def source_overview(rows: List[dict]) -> Figure:
+    """Facts per topic: from databases vs from papers (views.source_overview)."""
+    title = "Where the facts come from"
+    if fig := _too_little("source_overview", title, len(rows), "topic with facts", "topics with facts"):
+        return fig
+    data = []
+    for r in rows:
+        name = topic(r["topic"])
+        data += [{"topic": name, "origin": "Databases", "facts": r["database"], "rank": 0},
+                 {"topic": name, "origin": "Papers", "facts": r["literature"], "rank": 1}]
+    chart = alt.Chart(alt.Data(values=data)).mark_bar(height={"band": 0.6}).encode(
+        x=alt.X("facts:Q", title="facts", stack=True, axis=alt.Axis(tickMinStep=1, format="d")),
+        y=alt.Y("topic:N", sort=[topic(r["topic"]) for r in rows], title=None, axis=alt.Axis(grid=False)),
+        color=alt.Color("origin:N", scale=alt.Scale(domain=list(T.ORIGIN_COLOURS),
+                                                    range=list(T.ORIGIN_COLOURS.values())), title=None),
+        order=alt.Order("rank:Q"),
+        tooltip=[alt.Tooltip("topic:N", title="Topic"), alt.Tooltip("origin:N", title="From"),
+                 alt.Tooltip("facts:Q", title="Facts")],
+    ).properties(width="container", height=max(60, 30 * len(rows)))
+    db, lit = sum(r["database"] for r in rows), sum(r["literature"] for r in rows)
+    takeaway = (f"{db} of {db + lit} facts come from databases, {lit} from papers." if lit
+                else f"All {db} facts come from databases; no paper facts yet.")
+    paper_led = [topic(r["topic"]) for r in rows if r["literature"] > r["database"]]
+    if paper_led:
+        takeaway += f" Papers supply most of: {', '.join(paper_led)}."
+    return Figure("source_overview", title, _finish(chart), takeaway)
+
+
+# --- Name variants × databases -------------------------------------------------
+
+_STATUS = {"data": "found data", "no_data": "no data", "error": "error", "not logged": "not logged"}
+_STATUS_COLOURS = {"found data": T.KELP_SOFT, "no data": T.EMPTY, "error": T.CORAL_SOFT, "not logged": "#FFFFFF"}
+
+
+def synonyms(grid: dict) -> Figure:
+    """Which name found data in which database (views.synonym_grid); the number is facts found."""
+    title = "Name variants × databases"
+    names = [r["name"] for r in grid["rows"]]
+    n_names = len(names) if grid["databases"] else 0
+    if fig := _too_little("synonyms", title, n_names, "name searched", "names searched"):
+        return fig
+    data = []
+    for i, r in enumerate(grid["rows"]):
+        for c in r["cells"]:
+            status = _STATUS.get(c["status"], c["status"])
+            new = c["only_this_name"] if i else 0  # the accepted name is the baseline
+            data.append({"name": r["name"], "db": c["db"], "status": status, "facts": c["facts"], "new": new,
+                         "label": str(c["facts"]) if c["status"] == "data" else "–"})
+    statuses = [s for s in _STATUS_COLOURS if any(d["status"] == s for d in data)]
+    base = alt.Chart(alt.Data(values=data)).encode(
+        x=alt.X("db:N", sort=grid["databases"], title=None, axis=alt.Axis(orient="top", labelAngle=0)),
+        y=alt.Y("name:N", sort=names, title=None, axis=alt.Axis(labelFontStyle="italic")))
+    cells = base.mark_rect(stroke="white", strokeWidth=3, cornerRadius=4).encode(
+        color=alt.Color("status:N", scale=alt.Scale(domain=statuses, range=[_STATUS_COLOURS[s] for s in statuses]),
+                        legend=alt.Legend(orient="bottom", symbolType="square", symbolStrokeColor=T.LINE,
+                                          symbolStrokeWidth=1)),
+        tooltip=[alt.Tooltip("name:N", title="Name"), alt.Tooltip("db:N", title="Database"),
+                 alt.Tooltip("status:N", title="Result"), alt.Tooltip("facts:Q", title="Facts"),
+                 alt.Tooltip("new:Q", title="Facts no other name found")])
+    text = base.mark_text(fontSize=12, color=T.INK).encode(text="label:N")
+    chart = (cells + text).properties(width="container", height=44 * len(names))
+    added = sum(d["new"] for d in data)
+    if len(names) == 1:
+        takeaway = "Only the accepted name was searched."
+    elif added:
+        takeaway = f"Name variants added {added} fact{'s' if added != 1 else ''} the accepted name did not find."
+    else:
+        takeaway = "Name variants found nothing the accepted name had not already found."
+    return Figure("synonyms", title, _finish(chart), takeaway)
