@@ -110,9 +110,12 @@ def _offload_figures(figures: List[Dict[str, Any]], fig_dir: Path) -> List[Dict[
             continue
         fname = f"p{fig.get('page')}_{fig.get('id')}"
         fig_path = fig_dir / fname
-        if not fig_path.exists():
+        image = base64.b64decode(data_uri.split(",", 1)[-1])
+        # Replaced when different: after Clear PDF a new paper on the same source
+        # reuses names like p2_img-0.jpeg and must not show the old paper's image.
+        if not (fig_path.is_file() and fig_path.read_bytes() == image):
             fig_dir.mkdir(parents=True, exist_ok=True)
-            fig_path.write_bytes(base64.b64decode(data_uri.split(",", 1)[-1]))
+            fig_path.write_bytes(image)
         out.append({k: v for k, v in fig.items() if k != "image_base64"} | {"file": fname})
     return out
 
