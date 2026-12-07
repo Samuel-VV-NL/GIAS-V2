@@ -220,7 +220,8 @@ def _habitat(rec, scheme: str, section: str, term, **extra) -> List[dict]:
     value, miss = lookup("habitat", section, term)
     if value is None and miss is None:
         return []
-    slots = {"scheme": scheme, **(value or {}), **extra}
+    # `term` keeps the database's word: "Estuary" and "Lagoon" share a standard value.
+    slots = {"scheme": scheme, "term": str(term).strip(), **(value or {}), **extra}
     if miss:
         slots["unmapped_terms"] = [miss]
     return [_obs(rec, "habitat", slots)]
@@ -334,6 +335,12 @@ _ITEM_MAPPERS = {
         r, "IUCN", "iucn", v.get("code"), suitability=v.get("suitability"),
         major_importance=v.get("majorImportance")),
     ("GBIF", "habitat"): lambda r, v: _salinity_words(r, "GBIF", v),
+    # IUCN threats to the species (classification codes as sent), and the stresses they cause it.
+    ("IUCN", "threats"): lambda r, v: [_obs(r, "threat", {
+        "type": "threat", "code": v.get("code"), "label": (v.get("description") or {}).get("en"),
+        "scope": v.get("scope"), "severity": v.get("severity"), "timing": v.get("timing")})],
+    ("IUCN", "stresses"): lambda r, v: [_obs(r, "threat", {
+        "type": "stress", "code": v.get("code"), "label": (v.get("description") or {}).get("en")})],
     ("WRiMS", "habitat"): lambda r, v: _salinity_words(r, "WRiMS", v),
     ("AquaNIS", "introduction_records"): _aquanis_intro,
     ("EASIN", "first_introductions_in_eu"): lambda r, v: [_obs(r, "introduction_event", {

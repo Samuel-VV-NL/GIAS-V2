@@ -17,10 +17,12 @@ from typing import Dict, List
 # field: regulatory lists (EASIN flags) -> management, conservation status
 # (IUCN Red List) -> distribution. `list_type` on the observation says which.
 CHAPTER_VIEWS = {
-    "distribution_and_status": ("occurrence", "introduction_event", "listing"),
+    # IUCN threats and stresses are what threatens the species (its conservation
+    # context), not harm it causes: never in the impacts view.
+    "distribution_and_status": ("occurrence", "introduction_event", "listing", "threat"),
     "introduction_pathways": ("pathway", "introduction_event"),
     "habitat_ecology": ("habitat",),
-    "impacts": ("impact", "threat"),
+    "impacts": ("impact",),
     "management_biosecurity": ("listing",),
 }
 
