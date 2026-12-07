@@ -131,6 +131,8 @@ def literature_evidence(extracted_dir: Path, categorized_dir: Path, pdf_dir: Pat
                 "char_start": offsets[0] if offsets else None,
                 "char_end": offsets[1] if offsets else None,
                 "verdict": item.get("verification_verdict"),
+                # Why the extraction picked this passage ("Morphology section | body structure").
+                "reasoning": item.get("reasoning"),
                 "status": status, "drop_reason": reason,
                 "in_knowledge_base": isinstance(value, str) and value.strip() in in_kb,
             })

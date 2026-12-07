@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.fact_memory.field_kinds import FACT_KINDS, field_kind, is_empty
 from core.fact_memory.ids import database_source_id, fact_id, observation_id
 from core.fact_memory.vocab import lookup
+from core.registries.topic_registry import StandardTopicRegistry
 from core.services.gazetteer import country_iso2, find_places
 
 MAPPING_FILE = (Path(__file__).resolve().parents[2] / "functionalities" / "data_aggregation"
@@ -82,6 +83,43 @@ def topic_for(mapping: dict, db: str, field: str, item: Any = None) -> str:
     if direct:
         return direct
     return _EXTRA_TOPICS.get((db, field), _DEFAULT_TOPIC)
+
+
+def apply_ai_fallback(evidence: List[dict], categorized_dir: Path) -> int:
+    """Topic for fields the mapping table does not know: the categoriser's label.
+
+    Every search runs DataCategorizationAgent, whose AI fallback labels fields
+    the table lacks (a new API field, an odd GBIF description type). A fact the
+    table leaves at `needs_review` takes that label from the categorized files,
+    with `method: ai_fallback` and the AI's `reasoning`, so it reaches a chapter.
+    The table always wins; the AI only picks a topic, never a value.
+    Returns how many facts took a label.
+    """
+    valid = set(StandardTopicRegistry.get_all_topic_keys())
+    labels: Dict[Tuple[str, str, str], Tuple[str, Optional[str]]] = {}
+    for path in sorted(Path(categorized_dir).glob("*.json")) if Path(categorized_dir).is_dir() else []:
+        if path.stem not in valid:
+            continue  # manifest, data_metadata, unknown, needs_review
+        with open(path, encoding="utf-8") as f:
+            fields = json.load(f).get("fields") or {}
+        for name, entries in fields.items():
+            for entry in entries if isinstance(entries, list) else []:
+                if not isinstance(entry, dict) or entry.get("categorization_method") != "ai":
+                    continue
+                value = entry.get("value")
+                for item in value if isinstance(value, list) and value else [value]:
+                    key = (entry.get("source"), entry.get("original_field") or name, _canonical(item))
+                    labels[key] = (path.stem, entry.get("ai_reasoning"))
+    n = 0
+    for rec in evidence:
+        if rec["topic"] != _DEFAULT_TOPIC:
+            continue
+        hit = labels.get((rec["db"], rec["field"], _canonical(rec["value"])))
+        if hit:
+            rec["topic"], rec["reasoning"] = hit
+            rec["method"] = "ai_fallback"
+            n += 1
+    return n
 
 
 def _canonical(value: Any) -> str:

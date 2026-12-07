@@ -71,7 +71,7 @@ def _csv(rows: List[dict], columns: List[str]) -> str:
 
 _FACT_COLUMNS = ["fact_id", "source_id", "source_type", "db", "topic", "tags", "status", "drop_reason",
                  "field_kind", "field", "found_by_names", "locator", "page", "char_start", "char_end",
-                 "in_knowledge_base", "value", "quote"]
+                 "in_knowledge_base", "method", "reasoning", "value", "quote"]
 _OBS_COLUMNS = ["obs_id", "kind", "source_type", "source_id", "method", "fact_ids", "slots"]
 
 

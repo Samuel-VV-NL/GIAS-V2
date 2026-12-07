@@ -21,7 +21,8 @@ from typing import Iterable, List
 
 from core.cache_layer.raw_data_store import RawDataStore
 from core.cache_layer.workspace_snapshot import DOC_SUBDIR, STATE_FILENAME, load_document
-from core.fact_memory.database import MAPPING_FILE, database_evidence, database_observations
+from core.fact_memory.database import (MAPPING_FILE, apply_ai_fallback, database_evidence,
+                                       database_observations)
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.literature import literature_evidence, passage_occurrences
 from core.fact_memory.tags import apply_tags
@@ -29,7 +30,7 @@ from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 7
+BUILD_VERSION = 8
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -133,6 +134,7 @@ def _build(workspace: Path, universal_id: str, markdown: dict) -> dict:
     raw_dir = workspace / "raw_api_data" / universal_id
     db_evidence, db_sources = (database_evidence(raw_dir, resolution.get("corrected_name"))
                                if raw_dir.is_dir() else ([], []))
+    n_ai_fallback = apply_ai_fallback(db_evidence, workspace / "categorized_data" / universal_id)
     lit_evidence, lit_sources = literature_evidence(
         workspace / "extracted_data" / universal_id,
         workspace / "categorized_data" / universal_id,
@@ -157,6 +159,8 @@ def _build(workspace: Path, universal_id: str, markdown: dict) -> dict:
         "by_field_kind": dict(Counter(e["field_kind"] for e in evidence)),
         "drop_reasons": dict(Counter(e["drop_reason"] for e in evidence if e["drop_reason"])),
         "observations_by_kind": dict(Counter(o["kind"] for o in observations)),
+        # Facts whose topic came from the categoriser's AI fallback: fields the table should learn.
+        "ai_fallback": n_ai_fallback,
         "fingerprint": fingerprint,
     }
     out = memory_dir(workspace, universal_id)
