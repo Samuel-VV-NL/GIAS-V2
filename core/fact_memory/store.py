@@ -25,12 +25,12 @@ from core.fact_memory.database import (MAPPING_FILE, apply_ai_fallback, database
                                        database_observations)
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.literature import literature_evidence, passage_occurrences
-from core.fact_memory.tags import apply_tags
+from core.fact_memory.tags import apply_entity_tags, apply_tags
 from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 9
+BUILD_VERSION = 11
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -143,6 +143,7 @@ def _build(workspace: Path, universal_id: str, markdown: dict) -> dict:
     evidence = db_evidence + lit_evidence
     observations = database_observations(db_evidence) + passage_occurrences(lit_evidence)
     apply_tags(evidence, observations)
+    apply_entity_tags(evidence, observations)
 
     counted = Counter(e["fact_id"] for e in evidence)
     for e in db_sources + lit_sources:

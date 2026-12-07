@@ -173,7 +173,9 @@ def passage_occurrences(evidence: List[dict]) -> List[dict]:
                      "span": [place["start"], place["end"]]}
             if place["ambiguous"]:
                 slots["needs_judge"] = True
-            if not place["iso2"]:
+            if place["type"] == "water_body":  # a named water body is a placement (#54)
+                slots["water_system"], slots["water_type"] = place["name"], place["water_type"]
+            elif not place["iso2"]:
                 slots["unmapped"] = place["type"].replace("_", " ")
             slots = {k: v for k, v in slots.items() if v is not None}
             out.append({"obs_id": observation_id([rec["fact_id"]], "occurrence", slots),

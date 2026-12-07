@@ -20,7 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from core.registries.vocab import lookup
+from core.registries.vocab import lookup, table
 from core.utils.admin1 import ADMIN1
 from core.utils.country_codes import ISO2_TO_ISO3, ISO3_TO_ISO2
 
@@ -48,17 +48,39 @@ _REGIONS = (
     "Scandinavia", "Iberian Peninsula", "Balkans", "Middle East",
 )
 # Water bodies are matched before countries: "Gulf of Mexico" is not Mexico,
-# "Mississippi River" not the state.
-_WATER_WORDS = r"(?:Sea|Ocean|River|Lake|Lagoon|Estuary|Bay|Gulf|Strait|Channel|Delta)"
+# "Mississippi River" not the state. The water words and their types live in
+# vocab/water_words.json; after a capitalised name they match in any case
+# ("Danube basin", "Rhine-Main-Danube canal").
 _NAME = r"[A-Z][\w'-]+"
 # Words a water-body prefix pattern may catch in front of the name ("The Gulf").
 _LEADING_WORDS = re.compile(r"^(?:The|In|At|From|Of|And|Into|To|Northern|Southern|Eastern|Western|Central)\s+")
-_WATER_PATTERNS = (
+_WATER_PREFIX_PATTERNS = (
     rf"(?:Gulf|Sea|Bay|Lake|Strait|Straits) of (?:the )?{_NAME}(?: {_NAME})?",
     rf"(?:Lake|River) {_NAME}",
-    rf"{_NAME}(?: {_NAME})? {_WATER_WORDS}(?![\w])",
     r"Mediterranean",
 )
+
+
+@lru_cache(maxsize=1)
+def water_words() -> Dict[str, str]:
+    """Water word -> water type (vocab/water_words.json)."""
+    return table("water_words")["word"]
+
+
+def water_type(name: str) -> Optional[str]:
+    """Type of a named water body from its water word ("Danube basin" -> basin)."""
+    words = name.replace("-", " ").split()
+    # Last word first ("Danube basin"), then first ("Lake Naivasha"), then any ("East Gulf of Finland").
+    for word in [*words[-1:], *words[:1], *words]:
+        found = water_words().get(word.lower())
+        if found:
+            return found
+    return "sea" if "Mediterranean" in name else None
+
+
+def _water_patterns() -> list:
+    alts = "|".join(sorted(map(re.escape, water_words()), key=len, reverse=True))
+    return [*_WATER_PREFIX_PATTERNS, rf"{_NAME}(?: {_NAME})? (?i:{alts})(?![\w])"]
 # Names whose place type code cannot settle alone: left to the judge (#54).
 AMBIGUOUS = {"Georgia", "Victoria", "Washington", "Jordan", "Chad", "Guinea"}
 
@@ -87,7 +109,7 @@ def _alternation(names) -> "re.Pattern":
 def _patterns():
     admin1 = {name: (iso2, code) for iso2, regions in ADMIN1.items() for name, code in regions.items()}
     return {
-        "water_body": [re.compile(p) for p in _WATER_PATTERNS],
+        "water_body": [re.compile(p) for p in _water_patterns()],
         "region": [_alternation(_REGIONS)],
         "admin1": [_alternation(admin1)],
         "country": [_alternation(country_names())],
@@ -148,6 +170,8 @@ def find_places(text: str) -> List[dict]:
         lead = _LEADING_WORDS.match(text[start:end])
         if lead and start + lead.end() < end:
             start += lead.end()
+        if text[start:end].lower() in water_words():
+            continue  # "The canal": a water word alone names no water body
         candidates.append((start, -(end - start), priority["water_body"], "water_body", text[start:end]))
     # "Georgia" is the US state when the text names another state or the US (#47);
     # otherwise the country. Either way it stays flagged for the judge.
@@ -168,7 +192,8 @@ def find_places(text: str) -> List[dict]:
         # Georgia settled by US context is not ambiguous; alone it is (country or state?).
         ambiguous = name in AMBIGUOUS and not (name == "Georgia" and georgia_is_state)
         places.append({"start": start, "end": end, "name": name, "type": kind,
-                       "iso2": iso2, "admin1": code, "ambiguous": ambiguous})
+                       "iso2": iso2, "admin1": code, "ambiguous": ambiguous,
+                       "water_type": water_type(name) if kind == "water_body" else None})
         taken_until = end
     return places
 

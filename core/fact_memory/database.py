@@ -301,8 +301,12 @@ def _occurrence(rec, country, place, status: dict, **extra):
     `status` holds the standard origin / establishment / invasiveness slots (`_status`).
     """
     slots = {"country": country, "place": place, **status, **extra}
-    if not country and place and not extra.get("mapped_by"):  # a code table already placed it
-        slots.update(_resolve_place(place))
+    if place and not extra.get("mapped_by"):  # a code table already placed it
+        resolved = _resolve_place(place)
+        # A country the database gave wins; the locality can still name a water body
+        # ("Belgian part of the North Sea" with higher_geography Belgium).
+        slots.update(resolved if not country else
+                     {k: v for k, v in resolved.items() if k in ("water_system", "water_type")})
     return [_obs(rec, "occurrence", slots)]
 
 
@@ -313,23 +317,42 @@ def _easin_place(rec, code, status: dict) -> List[dict]:
         return _occurrence(rec, iso2, None, status)
     coded = place_code("easin", code)
     if coded:
-        return _occurrence(rec, None, coded["name"], status, place_type=coded["type"],
-                           mrgid=coded.get("mrgid"), place_code=code, mapped_by="place_codes")
+        return _occurrence(rec, None, coded["name"], status, water_system=coded["name"],
+                           water_type=coded["type"], mrgid=coded.get("mrgid"), place_code=code,
+                           mapped_by="place_codes")
     return _occurrence(rec, None, None, status, place_code=code, unmapped="unknown place code")
 
 
 def _resolve_place(place: str) -> dict:
-    """Country slots for a free-text place, by the gazetteer; never guessed (#54)."""
+    """Country and water-body slots for a free-text place, by the gazetteer; never guessed (#54).
+
+    A named water body is a placement in its own right ("Belgian part of the
+    North Sea" -> water_system North Sea, type sea), with the country too when
+    the text names one.
+    """
     found = find_places(place)
+    water = next((p for p in found if p["type"] == "water_body"), None)
+    slots = {"water_system": water["name"], "water_type": water["water_type"]} if water else {}
     countries = {p["iso2"] for p in found if p["iso2"]}
     if any(p["ambiguous"] for p in found):
         # A bare "Georgia" (country or US state?) is left for the judge, not mapped.
-        return {"unmapped": "ambiguous name"}
+        return {**slots, "unmapped": "ambiguous name"}
     if len(countries) == 1:
-        return {"country": countries.pop(), "admin1": next((p["admin1"] for p in found if p["admin1"]), None),
-                "mapped_by": "gazetteer"}
-    return {"unmapped": ("several countries" if countries else
-                         found[0]["type"].replace("_", " ") if found else "no place found")}
+        return {**slots, "country": countries.pop(),
+                "admin1": next((p["admin1"] for p in found if p["admin1"]), None), "mapped_by": "gazetteer"}
+    if water and not countries:
+        return {**slots, "mapped_by": "gazetteer"}
+    return {**slots, "unmapped": ("several countries" if countries else
+                                  found[0]["type"].replace("_", " ") if found else "no place found")}
+
+
+_MRGID = re.compile(r"mrgid/(\d+)")
+
+
+def _mrgid(location_id) -> Optional[int]:
+    """Marine Regions id from a WRiMS location_id URL ("http://marineregions.org/mrgid/26567")."""
+    m = _MRGID.search(str(location_id or ""))
+    return int(m.group(1)) if m else None
 
 
 # GBIF checklist texts start with the region they apply to:
@@ -407,7 +430,7 @@ _ITEM_MAPPERS = {
         r, country_iso2(v.get("higher_geography")), v.get("locality"),
         _status(origin=v.get("establishment_means"), establishment=v.get("establishment_status"),
                 invasiveness=v.get("invasiveness")),
-        mrgid=v.get("location_id")),
+        mrgid=_mrgid(v.get("location_id"))),
     ("GBIF", "distribution_records"): lambda r, v: _occurrence(
         r, country_iso2(v.get("countryCode")) or country_iso2(v.get("country")), v.get("locality"),
         _status(origin=v.get("establishment_means"), establishment=v.get("establishment_status"))),

@@ -45,3 +45,21 @@ def apply_tags(evidence: List[dict], observations: List[dict]) -> None:
                     rec["tags"].append(topic)
     for rec in evidence:
         rec["tags"].sort()
+
+
+def apply_entity_tags(evidence: List[dict], observations: List[dict]) -> None:
+    """Set each evidence record's `entity_tags`: what kind of thing its observations name (#54).
+
+    `water_system`: an occurrence in a named water body (sea, river, lake,
+    basin, canal ...), so water-system facts can be found across chapters.
+    Habitat rows name a habitat type (their `water_body` axis), not a place.
+    """
+    by_id: Dict[str, dict] = {e["fact_id"]: e for e in evidence}
+    for rec in evidence:
+        rec["entity_tags"] = []
+    for obs in observations:
+        if obs["slots"].get("water_system"):
+            for fid in obs["fact_ids"]:
+                rec = by_id.get(fid)
+                if rec is not None and "water_system" not in rec["entity_tags"]:
+                    rec["entity_tags"].append("water_system")

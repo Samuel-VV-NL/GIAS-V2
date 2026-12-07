@@ -1,0 +1,14 @@
+{
+  "_about": "Words that make a name a water body, and the water type they give (#54). Used by the gazetteer to find named water bodies ('Danube basin', 'Lake Naivasha', 'Rhine-Main-Danube canal') and to type them. Written once; matched case-insensitively after a capitalised name.",
+  "word": {
+    "sea": "sea", "ocean": "sea", "gulf": "sea", "bay": "sea", "strait": "sea", "straits": "sea",
+    "channel": "sea", "sound": "sea", "bight": "sea", "fjord": "sea", "firth": "sea",
+    "river": "river", "stream": "river", "creek": "river",
+    "lake": "lake", "pond": "lake",
+    "lagoon": "estuary_lagoon", "estuary": "estuary_lagoon", "delta": "estuary_lagoon",
+    "canal": "canal",
+    "basin": "basin", "catchment": "basin", "drainage": "basin", "watershed": "basin",
+    "marsh": "wetland", "marshes": "wetland", "wetland": "wetland", "wetlands": "wetland",
+    "reservoir": "reservoir"
+  }
+}
