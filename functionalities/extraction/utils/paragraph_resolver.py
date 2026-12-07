@@ -312,10 +312,13 @@ class ParagraphResolver:
     method suitable for use as a Haystack Tool function.
     """
 
-    def __init__(self, markdown_text: str, *, bm25_alpha: float | None = None) -> None:
+    def __init__(self, markdown_text: str, *, bm25_alpha: float | None = None,
+                 index_tables: bool = False) -> None:
         """Index the markdown into paragraphs. `bm25_alpha` sets the hybrid lexical/semantic
-        weight (None uses the module default _BM25_ALPHA)."""
+        weight (None uses the module default _BM25_ALPHA). `index_tables` makes every table
+        row a passage of its own, header first (#119); off, tables are left out."""
         self._markdown = markdown_text
+        self._index_tables = index_tables
         # Per-instance hybrid weight. None → use module-level default (_BM25_ALPHA = 0.85).
         # Context extraction passes 0.50 so semantic scoring can carry terse metadata fields
         # (journal names, dates, locations) that have zero BM25 token overlap.
@@ -402,6 +405,8 @@ class ParagraphResolver:
             # block if the majority of its non-empty lines start with '|'.
             seg_lines = [ln for ln in seg_stripped.split('\n') if ln.strip()]
             if seg_lines and sum(1 for ln in seg_lines if ln.lstrip().startswith('|')) > len(seg_lines) / 2:
+                if self._index_tables:
+                    paragraphs.extend(self._table_rows(seg_lines, current_page, offset))
                 offset += seg_len
                 continue
 
@@ -413,6 +418,25 @@ class ParagraphResolver:
             offset += seg_len
 
         return paragraphs
+
+    @staticmethod
+    def _table_rows(lines: list, page: int, offset: int) -> list:
+        """One passage per table row (#119), its header line(s) first so a value keeps its
+        meaning: "| Month | Females | Males |" above "| July 2018 | 107.02 ± 14.60 | …".
+
+        The header is the first row plus the rows after it that hold no digit (two-line
+        headers). Separator lines and rows with almost no text are skipped. char_start is
+        offset + row number, so the re-use penalty treats rows as separate passages."""
+        rows = [ln.strip() for ln in lines if ln.lstrip().startswith('|')]
+        rows = [r for r in rows if not re.fullmatch(r'[|:\-\s]+', r)]
+        if len(rows) < 2:
+            return []
+        n = 1
+        while n < len(rows) - 1 and not re.search(r'\d', rows[n]):
+            n += 1
+        header = "\n".join(rows[:n])
+        return [IndexedParagraph(text=f"{header}\n{row}", page_index=page, char_start=offset + 1 + i)
+                for i, row in enumerate(rows[n:]) if len(re.sub(r'[|\s]', '', row)) >= 3]
 
     def _build_bm25_index(self) -> dict:
         """Precompute BM25 components: per-paragraph token frequencies, document

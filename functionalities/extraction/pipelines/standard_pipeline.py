@@ -166,6 +166,8 @@ def create_source_extraction_pipeline(
     generator: Any,
     verification_generator: Any,
     coverage_check: bool,
+    feedback_rounds: int = 0,
+    index_tables: bool = False,
 ) -> Pipeline:
     """Build the topic Source Extraction Pipeline as a Haystack graph.
 
@@ -177,7 +179,8 @@ def create_source_extraction_pipeline(
     pipeline = Pipeline()
 
     pipeline.add_component("extraction_agent", DataExtractionAgent(
-        generator=generator, coverage_check=coverage_check, bm25_alpha=TOPIC_BM25_ALPHA))
+        generator=generator, coverage_check=coverage_check, bm25_alpha=TOPIC_BM25_ALPHA,
+        feedback_rounds=feedback_rounds, index_tables=index_tables))
     pipeline.add_component("verification_agent",
                            ExtractionVerificationAgent(generator=verification_generator))
     pipeline.add_component("output_saver", OutputSaver())
@@ -244,6 +247,8 @@ def run_source_extraction_pipeline(
             generator=create_generator("data_extraction"),
             verification_generator=create_generator("verification"),
             coverage_check=extraction_cfg.get("coverage_check", True),
+            feedback_rounds=extraction_cfg.get("feedback_rounds", 0),
+            index_tables=extraction_cfg.get("index_table_rows", False),
         )
 
         # Each stage emits its own progress label as it runs.
