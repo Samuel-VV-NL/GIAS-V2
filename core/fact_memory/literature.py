@@ -38,6 +38,15 @@ def _latest_per_topic(folder: Path, pattern: "re.Pattern") -> Dict[str, Path]:
     return {topic: path for topic, (_, path) in latest.items()}
 
 
+def passage_text(item: dict) -> Optional[str]:
+    """The passage an extracted fact rests on. Older extractions stored it as
+    `source_quote`; since #50 code copies the passage itself into `value`."""
+    quote = item.get("source_quote") or item.get("candidate_source_quote")
+    if not quote and isinstance(item.get("value"), str):
+        quote = item["value"].strip() or None
+    return quote
+
+
 def _read(path: Path) -> dict:
     with open(path, encoding="utf-8") as f:
         return json.load(f)
@@ -56,18 +65,6 @@ def quote_offsets(markdown: Optional[str], quote: Optional[str]) -> Optional[Tup
     return (start, start + len(quote)) if start >= 0 else None
 
 
-def _research_values(categorized_dir: Path) -> set:
-    """Passage values that reached the knowledge base (merged after user review)."""
-    values = set()
-    for path in categorized_dir.glob("*.json"):
-        fields = _read(path).get("fields") or {}
-        for entries in fields.values():
-            for e in entries if isinstance(entries, list) else []:
-                if isinstance(e, dict) and e.get("is_research_data") and isinstance(e.get("value"), str):
-                    values.add(e["value"].strip())
-    return values
-
-
 def _source_record(meta: dict, local_id: str, pdf_dir: Path) -> dict:
     pdf = pdf_dir / f"{local_id}.pdf"
     url = meta.get("source_url") or meta.get("url")
@@ -84,12 +81,14 @@ def _source_record(meta: dict, local_id: str, pdf_dir: Path) -> dict:
     }
 
 
-def literature_evidence(extracted_dir: Path, categorized_dir: Path, pdf_dir: Path,
+def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]], pdf_dir: Path,
                         markdown_by_id: Dict[str, str]) -> Tuple[list, list]:
+    """`approvals`: {source id: {topic: fields the user unticked}} for the papers
+    the user merged (`store.paper_approvals`); a kept passage of a merged paper
+    that was not unticked is in the knowledge base."""
     evidence, sources, ids = [], {}, set()
     if not extracted_dir.is_dir():
         return evidence, []
-    in_kb = _research_values(categorized_dir)
     sources_meta = {}
     if (extracted_dir / "sources_metadata.json").is_file():
         sources_meta = _read(extracted_dir / "sources_metadata.json")
@@ -114,7 +113,7 @@ def literature_evidence(extracted_dir: Path, categorized_dir: Path, pdf_dir: Pat
         marks = load_tags(folder)  # the passage tagger's raw marks (#55), checked in passage_observations
 
         def add(topic: str, field: str, item: dict, status: str, reason: Optional[str]):
-            quote = item.get("source_quote") or item.get("candidate_source_quote")
+            quote = passage_text(item)
             page = item.get("pdf_page_index")
             offsets = quote_offsets(markdown, quote)
             # Position, not the LLM-chosen field name: page plus the passage itself.
@@ -138,7 +137,8 @@ def literature_evidence(extracted_dir: Path, categorized_dir: Path, pdf_dir: Pat
                 # Why the extraction picked this passage ("Morphology section | body structure").
                 "reasoning": item.get("reasoning"),
                 "status": status, "drop_reason": reason,
-                "in_knowledge_base": isinstance(value, str) and value.strip() in in_kb,
+                "in_knowledge_base": (status == "kept" and local_id in approvals
+                                      and field not in approvals[local_id].get(topic, ())),
                 # Raw AI marks, or None when the passage was never tagged; replaced by
                 # a summary of the checks in passage_observations.
                 "ai_marks": (marks.get(quote_key(quote)) or {}).get("tags") if quote and status == "kept" else None,

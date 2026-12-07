@@ -103,13 +103,13 @@ def tag_quotes(generator, species: str, quotes: List[str]) -> Dict[str, dict]:
 
 def kept_quotes(folder: Path) -> List[str]:
     """Quotes of the kept passages in one paper folder (latest file per topic)."""
-    from core.fact_memory.literature import _KEPT, _latest_per_topic, _read
+    from core.fact_memory.literature import _KEPT, _latest_per_topic, _read, passage_text
     quotes = []
     for topic, path in sorted(_latest_per_topic(folder, _KEPT).items()):
         if topic.startswith("context_"):
             continue
         for item in (_read(path).get("extracted_data") or {}).values():
-            quote = isinstance(item, dict) and (item.get("source_quote") or item.get("candidate_source_quote"))
+            quote = isinstance(item, dict) and passage_text(item)
             if quote and quote not in quotes:
                 quotes.append(quote)
     return quotes
