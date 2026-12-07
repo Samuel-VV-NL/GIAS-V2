@@ -22,7 +22,7 @@ from core.fact_memory.field_kinds import FACT_KINDS, field_kind, is_empty
 from core.fact_memory.ids import database_source_id, fact_id, observation_id
 from core.registries.vocab import lookup
 from core.registries.topic_registry import StandardTopicRegistry
-from core.services.gazetteer import country_iso2, find_places, place_code
+from core.services.gazetteer import country_iso2, find_places, place_code, water_type
 
 MAPPING_FILE = (Path(__file__).resolve().parents[2] / "functionalities" / "data_aggregation"
                  / "tools" / "database_field_mapping.json")
@@ -307,6 +307,11 @@ def _occurrence(rec, country, place, status: dict, **extra):
         # ("Belgian part of the North Sea" with higher_geography Belgium).
         slots.update(resolved if not country else
                      {k: v for k, v in resolved.items() if k in ("water_system", "water_type")})
+    if slots.get("unmapped") and slots.get("mrgid"):
+        # WRiMS gave a Marine Regions id for this locality ("Polish Exclusive Economic
+        # Zone", "Elbe"): it is a known marine region even where the gazetteer is not.
+        slots.pop("unmapped")
+        slots.update(water_system=place, water_type=water_type(place), mapped_by="mrgid")
     return [_obs(rec, "occurrence", slots)]
 
 
@@ -330,6 +335,9 @@ def _resolve_place(place: str) -> dict:
     North Sea" -> water_system North Sea, type sea), with the country too when
     the text names one.
     """
+    realm, _ = lookup("place_codes", "realm", place)
+    if realm:  # "Nearctic", "Ponto-Caspian", "Global": a region, not a country
+        return {"region": realm["name"], "region_type": realm["type"], "mapped_by": "place_codes"}
     found = find_places(place)
     water = next((p for p in found if p["type"] == "water_body"), None)
     slots = {"water_system": water["name"], "water_type": water["water_type"]} if water else {}
@@ -342,6 +350,9 @@ def _resolve_place(place: str) -> dict:
                 "admin1": next((p["admin1"] for p in found if p["admin1"]), None), "mapped_by": "gazetteer"}
     if water and not countries:
         return {**slots, "mapped_by": "gazetteer"}
+    regions = [p["name"] for p in found if p["type"] == "region"]
+    if regions and not countries:  # "North America", "Africa": a placement at region level
+        return {**slots, "region": regions[0], "region_type": "continental_region", "mapped_by": "gazetteer"}
     return {**slots, "unmapped": ("several countries" if countries else
                                   found[0]["type"].replace("_", " ") if found else "no place found")}
 

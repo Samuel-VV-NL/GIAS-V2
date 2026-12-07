@@ -1,13 +1,79 @@
 {
-  "_about": "Place codes databases send that are not ISO 3166 -> what they mean (#54). Written once for all species; a code not listed stays visible as unmapped. `basis` says where the meaning comes from; `mrgid` is the Marine Regions id (checked live).",
+  "_about": "Place codes databases send that are not ISO 3166 -> what they mean (#54). Section `realm`: biogeographic realms and regions databases name instead of countries (matched case-insensitively on the whole name). Written once for all species; a code not listed stays visible as unmapped. `basis` says where the meaning comes from; `mrgid` is the Marine Regions id (checked live).",
   "easin": {
-    "el": {"name": "Greece", "type": "country", "iso2": "GR",
-           "basis": "EU country code; ISO 3166 is GR (#133)"},
-    "uk": {"name": "United Kingdom", "type": "country", "iso2": "GB",
-           "basis": "EU country code; ISO 3166 is GB"},
-    "8b": {"name": "Black Sea", "type": "sea", "mrgid": 3319,
-           "basis": "Inferred: EASIN factsheets R05292 and R09930 show 'Black Sea' where the API sends 8B; no official code list found (2026-12-07). MRGID 3319 = IHO sea area."},
-    "8c": {"name": "Caspian Sea", "type": "lake", "mrgid": 4282,
-           "basis": "Inferred: EASIN factsheets R05292 and R09930 show 'Caspian Sea' where the API sends 8C; no official code list found (2026-12-07). Marine Regions types it as a lake (MRGID 4282)."}
+    "el": {
+      "name": "Greece",
+      "type": "country",
+      "iso2": "GR",
+      "basis": "EU country code; ISO 3166 is GR (#133)"
+    },
+    "uk": {
+      "name": "United Kingdom",
+      "type": "country",
+      "iso2": "GB",
+      "basis": "EU country code; ISO 3166 is GB"
+    },
+    "8b": {
+      "name": "Black Sea",
+      "type": "sea",
+      "mrgid": 3319,
+      "basis": "Inferred: EASIN factsheets R05292 and R09930 show 'Black Sea' where the API sends 8B; no official code list found (2026-12-07). MRGID 3319 = IHO sea area."
+    },
+    "8c": {
+      "name": "Caspian Sea",
+      "type": "lake",
+      "mrgid": 4282,
+      "basis": "Inferred: EASIN factsheets R05292 and R09930 show 'Caspian Sea' where the API sends 8C; no official code list found (2026-12-07). Marine Regions types it as a lake (MRGID 4282)."
+    }
+  },
+  "realm": {
+    "nearctic": {
+      "name": "Nearctic",
+      "type": "biogeographic_realm"
+    },
+    "palaearctic": {
+      "name": "Palaearctic",
+      "type": "biogeographic_realm"
+    },
+    "palearctic": {
+      "name": "Palaearctic",
+      "type": "biogeographic_realm"
+    },
+    "neotropical": {
+      "name": "Neotropical",
+      "type": "biogeographic_realm"
+    },
+    "afrotropical": {
+      "name": "Afrotropical",
+      "type": "biogeographic_realm"
+    },
+    "indomalayan": {
+      "name": "Indomalayan",
+      "type": "biogeographic_realm"
+    },
+    "australasian": {
+      "name": "Australasian",
+      "type": "biogeographic_realm"
+    },
+    "oceanian": {
+      "name": "Oceanian",
+      "type": "biogeographic_realm"
+    },
+    "antarctic": {
+      "name": "Antarctic",
+      "type": "biogeographic_realm"
+    },
+    "ponto-caspian": {
+      "name": "Ponto-Caspian",
+      "type": "biogeographic_region"
+    },
+    "global": {
+      "name": "Global",
+      "type": "global"
+    },
+    "cosmopolitan": {
+      "name": "Global",
+      "type": "global"
+    }
   }
 }
