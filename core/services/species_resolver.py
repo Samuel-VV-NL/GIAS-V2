@@ -86,6 +86,27 @@ def resolve_species(
     return result
 
 
+_SPECIES_RANKS = {"SPECIES", "SUBSPECIES", "VARIETY", "FORM"}
+
+
+def _reject_higher_rank(user_input: str) -> None:
+    """
+    Stop when GBIF knows the input itself as a genus, family or higher (#112).
+
+    Without this the name check silently swaps "Dreissena" for one species of the
+    genus. Only an EXACT match counts: a HIGHERRANK answer means GBIF did not know
+    the name, which is for the name check to handle (common names, typos).
+    """
+    if not user_input.strip():
+        return  # nothing to look up; the name check reports it (#81)
+    from functionalities.data_aggregation.api.gbif import _get_gbif_species_match
+    match = _get_gbif_species_match(user_input.strip())
+    rank = (match or {}).get("rank")
+    if match and match.get("matchType") == "EXACT" and rank and rank not in _SPECIES_RANKS:
+        raise ValueError(f"'{user_input}' is a {rank.lower()}, not a species. "
+                         f"Enter one species name (Genus species).")
+
+
 def _build_resolution(user_input: str, on_step: Callable[[str], None]) -> Dict[str, Any]:
     """
     Run the full species resolution pipeline:
@@ -104,6 +125,7 @@ def _build_resolution(user_input: str, on_step: Callable[[str], None]) -> Dict[s
     """
     # Step 1: Validate and correct the species name
     on_step("Checking the name")
+    _reject_higher_rank(user_input)
     from functionalities.data_aggregation.agents.species_name_validator_agent import SpeciesNameValidatorAgent
     validator = SpeciesNameValidatorAgent()
     validation = validator.run(user_input=user_input)
@@ -122,7 +144,9 @@ def _build_resolution(user_input: str, on_step: Callable[[str], None]) -> Dict[s
     gbif_match = _get_gbif_species_match(corrected_name)
     if not gbif_match or not gbif_match.get("usageKey"):
         raise ValueError(f"Could not find '{corrected_name}' in GBIF database")
-    gbif_key = gbif_match["usageKey"]
+    # Anchor on the accepted record: a synonym's key has no synonyms of its own, and
+    # the #112 check would then turn away the accepted name's data.
+    gbif_key = gbif_match.get("acceptedUsageKey") or gbif_match["usageKey"]
     print(f"  GBIF key: {gbif_key}")
 
     # Step 3: Fetch synonyms from GBIF and WoRMS

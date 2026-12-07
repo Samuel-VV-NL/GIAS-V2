@@ -56,6 +56,18 @@ def _get_gbif_species_match(species_name: str) -> Optional[Dict[str, Any]]:
         record_failure("match")
         return None
 
+
+def points_to(match_data: Dict[str, Any], accepted_key: int) -> bool:
+    """
+    True when GBIF files the matched name under accepted_key: the accepted
+    record itself or one of its synonyms (#112).
+
+    A synonym that GBIF can only match at a higher rank (Congeria polymorpha →
+    kingdom Animalia) or that is an accepted species of its own (Dreissena
+    caspia) points elsewhere, and its data is not about our species.
+    """
+    return accepted_key in (match_data.get("usageKey"), match_data.get("acceptedUsageKey"))
+
 # ============================================================================
 # RELIABLE DATA-FETCHING SUB-FUNCTIONS
 # ============================================================================
@@ -357,7 +369,7 @@ def get_species_children(usage_key: int) -> list:
 # MASTER FUNCTION FOR THE TOOL
 # ============================================================================
 
-def get_core_species_data(species_name: str) -> Dict[str, Any]:
+def get_core_species_data(species_name: str, accepted_key: Optional[int] = None) -> Dict[str, Any]:
     """
     Get comprehensive structured data for a species from GBIF.
     Includes taxonomy, distributions, habitat, synonyms, vernacular names,
@@ -365,9 +377,17 @@ def get_core_species_data(species_name: str) -> Dict[str, Any]:
 
     Phase 1 (sequential): resolve species match → usage_key
     Phase 2 (parallel): all 10 endpoint calls fire concurrently via ThreadPoolExecutor
+
+    With accepted_key (the resolved species), a name GBIF files under another
+    taxon returns no data (#112).
     """
     match_data = _get_gbif_species_match(species_name)
     if not match_data:
+        return {}
+    if accepted_key is not None and not points_to(match_data, accepted_key):
+        print(f"  GBIF: '{species_name}' matches {match_data.get('rank')} "
+              f"{match_data.get('scientificName')} ({match_data.get('usageKey')}), "
+              f"not species {accepted_key}: skipped")
         return {}
 
     usage_key = match_data["usageKey"]
@@ -454,6 +474,9 @@ class GBIFComponent:
         """
         self.raw_store = None  # Must be set by pipeline before use
         self.use_ai_categorization = use_ai_categorization
+        # GBIF key of the resolved species; set by the pipeline so synonyms GBIF
+        # files under another taxon bring no data (#112). None = no check.
+        self.accepted_key = None
     
     @component.output_types(
         cached_data=Dict[str, Any],
@@ -474,7 +497,7 @@ class GBIFComponent:
             if raw_store is not None:
                 self.raw_store = raw_store
 
-            raw_gbif_data = get_core_species_data(species_name)
+            raw_gbif_data = get_core_species_data(species_name, self.accepted_key)
 
             if not raw_gbif_data:
                 return {

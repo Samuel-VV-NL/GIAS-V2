@@ -77,8 +77,9 @@ class ParallelAPIComponent:
     def __init__(self):
         """Instantiate one API component per source database, reusing their fetch/store logic."""
         # Reuse the existing component bodies — no fetch/store reimplementation.
+        self._gbif = GBIFComponent()
         self._sources = [
-            ("GBIF", GBIFComponent()),
+            ("GBIF", self._gbif),
             ("WRiMS", WRiMSComponent()),
             ("IUCN", IUCNComponent()),
             ("EASIN", EASINComponent()),
@@ -89,6 +90,10 @@ class ParallelAPIComponent:
         self.raw_store = None
         # Optional callback(db_name, status, done, total) — fired as each DB returns
         self.db_progress_callback = None
+
+    def set_accepted_gbif_key(self, key: int) -> None:
+        """GBIF returns data only for names it files under this species (#112)."""
+        self._gbif.accepted_key = key
 
     def _run_one(self, name: str, comp, species_name: str) -> str:
         """Run a single DB component, log the outcome, return its mapped bar status."""
@@ -302,6 +307,7 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
         # (Can't pass complex objects through Haystack pipeline connections)
         parallel_api = pipeline.get_component("parallel_api")
         parallel_api.raw_store = raw_store
+        parallel_api.set_accepted_gbif_key(gbif_key)
 
         # Wire progress callbacks (None = no-op, safe for CLI usage):
         #   progress_callback     → per-synonym (coordinator)
