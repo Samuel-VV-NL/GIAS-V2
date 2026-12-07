@@ -147,16 +147,19 @@ def impacts(memory: dict) -> List[dict]:
 
 
 def pathways(memory: dict) -> List[dict]:
-    """Pathway categories with how many records name each, and from which databases."""
-    counts = defaultdict(lambda: {"n": 0, "sources": set()})
+    """Pathway records per database: one row per (category, subcategory, database).
+
+    Never summed across databases (#142): AquaNIS and EASIN may describe the
+    same introduction, so adding their counts could count one event twice.
+    """
+    counts = Counter()
     labels = source_labels(memory)
     for o in memory["observations"]:
         if o["kind"] == "pathway":
-            key = (o["slots"].get("category"), o["slots"].get("subcategory"))
-            counts[key]["n"] += 1
-            counts[key]["sources"].add(labels.get(o["source_id"], o["source_id"]).split(" (")[0])
-    return [{"category": k[0], "subcategory": k[1], "records": v["n"], "sources": sorted(v["sources"])}
-            for k, v in sorted(counts.items(), key=lambda kv: -kv[1]["n"])]
+            db = labels.get(o["source_id"], o["source_id"]).split(" (")[0]
+            counts[(o["slots"].get("category"), o["slots"].get("subcategory"), db)] += 1
+    return [{"category": k[0], "subcategory": k[1], "source": k[2], "records": n}
+            for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0][2]))]
 
 
 def provenance(memory: dict) -> dict:

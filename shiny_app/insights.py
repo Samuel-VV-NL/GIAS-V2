@@ -18,10 +18,12 @@ PDF download (#75).
 builders. Every value goes in as data (tags escape it), never as raw HTML (#19).
 """
 
+import json
 from pathlib import Path
 
 from shiny import ui
 
+from core import figures
 from core.fact_memory import load_memory
 from core.fact_memory import views
 from core.utils.session_context import get_session_cache_base
@@ -36,7 +38,7 @@ _LEVEL_CLASS = {"HIGH": "is-high", "MEDIUM": "is-medium", "LOW": "is-low"}
 def load(universal_id: str) -> dict:
     """All overviews for one species (worker thread, inside the workspace)."""
     memory = load_memory(get_session_cache_base(create=False), universal_id)
-    return {
+    data = {
         "numbers": views.key_numbers(memory),
         "overview": views.source_overview(memory),
         "synonyms": views.synonym_grid(memory),
@@ -46,6 +48,28 @@ def load(universal_id: str) -> dict:
         "pathways": views.pathways(memory),
         "provenance": views.provenance(memory),
     }
+    # Charts from the same rows (#142); each keeps its table as fallback and for reading.
+    data["figures"] = {
+        "overview": figures.source_overview(data["overview"]),
+        "synonyms": figures.synonyms(data["synonyms"]),
+        "introductions": figures.arrival(data["introductions"]),
+        "pathways": figures.pathways(data["pathways"]),
+        "impacts": figures.impacts(data["impacts"]),
+    }
+    return data
+
+
+def figure_ui(fig, table):
+    """A chart with its code-written takeaway, the table one click away; with too
+    little data for a chart, the gap note and the table itself (#142)."""
+    if fig.chart is None:
+        return ui.div(ui.p(fig.gap, class_="gias-muted small mb-1"), table)
+    return ui.div(
+        ui.p(fig.takeaway, class_="gias-takeaway"),
+        # The spec goes in as an attribute value (escaped), never as raw HTML (#19).
+        ui.div(class_="gias-chart", data_spec=json.dumps(fig.spec()), role="img", aria_label=fig.takeaway),
+        ui.tags.details(ui.tags.summary("Show as table"), table, class_="gias-chart-table"),
+    )
 
 
 def _country_name(iso2: str) -> str:
@@ -162,8 +186,8 @@ def impacts_ui(rows: list):
 def pathways_ui(rows: list):
     if not rows:
         return ui.p("No pathway records in the databases.", class_="gias-muted")
-    return _table(("Pathway", "Detail", "Records", "Databases"),
-                  [(r["category"], r["subcategory"], r["records"], ", ".join(r["sources"])) for r in rows])
+    return _table(("Pathway", "Detail", "Database", "Records"),
+                  [(r["category"], r["subcategory"], r["source"], r["records"]) for r in rows])
 
 
 def provenance_ui(p: dict):
@@ -229,20 +253,23 @@ def package_action_ui(ready: str | None, route: str | None, busy: bool, error: s
 
 def insights_ui(data: dict):
     sec = shell.section_title
+    fig = data["figures"]
     return ui.div(
         sec("Insights", shell.help_icon(
             "Built by code from the fact memory: every number traces to a database record or a paper passage.")),
         numbers_ui(data["numbers"]),
         ui.layout_columns(
-            ui.card(ui.card_header("Where the facts come from"), overview_ui(data["overview"])),
+            ui.card(ui.card_header("Where the facts come from"), figure_ui(fig["overview"], overview_ui(data["overview"]))),
             ui.card(ui.card_header("Countries by who reports them"), countries_ui(data["countries"])),
             col_widths={"sm": 12, "lg": 6}, class_="mt-3",
         ),
-        ui.card(ui.card_header("Name variants × databases"), synonyms_ui(data["synonyms"]), class_="mt-3"),
-        ui.card(ui.card_header("Introductions"), introductions_ui(data["introductions"]), class_="mt-3"),
+        ui.card(ui.card_header("Name variants × databases"), figure_ui(fig["synonyms"], synonyms_ui(data["synonyms"])),
+                class_="mt-3"),
+        ui.card(ui.card_header("Introductions"), figure_ui(fig["introductions"], introductions_ui(data["introductions"])),
+                class_="mt-3"),
         ui.layout_columns(
-            ui.card(ui.card_header("Pathways"), pathways_ui(data["pathways"])),
-            ui.card(ui.card_header("Impact by sector (EASIN)"), impacts_ui(data["impacts"])),
+            ui.card(ui.card_header("Pathways"), figure_ui(fig["pathways"], pathways_ui(data["pathways"]))),
+            ui.card(ui.card_header("Impact by sector (EASIN)"), figure_ui(fig["impacts"], impacts_ui(data["impacts"]))),
             col_widths={"sm": 12, "lg": 6}, class_="mt-3",
         ),
         ui.card(ui.card_header("Which sources each section rests on"), provenance_ui(data["provenance"]),
