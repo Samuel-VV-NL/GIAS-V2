@@ -33,6 +33,10 @@ LISTING = {
 }
 
 # Verbatim copies of the API reply next to the normalised fields: duplicates.
+# Legal / official listings (EU Regulation, member states, horizon scanning); the
+# IUCN Red List status is a conservation assessment. Read by the report's status box.
+REGULATORY_LISTING = LISTING - {"conservation_status"}
+
 RAW_DUPLICATE = {"raw_easin_data", "raw_aquanis_data"}
 
 # Defaults the client used to invent when the API sent nothing (#49).

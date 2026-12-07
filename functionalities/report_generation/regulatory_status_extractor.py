@@ -10,65 +10,21 @@ species data and renders them as a traceable "Regulatory Status" box.
 
 Every line in the box cites its source database. No AI judgements — facts only.
 
-Scaling mechanism: a Mistral Small classification call semantically identifies
-which fields are regulatory status vs. narrative content, so new databases and
-field names are handled automatically without code changes.
-
-Graceful fallback: if the classifier is unavailable, all data passes through
-unchanged and the box is omitted — the rest of the pipeline is unaffected.
+Which fields are regulatory listings comes from the fact memory's field table
+(`core/fact_memory/field_kinds.py`, #146): the listing fields minus the IUCN
+conservation status, which is an assessment, not a legal listing. This used to
+be a Mistral Small classification call per report.
 """
 
 import copy
-import json
-import logging
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List
 
 from haystack import component
-from haystack.dataclasses import ChatMessage
 
-from core.cache_layer.categorized_data_helpers import MAP_HELPER_FIELDS
-from core.utils.generator_factory import create_generator
+from core.fact_memory.field_kinds import REGULATORY_LISTING
 from functionalities.report_generation.display_utils import (
     INTERNAL_SOURCE_LABELS, ISO2_COUNTRY, NUTS_OUTERMOST,
 )
-
-logger = logging.getLogger(__name__)
-
-_CLASSIFICATION_PROMPT = """You are a data classifier for invasive species reports.
-
-Below is a list of data fields with sample values extracted from species databases.
-Classify each field as either "status" or "content".
-
-"status" = regulatory listings, legal designations, official classifications, formal status flags,
-           entry-into-force dates, horizon scanning flags, boolean indicators of regulatory concern,
-           official risk assessment scores (e.g. "Alto", "High"), CITES listings,
-           EU Regulation 1143/2014 listings, member state concern flags, outermost region concern flags,
-           any field that represents a formal regulatory or legal determination about the species.
-
-"content" = narrative descriptions, detailed analyses, management measures, conservation actions,
-            habitat descriptions, species traits, life history, pathway descriptions,
-            sector-by-sector impact analyses, bibliographic data, species interaction descriptions,
-            occurrence records, population data — anything that belongs in the body of a report.
-
-IMPORTANT — do NOT classify as "status":
-- Taxonomic status fields (e.g. "accepted", "synonym", "invalid", "doubtful") — these describe
-  nomenclature, not legal status.
-- Boolean data quality or presence flags from EASIN or similar databases: fields named
-  has_impact, is_part_native, part_native, has_distribution_data, has_record, is_established —
-  these are database metadata flags, not regulatory determinations.
-- Fields whose value is derived from a taxonomic database record rather than a legal or
-  official regulatory instrument (e.g. a field saying "Accepted" from a taxonomy table).
-- Conservation status from an ecological assessment (e.g. IUCN Red List categories like
-  "LC", "VU") is "content", not "status" — it is not a legal/regulatory listing.
-
-Fields to classify:
-{field_list}
-
-Return ONLY a JSON array of objects with no explanation and no markdown fencing:
-[{{"category": "...", "field": "...", "class": "status"}}]
-Include only fields classified as "status". Omit all "content" fields from the response.
-"""
-
 
 _KNOWN_LABELS = {
     "is_eu_concern": "EU Reg. 1143/2014",
@@ -87,21 +43,9 @@ class RegulatoryStatusExtractor:
     Extracts regulatory/status fields from cleaned data and renders a traceable box.
 
     Sits in the pipeline between DistributionTableExtractor and the content generator.
-    Pops classified fields from cleaned_data so the content generator does not
+    Pops the listing fields from cleaned_data so the content generator does not
     render them again.
     """
-
-    def __init__(self):
-        """Initialise with a Mistral Small classifier. Fails gracefully if unavailable."""
-        try:
-            self.classifier = create_generator("regulatory_classifier")
-        except Exception as e:
-            logger.warning(
-                "RegulatoryStatusExtractor: classifier unavailable (%s). "
-                "Regulatory Status box will not be rendered.",
-                e,
-            )
-            self.classifier = None
 
     @component.output_types(
         remaining_data=Dict[str, Any],
@@ -109,7 +53,7 @@ class RegulatoryStatusExtractor:
     )
     def run(self, cleaned_data: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Classify fields and extract status entries as structured rows.
+        Extract the regulatory listing fields as structured rows.
 
         Args:
             cleaned_data: Cleaned species data from DataCleanerComponent.
@@ -121,16 +65,8 @@ class RegulatoryStatusExtractor:
         """
         remaining_data = copy.deepcopy(cleaned_data)
 
-        if self.classifier is None or not cleaned_data:
-            return {"remaining_data": remaining_data, "regulatory_status": []}
-
-        # Build inventory: one entry per field across all categories
-        inventory = self._build_inventory(cleaned_data)
-        if not inventory:
-            return {"remaining_data": remaining_data, "regulatory_status": []}
-
-        # Ask Mistral Small which fields are regulatory status
-        status_keys = self._classify_fields(inventory)
+        status_keys = [(category, field) for category, fields in cleaned_data.items()
+                       for field in fields if field in REGULATORY_LISTING]
         if not status_keys:
             return {"remaining_data": remaining_data, "regulatory_status": []}
 
@@ -160,80 +96,6 @@ class RegulatoryStatusExtractor:
 
         rows = self._build_status_rows(status_entries)
         return {"remaining_data": remaining_data, "regulatory_status": rows}
-
-    def _build_inventory(
-        self, cleaned_data: Dict[str, Any]
-    ) -> List[Tuple[str, str, str]]:
-        """Build list of (category, field_name, sample_value_str) for classification."""
-        inventory = []
-        for category, fields in cleaned_data.items():
-            for field_name, entries in fields.items():
-                # Map helpers are not facts; classifying them as status would pop
-                # normalized_countries out of the countries table.
-                if not entries or field_name in MAP_HELPER_FIELDS:
-                    continue
-                # Use the first entry's fact as a representative sample
-                sample = entries[0].get("fact", "")
-                sample_str = self._truncate_sample(sample)
-                inventory.append((category, field_name, sample_str))
-        return inventory
-
-    def _truncate_sample(self, value: Any, max_len: int = 80) -> str:
-        """Produce a short string representation of a field value for the prompt."""
-        if isinstance(value, bool):
-            return str(value)
-        if isinstance(value, str):
-            return value[:max_len] + ("…" if len(value) > max_len else "")
-        if isinstance(value, dict):
-            desc = value.get("description") or value.get("type") or next(iter(value.values()), "")
-            return str(desc)[:max_len]
-        if isinstance(value, list):
-            if not value:
-                return "[]"
-            first = value[0]
-            if isinstance(first, dict):
-                return str(first)[:max_len]
-            return str(first)[:max_len]
-        return str(value)[:max_len]
-
-    def _classify_fields(
-        self, inventory: List[Tuple[str, str, str]]
-    ) -> Set[Tuple[str, str]]:
-        """
-        Call Mistral Small to classify fields as 'status' or 'content'.
-        Returns a set of (category, field_name) tuples classified as 'status'.
-        Returns empty set on any failure.
-        """
-        field_list = "\n".join(
-            f'- category: "{cat}", field: "{field}", sample: {sample}'
-            for cat, field, sample in inventory
-        )
-        prompt = _CLASSIFICATION_PROMPT.format(field_list=field_list)
-
-        try:
-            messages = [ChatMessage.from_user(prompt)]
-            result = self.classifier.run(messages=messages)
-            response_text = result["replies"][0].text.strip()
-
-            # Strip markdown fences if the model adds them despite the instruction
-            if response_text.startswith("```"):
-                response_text = response_text.split("```")[1]
-                if response_text.startswith("json"):
-                    response_text = response_text[4:]
-
-            classified = json.loads(response_text)
-            return {
-                (item["category"], item["field"])
-                for item in classified
-                if item.get("class") == "status"
-            }
-        except Exception as e:
-            logger.warning(
-                "RegulatoryStatusExtractor: classification failed (%s). "
-                "Skipping regulatory box.",
-                e,
-            )
-            return set()
 
     def _build_status_rows(self, status_entries: List[Dict]) -> List[Dict[str, Any]]:
         """Build structured status rows {label, value, source} for the report
