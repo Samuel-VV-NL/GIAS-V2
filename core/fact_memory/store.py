@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Iterable, List
 
 from core.cache_layer.raw_data_store import RawDataStore
-from core.cache_layer.workspace_snapshot import STATE_FILENAME
+from core.cache_layer.workspace_snapshot import DOC_SUBDIR, STATE_FILENAME, load_document
 from core.fact_memory.database import MAPPING_FILE, database_evidence, database_observations
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.literature import literature_evidence, passage_occurrences
@@ -85,7 +85,8 @@ def paper_markdown(workspace: Path) -> dict:
     """Prepared paper markdown by source id, from the workspace snapshot.
 
     The text the extraction read (after OCR, translation and noise stripping),
-    so offsets into it point at what was actually quoted.
+    so offsets into it point at what was actually quoted. Read from
+    documents/<id>.md, or inline in snapshots saved before #125.
     """
     path = workspace / STATE_FILENAME
     if not path.is_file():
@@ -94,8 +95,9 @@ def paper_markdown(workspace: Path) -> dict:
         sources = ((json.load(f).get("research_state") or {}).get("all_sources") or {})
     out = {}
     for key, source in sources.items():
-        document = source.get("document") if isinstance(source, dict) else None
-        if isinstance(document, dict) and document.get("markdown_text"):
+        # The text is in documents/<id>.md since #125; older snapshots hold it inline.
+        document = load_document(source.get("document"), workspace / DOC_SUBDIR) if isinstance(source, dict) else None
+        if document and document.get("markdown_text"):
             out[source.get("id", key)] = document["markdown_text"]
     return out
 

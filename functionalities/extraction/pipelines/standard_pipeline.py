@@ -137,8 +137,9 @@ def prepare_document(pdf_bytes: bytes, source_metadata: Dict[str, Any],
     text and the paper is not sent to OCR or translated once per topic.
 
     Returns:
-        Dict with status ("success" / "failed"), error_message, markdown_text and
-        source_metadata (the input plus backfilled citation and translation info).
+        Dict with status ("success" / "failed"), error_message, markdown_text,
+        source_metadata (the input plus backfilled citation and translation info) and,
+        on success, original_markdown_text (the pre-translation text, "" when not translated).
     """
     converter = PDFToMarkdownConverter()
     converter.progress_callback = progress_callback

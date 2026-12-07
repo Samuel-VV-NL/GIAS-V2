@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from core.registries.topic_registry import StandardTopicRegistry
-from core.cache_layer.workspace_snapshot import PDF_SUBDIR
+from core.cache_layer.workspace_snapshot import DOC_SUBDIR, PDF_SUBDIR, load_document, remove_document_files
 from core.research_state import initialize_research_state_with_dcp_sources
 from core.utils.json_io import write_json_atomic
 from core.utils.session_context import get_session_id
@@ -199,6 +199,11 @@ def pdf_dir(workspace_folder: Path) -> Path:
     return workspace_folder / PDF_SUBDIR
 
 
+def doc_dir(workspace_folder: Path) -> Path:
+    """Where each source's prepared text is stored (#125)."""
+    return workspace_folder / DOC_SUBDIR
+
+
 def source_pdf_path(workspace_folder: Path, source: dict) -> Path | None:
     """Where the source's PDF is on disk, if it has one."""
     name = source.get("_uploaded_pdf_file")
@@ -241,12 +246,14 @@ def attach_pdf(state: dict, key: str, pdf_bytes: bytes, filename: str) -> None:
 def clear_pdf(state: dict, key: str, workspace_folder: Path) -> None:
     """Remove a source's PDF and everything derived from it (as Streamlit's Clear PDF).
 
-    The file is deleted too: the serializer writes a source's PDF only once."""
+    The PDF and the document text files are deleted too: the serializer writes a
+    source's PDF only once."""
     source = existing_source(state, key)
     if source is None:
         return
     if (path := source_pdf_path(workspace_folder, source)):
         path.unlink()
+    remove_document_files(source.get("document"), doc_dir(workspace_folder))
     for k in ("uploaded_pdf", "pdf_filename", "_uploaded_pdf_file", "document", "suggested_topics_analysis",
               "pre_analysis_topics", "context_results", "translated_from", "translation_failed", "translation_note"):
         source.pop(k, None)
@@ -289,7 +296,7 @@ def analyze_source_job(store, key: str, species_name: str, universal_id: str, wo
     if path is None:
         raise RuntimeError("This source has no PDF yet.")
     meta = source_metadata(source)
-    document = source.get("document")
+    document = load_document(source.get("document"), doc_dir(workspace_folder))
     if not document or document.get("status") != "success":
         update(stage="Reading the PDF (OCR)…")
         document = prepare_document(path.read_bytes(), meta)
@@ -399,7 +406,7 @@ def extract_source_job(store, key: str, extra_topics: list[str], species_name: s
     if not topics:
         raise RuntimeError("No topics to extract. Tick at least one topic.")
     update(done=0, total=len(topics), stage="Preparing document…")
-    document = source.get("document")
+    document = load_document(source.get("document"), doc_dir(workspace_folder))
     if not document or document.get("status") != "success":
         path = source_pdf_path(workspace_folder, source)
         if path is None:
