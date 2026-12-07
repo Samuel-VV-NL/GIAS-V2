@@ -58,37 +58,35 @@ This page is read-only. Use **Deep Research** to add more facts, or inspect any 
 
 # ── Data (run in a worker thread, inside the workspace) ─────────────────────
 
-def distribution_summary(categorized_fields: dict) -> dict | None:
+def distribution_summary(universal_id: str) -> dict | None:
     """Country statuses, EU presence, caption and the conflict / unmapped lists.
 
-    The status logic still lives in the Streamlit map component, which the
-    report's map renderer imports too (#101 moves it to the backend)."""
+    From the fact memory (`views.country_statuses`), the same answer as the map
+    and Insights (#111). Colours and caption text still come from the Streamlit
+    map module, which the report's map renderer uses too."""
+    from core.fact_memory import load_memory
+    from core.fact_memory.views import country_statuses, status_details
+    from core.utils.session_context import get_session_cache_base
     from frontend.ui_components.distribution_map import (
         COLOR_MAP,
         EU_COUNTRIES_ISO2,
         SHORT_LABELS,
         _build_map_caption,
-        _extract_bool_field,
         _iso2_to_name,
-        _labeled_status_dicts,
-        collect_country_statuses,
-        extract_unmapped_localities,
-        resolve_country_statuses,
     )
-    data = categorized_fields.get("distribution_and_status") or {}
-    if not data:
+    cs = country_statuses(load_memory(get_session_cache_base(create=False), universal_id))
+    statuses = cs["statuses"]
+    if not statuses and not cs["unmapped"]:
         return None
-    statuses, details = resolve_country_statuses(collect_country_statuses(_labeled_status_dicts(data)))
-    unmapped = extract_unmapped_localities(data)
+    details = status_details(cs["per_country"], SHORT_LABELS)
     order = {"INTRODUCED": 0, "CONFLICT": 1, "UNCERTAIN": 2, "NATIVE": 3}
     eu = sorted(((iso2, s) for iso2, s in statuses.items() if iso2 in EU_COUNTRIES_ISO2), key=lambda x: (order.get(x[1], 9), x[0]))
     return {
         "eu": [(iso2, COLOR_MAP.get(status, "#999")) for iso2, status in eu],
-        "caption": _build_map_caption(statuses, _extract_bool_field(data, "is_part_native"), len(unmapped)),
+        "caption": _build_map_caption(statuses, cs["is_part_native"], len(cs["unmapped"])),
         "conflicts": [(_iso2_to_name(iso2), details.get(iso2, "")) for iso2 in sorted(
             (i for i, s in statuses.items() if s == "CONFLICT"), key=_iso2_to_name)],
-        "unmapped": [(u["locality"], SHORT_LABELS.get(u["status"], u["status"]), u["source"])
-                     for u in sorted(unmapped, key=lambda u: u["locality"])],
+        "unmapped": [(u["locality"], SHORT_LABELS.get(u["status"], u["status"]), u["source"]) for u in cs["unmapped"]],
     }
 
 
@@ -103,7 +101,7 @@ def extras(species_name: str, universal_id: str, fields: dict, sources: list, sy
         "variants": variants,
         "ranks": {rank: collect_rank_values_from_sources(identity, rank) for rank in RANKS},
         "authority": merge_related_fields(identity, ["authority", "authorship"]),
-        "distribution": distribution_summary(fields),
+        "distribution": distribution_summary(universal_id),
         "metrics": compute_overview_metrics(fields, synonyms, sources),
         "links": get_all_database_links_with_species(universal_id),
     }
@@ -231,8 +229,8 @@ def distribution_details_ui(summary: dict | None):
         ))
     if summary["unmapped"]:
         panels.append(ui.accordion_panel(
-            f"Marine / unmapped localities ({len(summary['unmapped'])})",
-            ui.p("These records name a sea or open ocean with no single sovereign country, so they can't fill a "
+            f"Seas, rivers and regions ({len(summary['unmapped'])})",
+            ui.p("These records name a sea, river, continent or region with no single country, so they can't fill a "
                  "country polygon — listed here rather than dropped.", class_="small"),
             _table(("Locality", "Status", "Source"), summary["unmapped"]),
         ))

@@ -7,9 +7,9 @@ Distribution Map Renderer
 
 Generates a static Europe-focused choropleth PNG for embedding in PDF reports.
 
-Uses the same extraction logic as the Streamlit distribution map
-(frontend/ui_components/distribution_map.py) but loads RAW categorized data
-(not cleaned data) so the extractor functions can read entry['value'] as usual.
+Country statuses come from the fact memory (`views.country_statuses`, #108,
+#111), the same answer the Knowledge base and Insights show. The drawing code
+(choropleth, labels, colours) is still borrowed from the Streamlit map module.
 
 Requires kaleido for Plotly static image export:
     pip install kaleido
@@ -29,12 +29,12 @@ def render_distribution_map_png(
     """
     Build worldwide + Europe-focused distribution choropleths and export as PNGs.
 
-    Loads raw categorized data for the species ONCE, runs all distribution extractors,
-    resolves country statuses (surfacing native↔introduced conflicts), then renders one
-    static PNG per extent (world, europe).
+    Reads the species' fact memory once, takes the country statuses
+    (`views.country_statuses`, native↔introduced conflicts kept visible), then
+    renders one static PNG per extent (world, europe).
 
     Args:
-        universal_id: Species universal ID (used to locate raw categorized data)
+        universal_id: Species universal ID (its fact memory in the current workspace)
         assets_dir:   Directory to write the PNGs into (distribution_map_<extent>.png)
 
     Returns:
@@ -44,28 +44,10 @@ def render_distribution_map_png(
         for marine/open-ocean records with no resolvable country. All empty on skip/failure.
     """
     try:
-        # --- Load raw categorized data (not cleaned — extractors expect entry['value']) ---
-        from core.cache_layer.categorized_data_helpers import load_categorized_data_by_id
-        raw_data = load_categorized_data_by_id(universal_id)
-        if not raw_data:
-            print(f"INFO map_renderer: No raw data for '{universal_id}' — skipping map")
-            return {}, [], []
-
-        # load_categorized_data_by_id returns {universal_id, sources, categorized_fields: {...}}
-        categorized_fields = raw_data.get('categorized_fields', {})
-        distribution_data = categorized_fields.get('distribution_and_status', {})
-        if not distribution_data:
-            print(f"INFO map_renderer: No distribution_and_status data — skipping map")
-            return {}, [], []
-
-        # --- Import shared extraction logic from Streamlit component ---
+        from core.fact_memory import load_memory
+        from core.fact_memory.views import country_statuses, status_details
+        from core.utils.session_context import get_session_cache_base
         from frontend.ui_components.distribution_map import (
-            _labeled_status_dicts,
-            collect_country_statuses,
-            resolve_country_statuses,
-            extract_unmapped_localities,
-            extract_from_extracted_distribution,
-            extract_points_from_occurrence_sample,
             build_distribution_dataframe,
             iso2_to_iso3,
             _iso2_to_name,
@@ -75,50 +57,39 @@ def render_distribution_map_png(
             _build_choropleth,
         )
 
-        # --- Run all extractors (provenance-tagged) and resolve per-country status ---
-        per_country = collect_country_statuses(_labeled_status_dicts(distribution_data))
-        statuses, details = resolve_country_statuses(per_country)
+        cs = country_statuses(load_memory(get_session_cache_base(create=False), universal_id))
+        statuses = cs["statuses"]
         if not statuses:
             print(f"INFO map_renderer: No country data found for '{universal_id}' — skipping map")
             return {}, [], []
+        details = status_details(cs["per_country"], SHORT_LABELS)
 
         # Per-source pairs (not a joined string) so the report can render each
-        # source as a citation link beside its status. Built straight from
-        # per_country to avoid re-parsing the human-readable detail string.
+        # source as a citation link beside its status.
         conflicts = [
             {
                 "country": _iso2_to_name(iso2),
                 "pairs": [
                     {"source": label, "status": SHORT_LABELS.get(status, status)}
-                    for label, status in sorted(per_country[iso2].items())
+                    for label, status in sorted(cs["per_country"][iso2].items())
                 ],
             }
             for iso2 in sorted(statuses, key=_iso2_to_name)
             if statuses[iso2] == "CONFLICT"
         ]
 
-        # Marine / open-ocean localities that resolve to no country — surfaced, not dropped.
-        unmapped = [
-            {
-                "locality": u["locality"],
-                "status": SHORT_LABELS.get(u["status"], u["status"]),
-                "source": u["source"],
-            }
-            for u in sorted(extract_unmapped_localities(distribution_data),
-                            key=lambda u: u["locality"])
-        ]
+        # Seas, rivers and other places with no single country — surfaced, not dropped.
+        unmapped = [{"locality": u["locality"], "status": SHORT_LABELS.get(u["status"], u["status"]),
+                     "source": u["source"]} for u in cs["unmapped"]]
 
         df = build_distribution_dataframe(statuses, details)
         if df is None:
             print(f"INFO map_renderer: No valid ISO-3 codes — skipping map")
             return {}, [], []
 
-        # Precise occurrence points (same Tier-1 data the dashboard map overlays)
-        points = extract_points_from_occurrence_sample(distribution_data.get('occurrence_sample', []))
-
-        # Literature-reported countries → ISO-3 list, for the dashed-border echo
-        literature = extract_from_extracted_distribution(distribution_data.get('extracted_distribution', []))
-        literature_iso3 = [iso for iso in (iso2_to_iso3(c) if len(c) == 2 else c for c in literature) if iso]
+        # Precise GBIF occurrence points, and countries approved papers name (dashed outline)
+        points = cs["points"]
+        literature_iso3 = [iso for iso in (iso2_to_iso3(c) for c in cs["literature"]) if iso]
 
         # --- Render one PNG per extent (world, europe) from the same merged data ---
         written: Dict[str, Path] = {}

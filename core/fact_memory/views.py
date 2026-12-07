@@ -98,30 +98,106 @@ def synonym_grid(memory: dict) -> dict:
     return {"databases": dbs, "rows": rows, "logged": bool(memory["runlog"])}
 
 
+# Map statuses, highest first; a source's origin word maps onto them as it is.
+STATUS_PRIORITY = {"NATIVE": 3, "INTRODUCED": 2, "UNCERTAIN": 1}
+_ORIGIN_STATUS = {"native": "NATIVE", "introduced": "INTRODUCED"}
+
+
+def approved_paper_facts(memory: dict) -> set:
+    """Paper passages the user approved: only these reach maps, counts and chapters (#108)."""
+    return {e["fact_id"] for e in memory["evidence"]
+            if e["source_type"] == "literature" and e["status"] == "kept" and e.get("in_knowledge_base")}
+
+
+def country_statuses(memory: dict) -> dict:
+    """One country-status answer for the map, the Knowledge base and Insights (#111).
+
+    - `per_country`: {iso2: {source: status}} from occurrence and introduction
+      rows; the source is a database name, or "Papers" for approved passages. Each database keeps its own word (native -> NATIVE, introduced ->
+      INTRODUCED, an introduction record -> INTRODUCED, anything else ->
+      UNCERTAIN); GIAS adds no status of its own (EASIN "present" stays UNCERTAIN).
+    - `statuses`: CONFLICT only when one source says native and another
+      introduced; otherwise the highest status.
+    - `literature`: {iso2: papers} from approved paper passages, also drawn as
+      an outline, so "papers report more countries" stays visible.
+    - `unmapped`: places with no country (seas, rivers across borders).
+    - `points`: GBIF occurrence points with coordinates.
+    - `is_part_native`: EASIN's flag, for the caption.
+    """
+    db_of = {s["source_id"]: s.get("db") or s["label"] for s in memory["sources"] if s["source_type"] == "database"}
+    approved = approved_paper_facts(memory)
+    per_country: Dict[str, Dict[str, str]] = defaultdict(dict)
+    literature: Dict[str, set] = defaultdict(set)
+    unmapped = []
+    for o in memory["observations"]:
+        slots = o["slots"]
+        if o["kind"] not in ("occurrence", "introduction_event") or slots.get("needs_judge"):
+            continue
+        country = slots.get("country") or slots.get("to_country")
+        # An introduction record says "introduced" by what it is; a bare "present" says nothing.
+        status = _ORIGIN_STATUS.get(slots.get("origin")) or (
+            "INTRODUCED" if o["kind"] == "introduction_event" else "UNCERTAIN")
+        if o["source_type"] == "database":
+            who = db_of.get(o["source_id"], o["source_id"])
+        elif o.get("derived_from") in approved:
+            who = "Papers"
+            if country:
+                literature[country].add(o["source_id"])
+        else:
+            continue  # a paper passage the user has not approved
+        if country:
+            current = per_country[country].get(who)
+            if current is None or STATUS_PRIORITY[status] > STATUS_PRIORITY[current]:
+                per_country[country][who] = status
+        elif o["kind"] == "occurrence" and (slots.get("water_system") or slots.get("place")):
+            unmapped.append({"locality": slots.get("water_system") or slots["place"], "status": status, "source": who})
+    statuses = {iso2: ("CONFLICT" if {"NATIVE", "INTRODUCED"} <= set(per.values())
+                       else max(per.values(), key=STATUS_PRIORITY.get))
+                for iso2, per in per_country.items()}
+    points = []
+    for e in memory["evidence"]:
+        if e["field"] == "occurrence_sample" and e["status"] == "kept":
+            value = e.get("value")  # one record per point; older builds kept the list
+            points.extend(_points(value if isinstance(value, list) else [value]))
+    seen = set()
+    unmapped = [u for u in unmapped if (key := (u["locality"], u["source"])) not in seen and not seen.add(key)]
+    return {"per_country": dict(per_country), "statuses": statuses,
+            "literature": {k: sorted(v) for k, v in literature.items()},
+            "unmapped": sorted(unmapped, key=lambda u: u["locality"]), "points": points,
+            "is_part_native": any(e["field"] == "is_part_native" and e.get("value") is True
+                                  for e in memory["evidence"])}
+
+
+def status_details(per_country: Dict[str, Dict[str, str]], short_labels: Dict[str, str]) -> Dict[str, str]:
+    """{iso2: "EASIN: Introduced · GBIF: Uncertain"}: who says what, for hover and tables."""
+    return {iso2: " · ".join(f"{db}: {short_labels.get(st, st)}" for db, st in sorted(per.items()))
+            for iso2, per in per_country.items()}
+
+
+def _points(records: list) -> List[dict]:
+    out = []
+    for r in records:
+        lat, lon = (r.get("decimalLatitude"), r.get("decimalLongitude")) if isinstance(r, dict) else (None, None)
+        if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+            locality = r.get("locality") or r.get("stateProvince") or r.get("countryCode") or ""
+            out.append({"lat": float(lat), "lon": float(lon), "locality": str(locality)[:120],
+                        "status": _ORIGIN_STATUS.get(str(r.get("establishmentMeans") or "").lower(), "UNCERTAIN")})
+    return out
+
+
 def evidence_map(memory: dict) -> List[dict]:
     """Countries by who reports them: databases only / literature only / both (#56).
 
-    Literature countries come from places named in paper passages (#54);
-    database countries from occurrence and introduction observations.
+    Status is the map's status (`country_statuses`), so the table and the map
+    always agree (#111); a country only papers name is "present".
     """
-    by_country = defaultdict(lambda: {"database": set(), "literature": set(), "statuses": Counter()})
-    for o in memory["observations"]:
-        slots = o["slots"]
-        country = slots.get("country") or slots.get("to_country")
-        if not country or o["kind"] not in ("occurrence", "introduction_event") or slots.get("needs_judge"):
-            continue
-        side = "database" if o["source_type"] == "database" else "literature"
-        by_country[country][side].add(o["source_id"])
-        if slots.get("origin") in ("native", "introduced"):
-            by_country[country]["statuses"][slots["origin"]] += 1
+    cs = country_statuses(memory)
     rows = []
-    for iso2, c in by_country.items():
-        who = ("both" if c["database"] and c["literature"] else
-               "databases only" if c["database"] else "literature only")
-        statuses = c["statuses"]
-        status = ("conflict" if len(statuses) > 1 else next(iter(statuses), "present"))
-        rows.append({"iso2": iso2, "reported_by": who, "n_database_sources": len(c["database"]),
-                     "n_papers": len(c["literature"]), "status": status})
+    for iso2 in set(cs["per_country"]) | set(cs["literature"]):
+        n_db, n_papers = len(cs["per_country"].get(iso2, {})), len(cs["literature"].get(iso2, []))
+        who = "both" if n_db and n_papers else "databases only" if n_db else "literature only"
+        rows.append({"iso2": iso2, "reported_by": who, "n_database_sources": n_db, "n_papers": n_papers,
+                     "status": cs["statuses"].get(iso2, "present").lower()})
     order = {"both": 0, "literature only": 1, "databases only": 2}
     return sorted(rows, key=lambda r: (order[r["reported_by"]], r["iso2"]))
 
