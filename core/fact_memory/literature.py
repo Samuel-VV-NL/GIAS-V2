@@ -13,11 +13,14 @@ the passage gets exact character offsets in it, which the evidence package
 
 import json
 import re
+from datetime import date
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from core.fact_memory.ids import fact_id, observation_id, paper_source_id, short_hash
-from core.services.gazetteer import find_places, place_status
+from core.registries.vocab import lookup, table
+from core.services.gazetteer import clause_bounds, find_places, place_status, water_type, water_words
+from core.services.passage_tagger import PATHWAY_CATEGORIES, YEAR_ROLES, load_tags, quote_key
 
 # "<topic>_<YYYYMMDD>_<HHMMSS>_<micro>_extraction.json" and
 # "removed_fields_<topic>_<YYYYMMDD>_<HHMMSS>.json"
@@ -108,6 +111,7 @@ def literature_evidence(extracted_dir: Path, categorized_dir: Path, pdf_dir: Pat
         if src["local_id"] != local_id:
             # Offsets would point into this copy's markdown, which the package does not show.
             markdown = None
+        marks = load_tags(folder)  # the passage tagger's raw marks (#55), checked in passage_observations
 
         def add(topic: str, field: str, item: dict, status: str, reason: Optional[str]):
             quote = item.get("source_quote") or item.get("candidate_source_quote")
@@ -135,6 +139,9 @@ def literature_evidence(extracted_dir: Path, categorized_dir: Path, pdf_dir: Pat
                 "reasoning": item.get("reasoning"),
                 "status": status, "drop_reason": reason,
                 "in_knowledge_base": isinstance(value, str) and value.strip() in in_kb,
+                # Raw AI marks, or None when the passage was never tagged; replaced by
+                # a summary of the checks in passage_observations.
+                "ai_marks": (marks.get(quote_key(quote)) or {}).get("tags") if quote and status == "kept" else None,
             })
 
         for topic, path in sorted(kept_files.items()):
@@ -153,33 +160,220 @@ def literature_evidence(extracted_dir: Path, categorized_dir: Path, pdf_dir: Pat
     return evidence, list(sources.values())
 
 
-def passage_occurrences(evidence: List[dict]) -> List[dict]:
-    """Places named in kept paper passages, as derived occurrences (#54).
+# ── Typed rows from paper passages (#54, #55) ───────────────────────────────
 
-    Per fact, from every topic: "introduced to Japan in 1927" filed under
-    pathways reaches the map too. Code finds and maps each place and reads its
-    status from a cue in the same clause; names code cannot settle are marked
-    `needs_judge` instead of guessed. The span is relative to the quote.
+_YEAR = re.compile(r"(?<![\d.])(1[5-9]\d\d|20\d\d)(?![\d])")
+_NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?"
+_MEASURE = re.compile(rf"(?P<lo>{_NUMBER})(?:\s*(?:-|–|to)\s*(?P<hi>{_NUMBER}))?\s*-?(?P<unit>[^\s\d,;:()]+)?")
+# Unnamed water bodies ("fish ponds") -> habitat axes, by their water word.
+_HABITAT_WATER = table("habitat")["water_word"]
+_DASHES = re.compile(r"\\-|[–—]")  # a dash as re.escape writes it, or an en/em dash
+_ARTICLES = {"the", "a", "an", "this", "that", "these", "those", "its", "their", "many", "some"}
+
+
+def _number(text: str) -> float:
+    """'1,000' -> 1000; '1,5' -> 1.5 (a comma before exactly 3 digits groups thousands)."""
+    return float(text.replace(",", "") if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", text)
+                 else text.replace(",", "."))
+
+
+def _locate(quote: str, text: str, taken: set) -> Optional[Tuple[int, int]]:
+    """Span of the marked text in the quote, ignoring runs of whitespace and which dash
+    is used ("67-69%" marks "67–69%"); every other character must match.
+
+    A text marked twice takes its next occurrence, so two marks never share a span.
+    """
+    if not text.strip():
+        return None
+    pattern = re.compile(r"\s+".join(_DASHES.sub("[-–—]", re.escape(w)) for w in text.split()))
+    for m in pattern.finditer(quote):
+        if (m.start(), m.end()) not in taken:
+            taken.add((m.start(), m.end()))
+            return m.start(), m.end()
+    return None
+
+
+def _in_citation(quote: str, start: int, end: int) -> bool:
+    """The year sits in a reference to another paper: '(Smith, 1927)', 'Parker et al. (2007)'.
+
+    Inside parentheses that also hold a capitalised word which is not a place,
+    or right after 'et al.'. "(introduced in 1927)" is not a citation.
+    """
+    if re.search(r"et\s+al\.?,?\s*\(?\s*$", quote[max(0, start - 12):start]):
+        return True
+    open_at = quote.rfind("(", 0, start)
+    close_at = quote.find(")", end)
+    if open_at < 0 or close_at < 0 or ")" in quote[open_at:start]:
+        return False
+    inside = quote[open_at + 1:close_at]
+    places = {p["name"] for p in find_places(inside)}
+    return any(w not in places for w in re.findall(r"\b[A-Z][a-zA-Z]+", inside))
+
+
+def _water_word(text: str) -> Optional[str]:
+    """The water word in an unnamed water body ('fish ponds' -> 'pond'), or None."""
+    known = set(water_words()) | set(_HABITAT_WATER)
+    for word in reversed(re.findall(r"[a-z]+", text.lower())):
+        for form in (word, word[:-1] if word.endswith("s") else None, word[:-2] if word.endswith("es") else None):
+            if form and form in known:
+                return form
+    return None
+
+
+def _is_named(text: str) -> bool:
+    """'Lake Biwa', 'the Ebro' are names; 'the lake', 'fish ponds' are not."""
+    return any(w[0].isupper() and w.lower() not in _ARTICLES and w.lower() not in water_words()
+               for w in re.findall(r"[A-Za-z][\w'-]*", text))
+
+
+def _check_mark(quote: str, mark: dict, taken: set) -> dict:
+    """One AI mark -> {'ok': True, ...parsed} or {'ok': False, 'reason': ...}. Code only."""
+    span = _locate(quote, mark["text"], taken)
+    if span is None:
+        return {"ok": False, "reason": "text not in quote"}
+    tag, detail, text = mark["tag"], (mark.get("detail") or "").strip(), quote[span[0]:span[1]]
+    if tag == "year":
+        years = [(m.start() + span[0], m.end() + span[0], int(m.group(0))) for m in _YEAR.finditer(text)]
+        years = [y for y in years if 1500 <= y[2] <= date.today().year]
+        if not years:
+            return {"ok": False, "reason": "no year between 1500 and now"}
+        role = detail if detail in YEAR_ROLES else "other"
+        if role == "publication_citation":
+            return {"ok": False, "reason": "citation year"}
+        if role in ("introduction", "first_record") and any(_in_citation(quote, s, e) for s, e, _ in years):
+            return {"ok": False, "reason": f"{role} year inside a citation"}
+        return {"ok": True, "span": span, "years": [y for _, _, y in years], "role": role}
+    if tag == "measurement":
+        m = _MEASURE.search(text)
+        if not m:
+            return {"ok": False, "reason": "no number"}
+        unit_word = (m.group("unit") or "").rstrip(".")
+        unit, miss = lookup("units", "unit", unit_word) if unit_word else (None, None)
+        if not unit:
+            return {"ok": False, "reason": f"unit not in table: {miss or 'none'}"}
+        lo = _number(m.group("lo"))
+        hi = _number(m.group("hi")) if m.group("hi") else None
+        if hi is not None and hi < lo:
+            return {"ok": False, "reason": "range ends below its start"}
+        return {"ok": True, "span": span, "value": lo, "value_to": hi, **unit, "quantity": detail or None}
+    if tag == "pathway":
+        category = next((c for c in PATHWAY_CATEGORIES if c.lower() == detail.lower()), None)
+        return {"ok": True, "span": span, "category": category, "unmapped": None if category else detail or "none"}
+    if tag == "water_body" and not _is_named(text):
+        word = _water_word(text)  # "fish ponds" is a habitat; "freshwater" names no water body
+        return {"ok": True, "span": span, "water_word": word} if word else {"ok": False, "reason": "no water word"}
+    return {"ok": True, "span": span}  # a named place: checked against the gazetteer by the caller
+
+
+def _occurrence_slots(quote: str, place: Optional[dict], span: Tuple[int, int], text: str) -> dict:
+    """Occurrence slots for a gazetteer place, or for an AI-found name the gazetteer lacks."""
+    if place:
+        slots = {"country": place["iso2"], "admin1": place["admin1"], "place": place["name"],
+                 "place_type": place["type"]}
+        if place["ambiguous"]:
+            slots["needs_judge"] = True
+        if place["type"] == "water_body":  # a named water body is a placement (#54)
+            slots["water_system"], slots["water_type"] = place["name"], place["water_type"]
+        elif not place["iso2"]:
+            slots["unmapped"] = place["type"].replace("_", " ")
+    else:  # left for the place judge (#54), which reads `unmapped`
+        slots = {"place": text, "unmapped": "not in gazetteer"}
+    slots["origin"] = place_status(quote, *span)
+    slots["span"] = list(span)
+    return slots
+
+
+def passage_observations(evidence: List[dict]) -> List[dict]:
+    """Typed rows from kept paper passages: code finds plus the AI's marks, each checked by code.
+
+    - Places: the gazetteer finds what its lists know; an AI place or water body
+      on the same span confirms it (`found_by` both). An AI place the gazetteer
+      lacks is kept as unmapped for the place judge; a code find the AI missed
+      is kept too. Status per place comes from a cue in its clause (code).
+    - An unnamed water body ("fish ponds") is a habitat row, if it holds a water word.
+    - Years with role introduction or first record give an introduction event,
+      linked to the nearest place in the same clause; citation years are dropped.
+    - Measurements need a number and a unit from vocab/units.json.
+    - Pathways keep the marked words; the category must be a CBD category.
+
+    A rejected mark is dropped and its reason kept on the evidence record
+    (`ai_marks.rejected`). Passages never tagged get code finds only, as before.
     """
     out = []
     for rec in evidence:
+        raw = rec.pop("ai_marks", None)
         if rec["source_type"] != "literature" or rec["status"] != "kept" or not rec.get("quote"):
             continue
-        quote = rec["quote"]
-        for place in find_places(quote):
-            slots = {"country": place["iso2"], "admin1": place["admin1"], "place": place["name"],
-                     "place_type": place["type"],
-                     "origin": place_status(quote, place["start"], place["end"]),
-                     "span": [place["start"], place["end"]]}
-            if place["ambiguous"]:
-                slots["needs_judge"] = True
-            if place["type"] == "water_body":  # a named water body is a placement (#54)
-                slots["water_system"], slots["water_type"] = place["name"], place["water_type"]
-            elif not place["iso2"]:
-                slots["unmapped"] = place["type"].replace("_", " ")
-            slots = {k: v for k, v in slots.items() if v is not None}
-            out.append({"obs_id": observation_id([rec["fact_id"]], "occurrence", slots),
-                        "kind": "occurrence", "fact_ids": [rec["fact_id"]],
-                        "source_id": rec["source_id"], "source_type": "derived",
-                        "method": "gazetteer", "derived_from": rec["fact_id"], "slots": slots})
+        quote, fid = rec["quote"], rec["fact_id"]
+
+        def add(kind, slots, method, **extra):
+            slots = {k: v for k, v in slots.items() if v not in (None, "", [])}
+            out.append({"obs_id": observation_id([fid], kind, slots), "kind": kind, "fact_ids": [fid],
+                        "source_id": rec["source_id"], "source_type": "derived", "method": method,
+                        "derived_from": fid, "slots": slots, **extra})
+            return out[-1]
+
+        places = [{"place": p, "span": (p["start"], p["end"]), "found_by": ["gazetteer"]} for p in find_places(quote)]
+        years, rows, summary = _sort_marks(quote, raw or [], places)
+        place_rows = [add("occurrence", _occurrence_slots(quote, p["place"], p["span"], quote[slice(*p["span"])]),
+                          "gazetteer" if "gazetteer" in p["found_by"] else "ai_tag", found_by=p["found_by"])
+                      for p in sorted(places, key=lambda p: p["span"])]
+        for span, year, role in years:
+            slots = {"year_from": year, "event": role, "span": list(span)}
+            near = _nearest_place(quote, span, place_rows)
+            if near:
+                s = near["slots"]
+                slots.update(to_country=s.get("country"), to_place=s.get("place"),
+                             to_water_system=s.get("water_system"), linked_by="nearest_place_in_clause")
+            add("introduction_event", slots, "ai_tag")
+        for kind, slots in rows:
+            add(kind, slots, "ai_tag")
+        if raw is not None:
+            rec["ai_marks"] = summary
     return out
+
+
+def _sort_marks(quote: str, marks: List[dict], places: List[dict]) -> Tuple[list, list, dict]:
+    """Check each AI mark and sort it: places join `places` (in place), introduction
+    years and the other rows are returned, with the accepted / rejected summary."""
+    taken, rejected, years, rows = set(), [], [], []
+    for mark in marks:
+        checked = _check_mark(quote, mark, taken)
+        if not checked["ok"]:
+            rejected.append({"text": mark["text"], "tag": mark["tag"], "reason": checked["reason"]})
+            continue
+        span, tag = checked["span"], mark["tag"]
+        text = quote[span[0]:span[1]]
+        if tag in ("place", "water_body"):
+            hit = next((p for p in places if p["span"][0] < span[1] and span[0] < p["span"][1]), None)
+            if hit:
+                hit["found_by"] = sorted(set(hit["found_by"]) | {"ai_tag"})
+            elif checked.get("water_word"):
+                rows.append(("habitat", {"scheme": "paper", "term": text,
+                                         **(_HABITAT_WATER.get(checked["water_word"]) or {}), "span": list(span)}))
+            elif tag == "water_body":
+                places.append({"place": {"name": text, "type": "water_body", "iso2": None, "admin1": None,
+                                         "ambiguous": False, "water_type": water_type(text) or mark.get("detail")},
+                               "span": span, "found_by": ["ai_tag"]})
+            else:
+                places.append({"place": None, "span": span, "found_by": ["ai_tag"]})
+        elif tag == "year" and checked["role"] in ("introduction", "first_record"):
+            years.extend((span, y, checked["role"]) for y in checked["years"])
+        elif tag == "measurement":
+            rows.append(("measure", {k: checked.get(k) for k in ("value", "value_to", "unit", "dimension", "quantity")}
+                         | {"text": text, "span": list(span)}))
+        elif tag == "pathway":
+            rows.append(("pathway", {"category": checked["category"], "term": text, "span": list(span),
+                                     "unmapped_terms": [checked["unmapped"]] if checked["unmapped"] else None}))
+    return years, rows, {"accepted": len(marks) - len(rejected), "rejected": rejected}
+
+
+def _nearest_place(quote: str, span: Tuple[int, int], place_rows: List[dict]) -> Optional[dict]:
+    """The place closest before the year in its clause, else the closest after it."""
+    lo, hi = clause_bounds(quote, *span)
+    inside = [r for r in place_rows if lo <= r["slots"]["span"][0] and r["slots"]["span"][1] <= hi]
+    before = [r for r in inside if r["slots"]["span"][1] <= span[0]]
+    if before:
+        return max(before, key=lambda r: r["slots"]["span"][1])
+    after = [r for r in inside if r["slots"]["span"][0] >= span[1]]
+    return min(after, key=lambda r: r["slots"]["span"][0]) if after else None

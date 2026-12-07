@@ -9,7 +9,8 @@ original word always stays in the evidence record the observation points to.
 
 Tables: status (origin / establishment / invasiveness words), habitat (each
 scheme's habitat terms -> water_body / salinity), place_codes (database place
-codes that are not ISO, e.g. EASIN "8B" = Black Sea). `decode_tool` lets an AI
+codes that are not ISO, e.g. EASIN "8B" = Black Sea), water_words (words that
+make a name a water body), units (units of paper measurements, #55). `decode_tool` lets an AI
 agent read any of them instead of guessing what a code means.
 """
 
@@ -67,7 +68,7 @@ decode_tool = Tool(
                  "guessing. Examples: place_codes/easin/8B -> Black Sea; habitat/iucn/5_1 -> river, "
                  f"freshwater; status/origin/NATURALISED -> introduced. Tables and sections: {sections()}"),
     parameters={"type": "object", "properties": {
-        "table_name": {"type": "string", "description": "status, habitat or place_codes"},
+        "table_name": {"type": "string", "description": "status, habitat, place_codes, water_words or units"},
         "section": {"type": "string", "description": "Section of that table, e.g. easin, iucn, origin"},
         "code": {"type": "string", "description": "The code or word as the database sent it"}},
         "required": ["table_name", "section", "code"]},

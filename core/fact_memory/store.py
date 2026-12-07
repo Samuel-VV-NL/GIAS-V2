@@ -25,13 +25,13 @@ from core.fact_memory.database import (MAPPING_FILE, apply_ai_fallback, apply_pl
                                        database_evidence, database_observations)
 from core.services.place_judge import judgements_path, load_judgements
 from core.fact_memory.field_kinds import FACT_KINDS
-from core.fact_memory.literature import literature_evidence, passage_occurrences
+from core.fact_memory.literature import literature_evidence, passage_observations
 from core.fact_memory.tags import apply_entity_tags, apply_tags
 from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 13
+BUILD_VERSION = 14
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -119,6 +119,12 @@ def latest_runlog(workspace: Path, uid: str) -> List[dict]:
     return list(latest.values())
 
 
+def _mark_summary(evidence: List[dict]) -> dict:
+    tagged = [e["ai_marks"] for e in evidence if e.get("ai_marks")]
+    return {"passages_tagged": len(tagged), "accepted": sum(m["accepted"] for m in tagged),
+            "rejected": dict(Counter(r["reason"] for m in tagged for r in m["rejected"]))}
+
+
 def build_memory(workspace: Path, universal_id: str) -> dict:
     """Rebuild both layers from the inputs on disk and write them. Returns the build log."""
     workspace = Path(workspace)
@@ -144,7 +150,7 @@ def _build(workspace: Path, universal_id: str, markdown: dict) -> dict:
         workspace / "research_pdfs",
         markdown)
     evidence = db_evidence + lit_evidence
-    observations = database_observations(db_evidence) + passage_occurrences(lit_evidence)
+    observations = database_observations(db_evidence) + passage_observations(lit_evidence)
     n_judged = apply_place_judgements(observations, load_judgements(workspace, universal_id))
     apply_tags(evidence, observations)
     apply_entity_tags(evidence, observations)
@@ -168,6 +174,8 @@ def _build(workspace: Path, universal_id: str, markdown: dict) -> dict:
         "ai_fallback": n_ai_fallback,
         # Occurrences placed by the place judge's saved answers (#54).
         "places_judged": n_judged,
+        # The passage tagger's marks after the code checks (#55): what failed, and why.
+        "ai_marks": _mark_summary(lit_evidence),
         "fingerprint": fingerprint,
     }
     out = memory_dir(workspace, universal_id)

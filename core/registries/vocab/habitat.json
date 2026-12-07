@@ -51,5 +51,15 @@
     "brackish": {"salinity": "brackish"},
     "marine": {"salinity": "marine"}
   },
+  "_water_word": "#55: the water word of an unnamed water body a paper names ('fish ponds', 'the lake'), singular. Sea words are left out: coastal or open sea cannot be told from the word.",
+  "water_word": {
+    "pond": {"water_body": "standing_water"}, "lake": {"water_body": "standing_water"},
+    "river": {"water_body": "river"}, "stream": {"water_body": "river"}, "creek": {"water_body": "river"},
+    "canal": {"water_body": "canal_ditch"}, "ditch": {"water_body": "canal_ditch"}, "drain": {"water_body": "canal_ditch"},
+    "reservoir": {"water_body": "reservoir"},
+    "marsh": {"water_body": "wetland"}, "wetland": {"water_body": "wetland"}, "swamp": {"water_body": "wetland"},
+    "lagoon": {"water_body": "estuary_lagoon"}, "estuary": {"water_body": "estuary_lagoon"},
+    "delta": {"water_body": "estuary_lagoon"}
+  },
   "_empty": ["no habitat details available.", "unknown", ""]
 }

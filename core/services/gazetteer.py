@@ -18,7 +18,7 @@ import json
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from core.registries.vocab import lookup, table
 from core.utils.admin1 import ADMIN1
@@ -221,15 +221,20 @@ _CLAUSE_BREAK = re.compile(
     r"|[;:!?]\s|\b(?:but|whereas|while|however)\b", re.I)
 
 
+def clause_bounds(text: str, start: int, end: int) -> Tuple[int, int]:
+    """Start and end of the clause holding text[start:end]."""
+    clause_start = max((m.end() for m in _CLAUSE_BREAK.finditer(text, 0, start)), default=0)
+    after = _CLAUSE_BREAK.search(text, end)
+    return clause_start, (after.start() if after else len(text))
+
+
 def place_status(text: str, start: int, end: int) -> str:
     """native / introduced / uncertain for the place at text[start:end].
 
     The nearest cue before the place in its clause wins, else the first cue after
     it; no cue in the clause means `uncertain`. "non-native" counts as introduced.
     """
-    clause_start = max((m.end() for m in _CLAUSE_BREAK.finditer(text, 0, start)), default=0)
-    after = _CLAUSE_BREAK.search(text, end)
-    clause_end = after.start() if after else len(text)
+    clause_start, clause_end = clause_bounds(text, start, end)
     cues = [(m.start(), "introduced") for m in _INTRODUCED_CUES.finditer(text, clause_start, clause_end)]
     taken = [(m.start(), m.end()) for m in _INTRODUCED_CUES.finditer(text, clause_start, clause_end)]
     cues += [(m.start(), "native") for m in _NATIVE_CUES.finditer(text, clause_start, clause_end)
