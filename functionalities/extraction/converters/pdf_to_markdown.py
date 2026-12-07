@@ -29,6 +29,7 @@ _OCR_URL = "https://api.mistral.ai/v1/ocr"
 _OCR_MODEL = "mistral-ocr-latest"
 _OCR_TIMEOUT_S = 300
 _IMAGE_REF = re.compile(r"!\[[^\]]*\]\([^)]*\)")  # OCR image placeholders: ![img-0.jpeg](img-0.jpeg)
+_CAPTION_START = re.compile(r"^[*_\s]*(fig\.?|figure|plate|map)\s*\d", re.I)
 
 
 # Recent OCR results, so re-preparing the same PDF (e.g. a later extraction run on
@@ -87,12 +88,32 @@ def _request_ocr(pdf_bytes: bytes) -> Tuple[List[str], List[Dict[str, Any]]]:
         {"page": page_num, "id": img.get("id"),
          "bbox": [img.get("top_left_x"), img.get("top_left_y"),
                   img.get("bottom_right_x"), img.get("bottom_right_y")],
-         "image_base64": img["image_base64"]}
+         "image_base64": img["image_base64"],
+         "caption": _caption(p.get("markdown", ""), img.get("id", "")),
+         # bbox is in OCR page pixels at this dpi; the figure reader needs it to cut a
+         # sharp crop from the PDF (OCR's own crops can be as coarse as 87 dpi, #36).
+         "page_dpi": (p.get("dimensions") or {}).get("dpi")}
         for page_num, p in enumerate(pages, start=1)
         for img in p.get("images") or []
         if img.get("image_base64")
     ]
     return texts, figures
+
+
+def _caption(markdown: str, image_id: str) -> str:
+    """The caption printed with a figure: the first paragraph starting "Fig…"/"Figure…"
+    among the two after its placeholder, else the one just before it. "" when none (#36).
+    Several crops of one multi-panel figure share its caption."""
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", markdown) if b.strip()]
+    at = next((i for i, b in enumerate(blocks) if f"]({image_id})" in b), None)
+    if at is None:
+        return ""
+    for i in (at + 1, at + 2, at - 1):
+        if 0 <= i < len(blocks):
+            text = _IMAGE_REF.sub("", blocks[i]).strip()
+            if _CAPTION_START.match(text):
+                return text
+    return ""
 
 
 def _with_tables(page: Dict[str, Any]) -> str:

@@ -31,6 +31,11 @@
       "model": "mistral-small-latest",
       "temperature": 0.0,
       "description": "Extracts structured citation metadata (authors, year, journal, DOI) from PDF markdown text"
+    },
+    "figure_reader": {
+      "model": "mistral-medium-latest",
+      "temperature": 0.0,
+      "description": "Reads figures (image + caption + target species): type, description and values printed in the figure, as suggestions (#36)"
     }
   }
 }
