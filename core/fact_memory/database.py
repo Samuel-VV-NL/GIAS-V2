@@ -151,7 +151,9 @@ def database_evidence(raw_dir: Path, accepted_name: Optional[str]) -> Tuple[list
                         "method": "direct_mapping", "topic": topic_for(mapping, db, field, item),
                         "tags": [], "value": item, "status": status, "drop_reason": reason,
                     }
-    return list(evidence.values()), list(sources.values())
+    records = list(evidence.values())
+    _merge_same_text(records)
+    return records, list(sources.values())
 
 
 # ── Observations ────────────────────────────────────────────────────────────
@@ -167,8 +169,9 @@ def _year(value) -> Optional[int]:
 
 def _obs(rec: dict, kind: str, slots: dict) -> dict:
     slots = {k: v for k, v in slots.items() if v not in (None, "", [])}
-    return {"obs_id": observation_id([rec["fact_id"]], kind, slots), "kind": kind,
-            "fact_ids": [rec["fact_id"]], "source_id": rec["source_id"],
+    fid = rec.get("same_as") or rec["fact_id"]  # a same_text copy points to the kept fact
+    return {"obs_id": observation_id([fid], kind, slots), "kind": kind,
+            "fact_ids": [fid], "source_id": rec["source_id"],
             "source_type": rec["source_type"], "slots": slots}
 
 
@@ -235,6 +238,14 @@ _GBIF_DESCRIPTIONS = {
     # "Lentic benthic (C12 level 3)": the table is keyed on the name without the code.
     "eunis habitat": lambda r, v: _habitat(r, "EUNIS", "eunis",
                                            _SCHEME_CODE.sub("", str(v.get("description") or ""))),
+    "native range": lambda r, v: _occurrence(r, None, v.get("description"), _status(origin="native")),
+    "Introduced species abundance": lambda r, v: _prefixed_occurrence(r, v),
+    "Introduced species remark": lambda r, v: _prefixed_occurrence(r, v),
+    "Introduced species impact": lambda r, v: _prefixed_impact(r, v),
+    # The date the species entered the EU list of Union concern ("2016-08-03").
+    "entry into force": lambda r, v: [_obs(r, "listing", {
+        "list": v.get("source"), "list_type": "regulatory",
+        "year": _year(str(v.get("description") or "")[:4])})],
 }
 
 
@@ -252,19 +263,69 @@ def _occurrence(rec, country, place, status: dict, **extra):
     """
     slots = {"country": country, "place": place, **status, **extra}
     if not country and place:
-        found = find_places(place)
-        countries = {p["iso2"] for p in found if p["iso2"]}
-        if any(p["ambiguous"] for p in found):
-            # A bare "Georgia" (country or US state?) is left for the judge, not mapped.
-            slots["unmapped"] = "ambiguous name"
-        elif len(countries) == 1:
-            slots["country"] = countries.pop()
-            slots["admin1"] = next((p["admin1"] for p in found if p["admin1"]), None)
-            slots["mapped_by"] = "gazetteer"
-        else:
-            slots["unmapped"] = ("several countries" if countries else
-                                 found[0]["type"].replace("_", " ") if found else "no place found")
+        slots.update(_resolve_place(place))
     return [_obs(rec, "occurrence", slots)]
+
+
+def _resolve_place(place: str) -> dict:
+    """Country slots for a free-text place, by the gazetteer; never guessed (#54)."""
+    found = find_places(place)
+    countries = {p["iso2"] for p in found if p["iso2"]}
+    if any(p["ambiguous"] for p in found):
+        # A bare "Georgia" (country or US state?) is left for the judge, not mapped.
+        return {"unmapped": "ambiguous name"}
+    if len(countries) == 1:
+        return {"country": countries.pop(), "admin1": next((p["admin1"] for p in found if p["admin1"]), None),
+                "mapped_by": "gazetteer"}
+    return {"unmapped": ("several countries" if countries else
+                         found[0]["type"].replace("_", " ") if found else "no place found")}
+
+
+# GBIF checklist texts start with the region they apply to:
+# "in Germany (Nation) : Populations of red swamp crayfish in Europe are ...".
+_IN_PLACE = re.compile(r"^\s*in\s+(?P<place>[^:]+?)\s*:\s*(?P<text>.+)$", re.I | re.S)
+
+
+def _place_and_text(description) -> Tuple[Optional[str], str]:
+    """(region without its "(Nation)"-style label, text) or (None, description)."""
+    m = _IN_PLACE.match(str(description or ""))
+    if not m:
+        return None, str(description or "")
+    return _SCHEME_CODE.sub("", m.group("place")), m.group("text").strip()
+
+
+def _prefixed_occurrence(rec, v) -> List[dict]:
+    """"Introduced species ..." checklist entries: the species is introduced in the region named."""
+    place, _ = _place_and_text(v.get("description"))
+    return _occurrence(rec, None, place, _status(origin="introduced")) if place else []
+
+
+def _prefixed_impact(rec, v) -> List[dict]:
+    place, effect = _place_and_text(v.get("description"))
+    slots = {"effect": effect, "place": place, **(_resolve_place(place) if place else {})}
+    return [_obs(rec, "impact", slots)]
+
+
+def _merge_same_text(evidence: List[dict]) -> None:
+    """One fact per unique GBIF checklist text (#135).
+
+    GBIF sends the same text once per region ("in Germany : Populations ...",
+    "in Austria : Populations ..."). The first stays the fact; the copies are
+    dropped as `same_text` with `same_as`, and still give their region.
+    """
+    first: Dict[Tuple[str, str], str] = {}
+    for rec in evidence:
+        if (rec["db"], rec["field"], rec["status"]) != ("GBIF", "descriptions", "kept") \
+                or not isinstance(rec["value"], dict):
+            continue
+        place, text = _place_and_text(rec["value"].get("description"))
+        if place is None:
+            continue
+        key = (rec["value"].get("type"), text)
+        if key in first:
+            rec.update(status="dropped", drop_reason="same_text", same_as=first[key])
+        else:
+            first[key] = rec["fact_id"]
 
 
 _ITEM_MAPPERS = {
@@ -281,6 +342,11 @@ _ITEM_MAPPERS = {
     ("EASIN", "present_in_countries"): lambda r, v: _occurrence(
         r, country_iso2(v.get("Country")), None, _status(establishment="present")),
     ("EASIN", "cbd_pathways"): _easin_cbd,
+    # Native range: ISO codes, plus region codes ("8B") whose scheme is not identified yet (#133).
+    ("EASIN", "native_range"): lambda r, v: _occurrence(
+        r, country_iso2(v.get("Country")), None, _status(origin="native"),
+        **({} if country_iso2(v.get("Country")) else {"region_code": v.get("Country"),
+                                                       "unmapped": "region code"})),
     ("EASIN", "impact_on_sectors"): lambda r, v: [_obs(r, "impact", {
         "sector": v.get("SectorName"), "negative": v.get("Negative"), "positive": v.get("Positive")})],
     ("WRiMS", "distribution_records"): lambda r, v: _occurrence(
@@ -315,7 +381,7 @@ _LISTING_NAMES = {
 def database_observations(evidence: List[dict]) -> List[dict]:
     observations = []
     for rec in evidence:
-        if rec["status"] != "kept":
+        if rec["status"] != "kept" and rec.get("drop_reason") != "same_text":
             continue
         db, field, value = rec["db"], rec["field"], rec["value"]
         mapper = _ITEM_MAPPERS.get((db, field))
