@@ -6,11 +6,12 @@
 Each function takes the dict `load_memory` returns and gives rows that the
 Shiny views, the PDF report and the evidence package render in their own way.
 Counting rule everywhere: a fact is a kept evidence record of kind content or
-listing, counted once under its primary topic.
+listing, counted once under its primary topic; a paper passage counts once the
+user approved it (#108).
 """
 
 from collections import Counter, defaultdict
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 from core.fact_memory.field_kinds import FACT_KINDS
 
@@ -19,7 +20,17 @@ NOT_CHAPTERS = ("data_metadata", "needs_review")
 
 
 def facts(memory: dict) -> List[dict]:
-    return [e for e in memory["evidence"] if e["status"] == "kept" and e["field_kind"] in FACT_KINDS]
+    return [e for e in memory["evidence"] if e["status"] == "kept" and e["field_kind"] in FACT_KINDS
+            and (e["source_type"] != "literature" or e.get("in_knowledge_base"))]
+
+
+def topic_counts(memory: dict) -> Dict[str, Tuple[int, int]]:
+    """{topic: (facts, sources)}: the numbers the search list and research page show."""
+    n_facts, sources = Counter(), defaultdict(set)
+    for e in facts(memory):
+        n_facts[e["topic"]] += 1
+        sources[e["topic"]].add(e["source_id"])
+    return {t: (n, len(sources[t])) for t, n in n_facts.items()}
 
 
 def source_labels(memory: dict) -> Dict[str, str]:

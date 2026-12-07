@@ -51,6 +51,7 @@ from core.utils.session_context import (
 )
 from functionalities.report_generation.map_renderer import render_distribution_map_png
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
+from core.fact_memory import load_memory, views
 from core.fact_memory.evidence_package import build_package
 from core.monitoring import compute
 from shiny_app import insights, knowledge_base, research, research_service, searches, shell
@@ -378,6 +379,10 @@ def _map_files(universal_id: str, kb_revision: str) -> tuple[str, ...]:
     return tuple(str(p) for p in (folder / f"distribution_map_{e}.png" for e in MAP_EXTENTS) if p.exists())
 
 
+def _topic_counts(universal_id: str) -> dict:
+    return views.topic_counts(load_memory(get_session_cache_base(create=False), universal_id))
+
+
 def _render_map(universal_id: str, kb_revision: str, update) -> dict:
     """Map job: the report's PNG renderer (10–40 s, kaleido), run once per species.
 
@@ -637,6 +642,14 @@ def server(input, output, session):
             "image_url": image_url,
         }
 
+    @reactive.calc
+    async def fact_counts():
+        """{topic: (facts, sources)} from the fact memory (#144); reloads after a merge."""
+        universal_id = selection()[0]
+        req(universal_id)
+        kb_revision()
+        return await asyncio.to_thread(run_in_workspace, workspace_id(), _topic_counts, universal_id)
+
     @reactive.effect
     @reactive.event(input.inspect_topic)
     async def _inspect_topic():
@@ -842,7 +855,7 @@ def server(input, output, session):
     @render.ui
     async def research_topics_ui():
         req(selection()[0])
-        fields = (await kb_data())["fields"]
+        counts = await fact_counts()
         # Before the first draw the input does not exist, and reading it would
         # stop this render silently.
         with reactive.isolate():
@@ -853,7 +866,7 @@ def server(input, output, session):
         state = research_view()
         if not state.get("anchor_topics"):
             state = {**state, "anchor_topics": [k for k in StandardTopicRegistry.get_all_topic_keys() if k != "taxonomic_identity"]}
-        return research.topics_ui(state, fields, list(ticked))
+        return research.topics_ui(state, counts, list(ticked))
 
     @render.ui
     def research_sources_ui():

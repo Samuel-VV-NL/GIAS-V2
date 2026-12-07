@@ -18,7 +18,7 @@ from pathlib import Path
 
 from shiny import ui
 
-from core.cache_layer.categorized_data_helpers import count_topic_stats, load_categorized_data_by_id
+from core.fact_memory import load_memory, views
 from shiny_app.shell import section_title, set_input_js
 
 
@@ -67,9 +67,7 @@ def list_searches(folder: Path, current_uid: str | None, research_state: dict, r
     for manifest_path in (folder / "categorized_data").glob("*/manifest.json"):
         manifest = _read(manifest_path)
         uid = manifest.get("universal_id") or manifest_path.parent.name
-        data = load_categorized_data_by_id(uid, folder / "categorized_data") or {}
-        facts = sum(count_topic_stats(topic)[0] for topic in (data.get("categorized_fields") or {}).values()
-                    if isinstance(topic, dict))
+        facts = views.key_numbers(load_memory(folder, uid))["facts"]
         research = research_state if uid == current_uid else _read(folder / "research_archive" / f"{uid}.json")
         merged = sum(1 for s in (research.get("all_sources") or {}).values() if s.get("merged"))
         rows.append({

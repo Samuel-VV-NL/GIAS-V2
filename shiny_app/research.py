@@ -17,7 +17,6 @@ from typing import Any
 
 from shiny import ui
 
-from core.cache_layer.categorized_data_helpers import count_topic_stats
 from core.registries.topic_registry import StandardTopicRegistry
 from shiny_app import research_service
 from shiny_app.jobs import ACTIVE
@@ -85,7 +84,7 @@ def _badge(label: str, colour: str):
     return ui.span(label, class_=f"badge rounded-pill text-bg-{colour} fw-normal")
 
 
-def topics_ui(research_state: dict, fields: dict, selected: list[str]):
+def topics_ui(research_state: dict, counts: dict, selected: list[str]):
     """1 · Topics: a checkbox per topic still to research, with its
     knowledge-base counts; researched topics are listed but not tickable
     (as in Streamlit; Reset re-runs them). `selected` keeps the user's ticks
@@ -94,15 +93,15 @@ def topics_ui(research_state: dict, fields: dict, selected: list[str]):
     keys = list(research_state.get("anchor_topics", [])) + list(research_state.get("custom_topics", []))
     choices, done = {}, []
     for key in keys:
-        points, sources = count_topic_stats(fields.get(key, {}))
-        counts = f"{points} data points · {sources} sources" if points else "no data yet"
+        points, sources = counts.get(key, (0, 0))
+        label = f"{points} facts · {sources} sources" if points else "no data yet"
         if key in researched:
             done.append(ui.div(ui.strong(topic_label(key)), ui.div("✓ researched — use Find more sources below", class_="gias-muted small"),
                                class_="gias-topic-done"))
         else:
             description = StandardTopicRegistry.get_short_descriptions().get(key)
             choices[key] = ui.TagList(ui.strong(topic_label(key)), " ", shell.help_icon(description) if description else None,
-                                      ui.div(counts, class_="gias-muted small"))
+                                      ui.div(label, class_="gias-muted small"))
     return ui.TagList(
         ui.input_checkbox_group("research_topics", None, choices=choices, selected=[s for s in selected if s in choices], width="100%"),
         ui.div(*done, class_="gias-topic-grid mt-2") if done else None,
