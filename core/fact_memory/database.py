@@ -23,7 +23,7 @@ from core.fact_memory.ids import database_source_id, fact_id, observation_id
 from core.registries.vocab import lookup
 from core.registries.topic_registry import StandardTopicRegistry
 from core.services.gazetteer import country_iso2, find_places, place_code, water_type
-from core.services.place_judge import place_key
+from core.services.place_judge import judgement_key
 
 MAPPING_FILE = (Path(__file__).resolve().parents[2] / "functionalities" / "data_aggregation"
                  / "tools" / "database_field_mapping.json")
@@ -500,7 +500,7 @@ def apply_place_judgements(observations: List[dict], judgements: Dict[str, dict]
         slots = obs["slots"]
         if obs["kind"] != "occurrence" or not slots.get("unmapped") or not slots.get("place"):
             continue
-        answer = judgements.get(place_key(slots["place"])) or {}
+        answer = judgements.get(judgement_key(obs)) or {}
         if answer.get("verdict") != "accepted" or answer["kind"] == "not_a_place":
             continue
         slots.pop("unmapped")
