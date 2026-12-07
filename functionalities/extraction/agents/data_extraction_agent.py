@@ -38,16 +38,6 @@ TOPIC_PROMPT_MAPPING = StandardTopicRegistry.get_prompt_file_mapping()
 # Mapping from context keys to prompt filenames
 CONTEXT_PROMPT_MAPPING = ContextPromptRegistry.get_prompt_file_mapping()
 
-# Sent after the tool results in a feedback round (#118): the model sees what each
-# find_passage call returned and may search again.
-_SEARCH_AGAIN = (
-    "Above are the passages find_passage returned for your calls. For each call whose "
-    "passage does not contain the fact you meant, call find_passage again with the same "
-    "field_name and other distinctive words from the sentence that states it. Also call it "
-    "for facts on this topic you have not asked for yet. If every passage is right and "
-    "nothing is missing, make no calls and reply DONE."
-)
-
 # Observability guard for find_passage tool calls per source-topic. All calls are
 # always processed; exceeding this only logs a warning so a runaway model is visible.
 _MAX_TOOL_CALLS_WARN = 200
@@ -86,8 +76,6 @@ class DataExtractionAgent:
         prompts_directory: Optional[str] = None,
         coverage_check: bool = True,
         bm25_alpha: float | None = None,
-        feedback_rounds: int = 0,
-        index_tables: bool = False,
     ):
         """
         Initialize the data extraction agent.
@@ -103,16 +91,10 @@ class DataExtractionAgent:
             bm25_alpha: Override BM25 weight in hybrid scoring. None → default (0.85).
                         Pass 0.50 for context extraction where fields are terse metadata
                         with zero BM25 token overlap.
-            feedback_rounds: After the first reply, show the model what each
-                        find_passage call returned and let it search again, at most this
-                        many times (#118). 0 = off: the model never sees the results.
-            index_tables: Make each table row a searchable passage (#119).
         """
         self.generator = generator
         self.coverage_check = coverage_check
         self._bm25_alpha = bm25_alpha
-        self.feedback_rounds = feedback_rounds
-        self.index_tables = index_tables
         # Optional callback(label) — set externally before pipeline.run().
         self.progress_callback = None
 
@@ -180,8 +162,7 @@ class DataExtractionAgent:
             self.progress_callback("Extracting data")
         try:
             # Build paragraph index for this document (used by find_passage tool)
-            resolver = ParagraphResolver(markdown_text, bm25_alpha=self._bm25_alpha,
-                                         index_tables=self.index_tables)
+            resolver = ParagraphResolver(markdown_text, bm25_alpha=self._bm25_alpha)
             # Paper summary fields need the model's own short value (#96).
             is_context = ContextPromptRegistry.is_context_key(research_topic)
             find_passage_tool = resolver.make_haystack_tool(require_value=is_context)
@@ -214,17 +195,13 @@ class DataExtractionAgent:
                     "fields_extracted": 0
                 }
 
-            results: list = []
-            extracted_data = self._collect_tool_calls(tool_calls, find_passage_tool, results)
-            if self.feedback_rounds and assistant_msg.tool_calls:
-                self._search_again(messages, assistant_msg, results, find_passage_tool, extracted_data)
+            extracted_data = self._collect_tool_calls(tool_calls, find_passage_tool)
 
             # Coverage check pass: ask the LLM to review what it may have missed.
             # Uses a fresh ParagraphResolver so dedup state from the first pass doesn't
             # prevent the second pass from retrieving already-used paragraphs.
             if self.coverage_check and extracted_data:
-                fresh_resolver = ParagraphResolver(markdown_text, bm25_alpha=self._bm25_alpha,
-                                                   index_tables=self.index_tables)
+                fresh_resolver = ParagraphResolver(markdown_text, bm25_alpha=self._bm25_alpha)
                 fresh_tool = fresh_resolver.make_haystack_tool()
                 coverage_prompt = self._build_coverage_prompt(
                     markdown_text=markdown_text,
@@ -267,33 +244,12 @@ class DataExtractionAgent:
                 "fields_extracted": 0
             }
 
-    def _search_again(self, messages: list, reply: Any, results: list, tool: Any,
-                      extracted_data: Dict[str, Any]) -> None:
-        """Feedback rounds (#118): send each call's result back to the model and run the
-        calls it makes next. A new call for a field replaces the old one only when it
-        found a passage; new fields are added. Stops when the model makes no calls."""
-        for _ in range(self.feedback_rounds):
-            messages = (messages + [reply]
-                        + [ChatMessage.from_tool(raw, origin=tc) for tc, raw in results]
-                        + [ChatMessage.from_user(_SEARCH_AGAIN)])
-            reply = self.generator.run(messages=messages, tools=[tool])["replies"][0]
-            if not reply.tool_calls:
-                return
-            results = []
-            for name, field in self._collect_tool_calls(reply.tool_calls, tool, results).items():
-                if field.get("candidate_source_quote") or name not in extracted_data:
-                    extracted_data[name] = field
-
     def _collect_tool_calls(
         self,
         tool_calls: list,
         find_passage_tool: Any,
-        results: Optional[list] = None,
     ) -> Dict[str, Any]:
-        """Execute a list of find_passage tool calls and return the extracted data dict.
-
-        results, when given, gets (tool_call, raw tool result) for every call, so a
-        feedback round can answer each call the model made (#118)."""
+        """Execute a list of find_passage tool calls and return the extracted data dict."""
         extracted_data: Dict[str, Any] = {}
         # Process every tool call — never silently drop facts. The model's own
         # per-response output budget bounds how many it can emit; the ceiling below
@@ -305,8 +261,6 @@ class DataExtractionAgent:
         for tc in tool_calls:
             args = coerce_tool_args(tc)
             if args is None:
-                if results is not None:
-                    results.append((tc, json.dumps({"found": False, "error": "invalid arguments"})))
                 continue
             field_name = (args.get("field_name") or f"field_{len(extracted_data)}").strip()
             # The model can send null (or a number) for these; one such tool call
@@ -315,8 +269,6 @@ class DataExtractionAgent:
             llm_value = str(args.get("value") or "").strip()
 
             raw = find_passage_tool.invoke(**args)
-            if results is not None:
-                results.append((tc, raw))
             passage = json.loads(raw)
 
             if passage.get("found"):
