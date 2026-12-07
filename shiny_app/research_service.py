@@ -484,10 +484,14 @@ def set_fact_included(state: dict, key: str, topic: str, field: str, included: b
 
 def merge_source_job(store, workspace_state, key: str, universal_id: str, update) -> dict:
     """Job: merge the source's ticked facts into the knowledge base (Streamlit's
-    _run_source_merge). One merge per workspace at a time: it rewrites the
-    species' categorized data."""
+    _run_source_merge). One merge per workspace at a time.
+
+    What the Shiny views show comes from the fact memory, which reads the
+    approval from `merged` and the unticked facts in the research state (#148).
+    The facts are still copied into the categorized data so a Streamlit tab on
+    the same workspace sees them; the AI country normaliser no longer runs here
+    (no Shiny view reads its countries)."""
     from core.cache_layer.categorized_data_helpers import load_categorized_data_by_id, save_categorized_data_by_id
-    from core.services.geo_normalizer import GeoNormalizationService
     from functionalities.extraction.merge_engine import merge_extracted_data_dict
 
     ws = get_session_id()
@@ -513,7 +517,6 @@ def merge_source_job(store, workspace_state, key: str, universal_id: str, update
         if added:
             by_topic[topic] = by_topic.get(topic, 0) + added
     save_categorized_data_by_id(universal_id, categorized)
-    GeoNormalizationService().normalize_distribution(universal_id)
 
     def mark(s: dict) -> None:
         if by_topic:

@@ -17,7 +17,7 @@ import threading
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, List
+from typing import Dict, Iterable, List
 
 from core.cache_layer.raw_data_store import RawDataStore
 from core.cache_layer.workspace_snapshot import DOC_SUBDIR, STATE_FILENAME, load_document
@@ -31,7 +31,7 @@ from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 14
+BUILD_VERSION = 16
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -59,11 +59,14 @@ def _inputs(workspace: Path, uid: str) -> Iterable[Path]:
     yield MAPPING_FILE
 
 
-def _fingerprint(workspace: Path, uid: str, markdown: dict) -> str:
+def _fingerprint(workspace: Path, uid: str, markdown: dict, approvals: dict) -> str:
     """Changes when an input file is added, removed or rewritten, or the paper
-    markdown or the build code changes. The workspace snapshot is rewritten on
-    every navigation, so only the markdown read from it counts, not its mtime."""
+    markdown, the user's paper approvals or the build code change. The workspace
+    snapshot is rewritten on every navigation, so only what is read from it
+    counts, not its mtime."""
     h = hashlib.sha1(f"v{BUILD_VERSION}".encode())
+    h.update(json.dumps({k: {t: sorted(f) for t, f in v.items()} for k, v in approvals.items()},
+                        sort_keys=True).encode())
     for p in sorted(_inputs(workspace, uid)):
         st = p.stat()
         h.update(f"{p}|{st.st_size}|{st.st_mtime_ns}".encode())
@@ -106,6 +109,23 @@ def paper_markdown(workspace: Path) -> dict:
     return out
 
 
+def paper_approvals(workspace: Path) -> Dict[str, Dict[str, set]]:
+    """{source id: {topic: unticked fields}} for each paper the user merged (#148).
+
+    Read from the research state in the workspace snapshot, which both apps
+    write; the fact memory no longer infers approval from the categorized files.
+    Older snapshots saved an unticked set as the string "set()": empty.
+    """
+    path = workspace / STATE_FILENAME
+    if not path.is_file():
+        return {}
+    with open(path, encoding="utf-8") as f:
+        sources = ((json.load(f).get("research_state") or {}).get("all_sources") or {})
+    return {s.get("id", key): {topic: set(v) for topic, v in (s.get("rejected_facts") or {}).items()
+                               if isinstance(v, list)}
+            for key, s in sources.items() if isinstance(s, dict) and s.get("merged")}
+
+
 def latest_runlog(workspace: Path, uid: str) -> List[dict]:
     """Latest line per (name, db): the run log is append-only (#52)."""
     raw = workspace / "raw_api_data"
@@ -129,12 +149,12 @@ def build_memory(workspace: Path, universal_id: str) -> dict:
     """Rebuild both layers from the inputs on disk and write them. Returns the build log."""
     workspace = Path(workspace)
     with _lock(workspace, universal_id):
-        return _build(workspace, universal_id, paper_markdown(workspace))
+        return _build(workspace, universal_id, paper_markdown(workspace), paper_approvals(workspace))
 
 
-def _build(workspace: Path, universal_id: str, markdown: dict) -> dict:
+def _build(workspace: Path, universal_id: str, markdown: dict, approvals: dict) -> dict:
     # Taken before reading: an input written during the build makes the next load rebuild.
-    fingerprint = _fingerprint(workspace, universal_id, markdown)
+    fingerprint = _fingerprint(workspace, universal_id, markdown, approvals)
     resolution = {}
     if _resolution_path(workspace, universal_id).is_file():
         with open(_resolution_path(workspace, universal_id), encoding="utf-8") as f:
@@ -146,7 +166,7 @@ def _build(workspace: Path, universal_id: str, markdown: dict) -> dict:
     n_ai_fallback = apply_ai_fallback(db_evidence, workspace / "categorized_data" / universal_id)
     lit_evidence, lit_sources = literature_evidence(
         workspace / "extracted_data" / universal_id,
-        workspace / "categorized_data" / universal_id,
+        approvals,
         workspace / "research_pdfs",
         markdown)
     evidence = db_evidence + lit_evidence
@@ -200,9 +220,9 @@ def load_memory(workspace: Path, universal_id: str, rebuild: bool = False) -> di
         if (out / "build_log.json").is_file():
             with open(out / "build_log.json", encoding="utf-8") as f:
                 log = json.load(f)
-        markdown = paper_markdown(workspace)
-        if rebuild or not log or log.get("fingerprint") != _fingerprint(workspace, universal_id, markdown):
-            log = _build(workspace, universal_id, markdown)
+        markdown, approvals = paper_markdown(workspace), paper_approvals(workspace)
+        if rebuild or not log or log.get("fingerprint") != _fingerprint(workspace, universal_id, markdown, approvals):
+            log = _build(workspace, universal_id, markdown, approvals)
         with open(out / "sources.json", encoding="utf-8") as f:
             sources = json.load(f)
         evidence = _read_jsonl(out / "evidence.jsonl")
