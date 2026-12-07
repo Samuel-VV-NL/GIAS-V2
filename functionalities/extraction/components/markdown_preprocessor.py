@@ -33,6 +33,7 @@ class MarkdownPreprocessor:
     @component.output_types(
         markdown_text=str,
         source_metadata=Dict[str, Any],
+        original_markdown_text=str,
     )
     def run(
         self,
@@ -40,6 +41,9 @@ class MarkdownPreprocessor:
         source_metadata: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         source_metadata = dict(source_metadata or {})
+        # The text as it came from the source, kept only when it gets translated,
+        # so a fact can be traced back past the translation (#125).
+        original_markdown_text = ""
 
         # Fill missing citation metadata from PDF text (only for manually uploaded
         # sources where API fields like authors/year may be absent).
@@ -55,6 +59,7 @@ class MarkdownPreprocessor:
             lang_name = lang_result["language_name"]
             lang_code = lang_result["language_code"]
             print(f"[Language] Detected {lang_name} (confidence: {lang_result['confidence']:.0%}). Translating...")
+            original_markdown_text = markdown_text
             trans_result = translate_to_english(markdown_text, lang_code)
             source_metadata = {
                 **source_metadata,
@@ -72,4 +77,5 @@ class MarkdownPreprocessor:
         # so both the extraction prompt and the ParagraphResolver see content only.
         markdown_text = strip_noise_sections(markdown_text)
 
-        return {"markdown_text": markdown_text, "source_metadata": source_metadata}
+        return {"markdown_text": markdown_text, "source_metadata": source_metadata,
+                "original_markdown_text": original_markdown_text}

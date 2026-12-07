@@ -5,17 +5,29 @@
 Workspace snapshot format (Streamlit-free), shared by the Streamlit and Shiny apps.
 
 cache/<workspace>/workspace_snapshot.json holds {"routing": {...}, "research_state": {...}}.
-PDF bytes and OCR figure images are offloaded to research_pdfs/ next to it and
-referenced by file name. Moved from frontend/pages/research/research_state_store.py
-so a non-Streamlit UI can read and write the same files.
+PDF bytes and OCR figure images are offloaded to research_pdfs/ next to it, and each
+source's prepared text to documents/ (#125), all referenced by file name. Moved from
+frontend/pages/research/research_state_store.py so a non-Streamlit UI can read and
+write the same files.
 """
 
 import base64
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+from core.utils.json_io import write_text_atomic
 
 STATE_FILENAME = "workspace_snapshot.json"
 PDF_SUBDIR = "research_pdfs"
+DOC_SUBDIR = "documents"
+
+# A document's texts and where each is stored: (key in memory, key holding the
+# file name, file suffix). <id>.md is the canonical text extraction reads and fact
+# offsets point into; <id>.original.md is the pre-translation text, when translated.
+_DOC_TEXTS = (
+    ("markdown_text", "_markdown_file", ".md"),
+    ("original_markdown_text", "_original_markdown_file", ".original.md"),
+)
 
 # Session keys (besides research_state) needed to restore the user's location.
 ROUTING_KEYS = (
@@ -70,9 +82,12 @@ def serialize_research_state(research_state: Dict[str, Any], pdf_dir: Path) -> D
             clean["_uploaded_pdf_file"] = fname
 
         document = source.get("document")
-        if isinstance(document, dict) and document.get("figures"):
-            clean["document"] = {**document, "figures": _offload_figures(
-                document["figures"], pdf_dir / f"{source.get('id', source_key)}_figures")}
+        if isinstance(document, dict):
+            source_id = source.get('id', source_key)
+            if document.get("figures"):
+                document = {**document, "figures": _offload_figures(
+                    document["figures"], pdf_dir / f"{source_id}_figures")}
+            clean["document"] = _offload_texts(document, pdf_dir.parent / DOC_SUBDIR, source_id)
 
         sources_out[source_key] = clean
 
@@ -102,13 +117,72 @@ def _offload_figures(figures: List[Dict[str, Any]], fig_dir: Path) -> List[Dict[
     return out
 
 
+def _offload_texts(document: Dict[str, Any], doc_dir: Path, source_id: str) -> Dict[str, Any]:
+    """Write the document's texts to doc_dir/<id>.md (and <id>.original.md) and keep
+    only the file names, so the snapshot JSON stays small (#125).
+
+    The file holds exactly the text, no header, so character offsets into
+    markdown_text point into the file. Rewritten only when the text changed
+    (a cleared and re-fetched PDF gives a new text under the same id).
+    """
+    out = dict(document)
+    for key, ref, suffix in _DOC_TEXTS:
+        text = out.get(key)
+        if not text:
+            continue
+        path = doc_dir / f"{source_id}{suffix}"
+        if not (path.is_file() and path.read_text(encoding="utf-8") == text):
+            doc_dir.mkdir(parents=True, exist_ok=True)
+            write_text_atomic(path, text)
+        del out[key]
+        out[ref] = path.name
+    return out
+
+
+def load_document(document: Optional[Dict[str, Any]], doc_dir: Path) -> Optional[Dict[str, Any]]:
+    """The source's document with its texts read back from doc_dir, as prepare_document
+    returned it. None when there is no document or its text file is gone, so the
+    caller prepares the source again. Documents saved before #125 hold the text
+    inline and are returned as they are.
+    """
+    if not isinstance(document, dict):
+        return None
+    out = dict(document)
+    for key, ref, _ in _DOC_TEXTS:
+        fname = out.pop(ref, None)
+        if not fname:
+            continue
+        path = doc_dir / fname
+        if path.is_file():
+            out[key] = path.read_text(encoding="utf-8")
+        elif key == "markdown_text":
+            return None
+    return out
+
+
+def remove_document_files(document: Optional[Dict[str, Any]], doc_dir: Path) -> None:
+    """Delete the document's text files (Clear PDF)."""
+    if not isinstance(document, dict):
+        return
+    for _, ref, _ in _DOC_TEXTS:
+        if document.get(ref):
+            (doc_dir / document[ref]).unlink(missing_ok=True)
+
+
 def deserialize_research_state(data: Dict[str, Any], pdf_dir: Path) -> Dict[str, Any]:
-    """Rehydrate a serialized research_state, loading offloaded PDF bytes back
-    into memory as raw bytes so every existing consumer sees the same contract."""
+    """Rehydrate a serialized research_state, loading offloaded PDF bytes and document
+    texts back into memory so every existing consumer sees the same contract."""
+    doc_dir = pdf_dir.parent / DOC_SUBDIR
     for source in data.get("all_sources", {}).values():
         fname = source.pop("_uploaded_pdf_file", None)
         if fname:
             pdf_path = pdf_dir / fname
             if pdf_path.exists():
                 source["uploaded_pdf"] = pdf_path.read_bytes()
+        if "document" in source:
+            document = load_document(source["document"], doc_dir)
+            if document is None:
+                source.pop("document")
+            else:
+                source["document"] = document
     return data
