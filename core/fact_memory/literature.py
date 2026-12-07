@@ -167,7 +167,7 @@ def passage_occurrences(evidence: List[dict]) -> List[dict]:
         for place in find_places(quote):
             slots = {"country": place["iso2"], "admin1": place["admin1"], "place": place["name"],
                      "place_type": place["type"],
-                     "status": place_status(quote, place["start"], place["end"]),
+                     "origin": place_status(quote, place["start"], place["end"]),
                      "span": [place["start"], place["end"]]}
             if place["ambiguous"]:
                 slots["needs_judge"] = True

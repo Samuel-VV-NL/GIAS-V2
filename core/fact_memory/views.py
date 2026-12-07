@@ -112,8 +112,8 @@ def evidence_map(memory: dict) -> List[dict]:
             continue
         side = "database" if o["source_type"] == "database" else "literature"
         by_country[country][side].add(o["source_id"])
-        if slots.get("status") in ("native", "introduced"):
-            by_country[country]["statuses"][slots["status"]] += 1
+        if slots.get("origin") in ("native", "introduced"):
+            by_country[country]["statuses"][slots["origin"]] += 1
     rows = []
     for iso2, c in by_country.items():
         who = ("both" if c["database"] and c["literature"] else

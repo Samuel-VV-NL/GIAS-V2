@@ -87,7 +87,7 @@ class StandardTopicRegistry:
     CATEGORISATION PRIORITY ORDER (when information could fit multiple categories):
     1. Taxonomic Identity - scientific names/classification ONLY
     2. Biological Traits - organism-level biology, morphology, physiology, behaviour ONLY
-    3. Distribution & Status - geographic occurrence, establishment status, formal listings ONLY
+    3. Distribution & Status - geographic occurrence, establishment status, conservation status ONLY
     4. Habitat & Ecology - ecosystem-level habitat conditions and niche ONLY
     5. Species Interactions - named organism-to-organism interactions ONLY
     6. Impacts - population/ecosystem/socioeconomic consequences ONLY
@@ -171,7 +171,7 @@ class StandardTopicRegistry:
                 'Regulatory listing status (EU IAS Regulation, national lists)',
                 'Population trends in native vs invaded range'
             ],
-            strict_criteria='Information about WHERE the organism occurs geographically, WHEN it was detected or established there, and its formal listing or conservation status. MUST include place names, regions, coordinates, dates of detection, or formal status designations.',
+            strict_criteria='Information about WHERE the organism occurs geographically, WHEN it was detected or established there, and its conservation status (e.g. IUCN Red List). MUST include place names, regions, coordinates, dates of detection, or a conservation status. Regulatory listings (EU Regulation 1143/2014, national lists) belong to management_biosecurity.',
             exclusion_rules='Exclude: HOW it arrived (introduction_pathways), WHAT habitat conditions it requires (habitat_ecology), WHAT ecological damage it causes (impacts), HOW to find it (detection_monitoring). Introduction vectors and mechanisms go to introduction_pathways, not here. Only WHERE, WHEN, and formal STATUS belong here.',
             prompt_file='distribution_and_status_prompt.md',
             search_terms=[
@@ -617,7 +617,7 @@ Apply the FIRST category that matches based on priority order.
 PRIORITY ORDER:
 1. Taxonomic Identity - scientific names/classification ONLY
 2. Biological Traits - organism-level biology, morphology, physiology, behaviour ONLY
-3. Distribution & Status - geographic occurrence, establishment status, formal listings ONLY
+3. Distribution & Status - geographic occurrence, establishment status, conservation status ONLY
 4. Habitat & Ecology - ecosystem-level habitat conditions and niche ONLY
 5. Species Interactions - named organism-to-organism interactions ONLY
 6. Impacts - population/ecosystem/socioeconomic consequences ONLY
@@ -629,7 +629,7 @@ EXAMPLES OF CORRECT CATEGORISATION:
 
 "Found in New Zealand since 2015" → Distribution & Status (location + when)
 "IUCN: Least Concern" → Distribution & Status (formal conservation listing)
-"EU IAS Regulation concern species" → Distribution & Status (regulatory listing status)
+"EU IAS Regulation concern species" → Management & Biosecurity (regulatory listing)
 "Has red and white stripes" → Biological Traits (morphology)
 "Grows 2cm per year" → Biological Traits (growth rate)
 "Egg production: 10,000 per female" → Biological Traits (reproductive rate/fecundity)

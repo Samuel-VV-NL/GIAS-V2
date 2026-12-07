@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.fact_memory.field_kinds import FACT_KINDS, field_kind, is_empty
 from core.fact_memory.ids import database_source_id, fact_id, observation_id
+from core.fact_memory.vocab import lookup
 from core.services.gazetteer import country_iso2, find_places
 
 MAPPING_FILE = (Path(__file__).resolve().parents[2] / "functionalities" / "data_aggregation"
@@ -171,16 +172,23 @@ def _obs(rec: dict, kind: str, slots: dict) -> dict:
             "source_type": rec["source_type"], "slots": slots}
 
 
-def _status_word(*values) -> Optional[str]:
-    """NATIVE / INTRODUCED from a database status field, else None (no guessing)."""
-    text = " ".join(str(v) for v in values if v).lower()
-    if not text:
-        return None
-    if "native" in text and "non" not in text:
-        return "native"
-    if any(w in text for w in ("introduced", "non-indigenous", "alien", "invasive")):
-        return "introduced"
-    return None
+def _status(**words) -> dict:
+    """Standard origin / establishment / invasiveness slots from database words.
+
+    Three separate axes (vocab/status.json): "INTRODUCED" says where it comes
+    from, "reported" how settled it is, "of_concern" how harmful. A word the
+    table lacks goes into `unmapped_terms`, never guessed.
+    """
+    slots, unmapped = {}, []
+    for axis, word in words.items():
+        value, miss = lookup("status", axis, word)
+        if value:
+            slots[axis] = value
+        if miss:
+            unmapped.append(f"{axis}: {miss}")
+    if unmapped:
+        slots["unmapped_terms"] = unmapped
+    return slots
 
 
 def _aquanis_intro(rec, v):
@@ -188,7 +196,7 @@ def _aquanis_intro(rec, v):
         "to_country": country_iso2(v.get("RecipientCountry")),
         "to_place": v.get("RecipientRegionFull"), "to_sea": v.get("RecipientSEA"),
         "year_from": _year(v.get("DateFrom")), "year_to": _year(v.get("DateTo")),
-        "status": v.get("Status"),
+        **_status(origin=v.get("Status")),
     })]
     for p in v.get("PathwaysVectorsEASIN") or []:
         for sub in p.get("Subcategory") or [None]:
@@ -204,9 +212,12 @@ def _easin_cbd(rec, v):
                                   "uncertainty": v.get("Uncertainty")})]
 
 
-def _occurrence(rec, country, place, status, **extra):
-    """An occurrence; a free-text locality without a country goes through the gazetteer (#54)."""
-    slots = {"country": country, "place": place, "status": status, **extra}
+def _occurrence(rec, country, place, status: dict, **extra):
+    """An occurrence; a free-text locality without a country goes through the gazetteer (#54).
+
+    `status` holds the standard origin / establishment / invasiveness slots (`_status`).
+    """
+    slots = {"country": country, "place": place, **status, **extra}
     if not country and place:
         found = find_places(place)
         countries = {p["iso2"] for p in found if p["iso2"]}
@@ -229,24 +240,27 @@ _ITEM_MAPPERS = {
         "to_country": country_iso2(v.get("Country")), "year_from": _year(v.get("Year")),
         "reference": v.get("Ref")})],
     ("EASIN", "present_in_countries"): lambda r, v: _occurrence(
-        r, country_iso2(v.get("Country")), None, "present"),
+        r, country_iso2(v.get("Country")), None, _status(establishment="present")),
     ("EASIN", "cbd_pathways"): _easin_cbd,
     ("EASIN", "impact_on_sectors"): lambda r, v: [_obs(r, "impact", {
         "sector": v.get("SectorName"), "negative": v.get("Negative"), "positive": v.get("Positive")})],
     ("WRiMS", "distribution_records"): lambda r, v: _occurrence(
         r, country_iso2(v.get("higher_geography")), v.get("locality"),
-        _status_word(v.get("establishment_means")) or "present",
-        establishment=v.get("establishment_status"), mrgid=v.get("location_id")),
+        _status(origin=v.get("establishment_means"), establishment=v.get("establishment_status"),
+                invasiveness=v.get("invasiveness")),
+        mrgid=v.get("location_id")),
     ("GBIF", "distribution_records"): lambda r, v: _occurrence(
         r, country_iso2(v.get("countryCode")) or country_iso2(v.get("country")), v.get("locality"),
-        _status_word(v.get("establishment_means")) or "present",
-        establishment=v.get("establishment_status")),
+        _status(origin=v.get("establishment_means"), establishment=v.get("establishment_status"))),
     ("IUCN", "countries"): lambda r, v: _occurrence(
         r, country_iso2(v.get("code") or v.get("country") if isinstance(v, dict) else v), None,
-        _status_word(v.get("origin") if isinstance(v, dict) else None) or "present"),
+        _status(origin=v.get("origin") if isinstance(v, dict) else None)),
 }
 
-# Listing flags: the database's own list name, value as sent.
+# Listing flags: the database's own list name, value as sent. All EASIN flags are
+# regulatory lists (EU Reg. 1143/2014, Member State lists); IUCN is conservation
+# status. The type decides the chapter (#136): regulatory -> management,
+# conservation -> distribution, each also shown in the other's view.
 _LISTING_NAMES = {
     "is_eu_concern": "EU list of Union concern (Reg. 1143/2014)",
     "is_ms_concern": "Member State concern",
@@ -269,10 +283,10 @@ def database_observations(evidence: List[dict]) -> List[dict]:
             if isinstance(value, dict) or (db, field) == ("IUCN", "countries"):
                 observations.extend(mapper(rec, value))
         elif field == "conservation_status" and isinstance(value, dict):
-            observations.append(_obs(rec, "listing", {"list": "IUCN Red List",
+            observations.append(_obs(rec, "listing", {"list": "IUCN Red List", "list_type": "conservation",
                                                       "value": value.get("iucn_category"),
                                                       "year": _year(value.get("assessment_date"))}))
         elif rec["field_kind"] == "listing":
             observations.append(_obs(rec, "listing", {"list": _LISTING_NAMES.get(field, field),
-                                                      "value": value}))
+                                                      "list_type": "regulatory", "value": value}))
     return observations

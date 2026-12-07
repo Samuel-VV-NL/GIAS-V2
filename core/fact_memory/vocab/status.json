@@ -1,0 +1,31 @@
+{
+  "_about": "Database status words -> GIAS standard values, on three separate axes (#53). Keys are matched case-insensitively. Written once for all species; a word not listed is kept as unmapped, never guessed.",
+  "origin": {
+    "native": "native",
+    "introduced": "introduced",
+    "naturalised": "introduced",
+    "invasive": "introduced",
+    "managed": "introduced",
+    "non-indigenous species": "introduced",
+    "cryptogenic": "uncertain",
+    "uncertain": "uncertain"
+  },
+  "establishment": {
+    "established": "established",
+    "naturalised": "established",
+    "present": "present",
+    "reported": "present",
+    "common": "present",
+    "rare": "present",
+    "doubtful": "doubtful",
+    "absent": "absent",
+    "excluded": "absent"
+  },
+  "invasiveness": {
+    "invasive": "invasive",
+    "of_concern": "of_concern",
+    "not_invasive": "not_invasive",
+    "uncertain": "uncertain"
+  },
+  "_empty": ["not_specified", "unknown", ""]
+}
