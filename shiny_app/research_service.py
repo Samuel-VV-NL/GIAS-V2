@@ -254,12 +254,13 @@ def clear_pdf(state: dict, key: str, workspace_folder: Path) -> None:
 
 
 def fetch_pdf_job(store, key: str, update) -> str:
-    """Job: download the source's PDF (pdf_url, then url)."""
+    """Job: download the source's PDF (pdf_url, then OpenAlex links for its DOI, then url)."""
     from functionalities.source_finding.pdf_fetcher import fetch_pdf_for_source
     ws = get_session_id()
     source = store.get(ws)["all_sources"][key]
     update(stage="Fetching PDF…")
-    pdf_bytes, status, error = fetch_pdf_for_source(pdf_url=source.get("pdf_url"), url=source.get("url"))
+    pdf_bytes, status, error = fetch_pdf_for_source(pdf_url=source.get("pdf_url"), url=source.get("url"),
+                                                    doi=source.get("doi"))
     if status != "done":
         raise RuntimeError(error or f"PDF not available ({status})")
     update(stage="Saving PDF…")
