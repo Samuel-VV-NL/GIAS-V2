@@ -15,6 +15,11 @@
       "model": "mistral-medium-latest",
       "temperature": 0.3,
       "description": "Suggests relevant research topics for a species query"
+    },
+    "place_judge": {
+      "model": "mistral-small-latest",
+      "temperature": 0,
+      "description": "Judges place names code cannot settle (#54): kind, ISO-2 country, water type; closed answers only"
     }
   }
 }

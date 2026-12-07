@@ -23,6 +23,7 @@ from core.fact_memory.ids import database_source_id, fact_id, observation_id
 from core.registries.vocab import lookup
 from core.registries.topic_registry import StandardTopicRegistry
 from core.services.gazetteer import country_iso2, find_places, place_code, water_type
+from core.services.place_judge import place_key
 
 MAPPING_FILE = (Path(__file__).resolve().parents[2] / "functionalities" / "data_aggregation"
                  / "tools" / "database_field_mapping.json")
@@ -485,3 +486,33 @@ def database_observations(evidence: List[dict]) -> List[dict]:
             observations.append(_obs(rec, "listing", {"list": _LISTING_NAMES.get(field, field),
                                                       "list_type": "regulatory", "value": value}))
     return observations
+
+
+def apply_place_judgements(observations: List[dict], judgements: Dict[str, dict]) -> int:
+    """Place the occurrences code left unmapped, from the saved judge answers (#54).
+
+    Only accepted answers are used (closed choices, checked by code); the
+    occurrence keeps its place text and gets `mapped_by: ai_judge` plus the
+    judged kind, so every AI-made placement is visible. Returns how many.
+    """
+    n = 0
+    for obs in observations:
+        slots = obs["slots"]
+        if obs["kind"] != "occurrence" or not slots.get("unmapped") or not slots.get("place"):
+            continue
+        answer = judgements.get(place_key(slots["place"])) or {}
+        if answer.get("verdict") != "accepted" or answer["kind"] == "not_a_place":
+            continue
+        slots.pop("unmapped")
+        if answer["country"]:
+            slots["country"] = answer["country"]
+        if answer["kind"] == "water_body":
+            slots["water_system"] = slots["place"]
+            if answer["water_type"]:
+                slots["water_type"] = answer["water_type"]
+        elif not answer["country"]:
+            slots["region"], slots["region_type"] = slots["place"], answer["kind"]
+        slots.update(mapped_by="ai_judge", judge_kind=answer["kind"])
+        obs["obs_id"] = observation_id(obs["fact_ids"], obs["kind"], slots)
+        n += 1
+    return n

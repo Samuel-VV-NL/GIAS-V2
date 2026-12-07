@@ -320,6 +320,9 @@ class JSONCategorizationService:
             # Run geo-normalization on free-text distribution fields
             from core.services.geo_normalizer import GeoNormalizationService
             GeoNormalizationService().normalize_distribution(universal_id)
+            # Places code cannot settle: one small judge call, answers saved for the fact memory (#54)
+            from core.services.place_judge import judge_unsettled_places
+            judge_unsettled_places(self.cache_manager.cache_base, universal_id)
 
             # Return path to species folder for consistency
             species_folder = categorized_dir / universal_id.replace('/', '_')

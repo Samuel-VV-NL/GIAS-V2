@@ -21,8 +21,9 @@ from typing import Iterable, List
 
 from core.cache_layer.raw_data_store import RawDataStore
 from core.cache_layer.workspace_snapshot import DOC_SUBDIR, STATE_FILENAME, load_document
-from core.fact_memory.database import (MAPPING_FILE, apply_ai_fallback, database_evidence,
-                                       database_observations)
+from core.fact_memory.database import (MAPPING_FILE, apply_ai_fallback, apply_place_judgements,
+                                       database_evidence, database_observations)
+from core.services.place_judge import judgements_path, load_judgements
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.literature import literature_evidence, passage_occurrences
 from core.fact_memory.tags import apply_entity_tags, apply_tags
@@ -30,7 +31,7 @@ from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 12
+BUILD_VERSION = 13
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -53,6 +54,8 @@ def _inputs(workspace: Path, uid: str) -> Iterable[Path]:
     resolution = _resolution_path(workspace, uid)
     if resolution.is_file():
         yield resolution
+    if judgements_path(workspace, uid).is_file():
+        yield judgements_path(workspace, uid)
     yield MAPPING_FILE
 
 
@@ -142,6 +145,7 @@ def _build(workspace: Path, universal_id: str, markdown: dict) -> dict:
         markdown)
     evidence = db_evidence + lit_evidence
     observations = database_observations(db_evidence) + passage_occurrences(lit_evidence)
+    n_judged = apply_place_judgements(observations, load_judgements(workspace, universal_id))
     apply_tags(evidence, observations)
     apply_entity_tags(evidence, observations)
 
@@ -162,6 +166,8 @@ def _build(workspace: Path, universal_id: str, markdown: dict) -> dict:
         "observations_by_kind": dict(Counter(o["kind"] for o in observations)),
         # Facts whose topic came from the categoriser's AI fallback: fields the table should learn.
         "ai_fallback": n_ai_fallback,
+        # Occurrences placed by the place judge's saved answers (#54).
+        "places_judged": n_judged,
         "fingerprint": fingerprint,
     }
     out = memory_dir(workspace, universal_id)
