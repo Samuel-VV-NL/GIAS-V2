@@ -20,6 +20,11 @@
       "model": "mistral-small-latest",
       "temperature": 0,
       "description": "Judges place names code cannot settle (#54): kind, ISO-2 country, water type; closed answers only"
+    },
+    "passage_tagger": {
+      "model": "mistral-medium-latest",
+      "temperature": 0,
+      "description": "Marks places, water bodies, years with role, measurements and pathways in kept paper passages (#55); copies text only, code checks every mark. Medium: small skipped 8 of 20 passages in the 2026-12-07 test"
     }
   }
 }
