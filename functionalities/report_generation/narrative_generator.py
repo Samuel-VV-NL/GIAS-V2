@@ -403,7 +403,7 @@ Rules:
 - Multiple sources for one fact: combine as [1,2] not [1][2].
 - If a source in the JSON is NOT listed above, cite it by name: (SourceName).
 - Do NOT assign new numbers to any source.
-- **CRITICAL:** If a source name is `AI-normalization`, `Unknown`, or `Research Source`, do NOT cite it at all — omit the citation entirely for that fact. These are internal processing labels, not real sources.
+- **CRITICAL:** If a source name is `AI-normalization`, `Country status (all sources)`, `Unknown`, or `Research Source`, do NOT cite it at all — omit the citation entirely for that fact. These are internal processing labels, not real sources.
 
 """
 

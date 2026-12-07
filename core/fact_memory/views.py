@@ -10,6 +10,7 @@ listing, counted once under its primary topic; a paper passage counts once the
 user approved it (#108).
 """
 
+import re
 from collections import Counter, defaultdict
 from typing import Dict, List, Tuple
 
@@ -37,10 +38,22 @@ def topic_fields(memory: dict, topic: str, tagged: bool = False, also_fields: tu
     chosen = [e for e in facts(memory) if (topic in e["tags"] if tagged else e["topic"] == topic)]
     chosen += [e for e in memory["evidence"] if not tagged and e["field"] in also_fields and e["status"] == "kept"]
     out: Dict[str, List[dict]] = defaultdict(list)
+    lists: Dict[tuple, dict] = {}
     for e in chosen:
-        out[e["field"]].append({"value": e["value"], "source": labels.get(e["source_id"], e["source_id"]),
-                                "fact_id": e["fact_id"], "source_type": e["source_type"], "topic": e["topic"],
-                                "is_research_data": e["source_type"] == "literature"})
+        # A database list is kept one record per item ("…/present_in_countries/3");
+        # the views read one entry per source holding the whole list, as before.
+        item = _LIST_ITEM.match(e["locator"] or "") if e["source_type"] == "database" else None
+        key = (e["field"], e["source_id"], item.group(1)) if item else None
+        if key in lists:
+            lists[key]["value"].append(e["value"])
+            lists[key]["fact_ids"].append(e["fact_id"])
+            continue
+        entry = {"value": [e["value"]] if item else e["value"], "source": labels.get(e["source_id"], e["source_id"]),
+                 "fact_ids": [e["fact_id"]], "source_type": e["source_type"], "topic": e["topic"],
+                 "is_research_data": e["source_type"] == "literature"}
+        if key:
+            lists[key] = entry
+        out[e["field"]].append(entry)
     return dict(out)
 
 
@@ -128,6 +141,8 @@ def synonym_grid(memory: dict) -> dict:
         rows.append({"name": name, "cells": cells})
     return {"databases": dbs, "rows": rows, "logged": bool(memory["runlog"])}
 
+
+_LIST_ITEM = re.compile(r"^(.*)/(\d+)$")  # JSON pointer of one list item
 
 # Map statuses, highest first; a source's origin word maps onto them as it is.
 STATUS_PRIORITY = {"NATIVE": 3, "INTRODUCED": 2, "UNCERTAIN": 1}

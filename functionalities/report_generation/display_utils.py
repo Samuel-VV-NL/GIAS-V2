@@ -16,8 +16,13 @@ from typing import Any, Dict
 
 
 # Internal processing labels: never shown or cited as sources in the report (#53).
+# Source of the per-country status the report loader adds from the fact memory
+# (#111): a summary of every source, not a source of its own, so never cited.
+COUNTRY_STATUS_LABEL = 'Country status (all sources)'
+
 INTERNAL_SOURCE_LABELS = frozenset({
     'AI-normalization', 'AI-normalization (research)', 'Unknown', 'Research Source',
+    COUNTRY_STATUS_LABEL,
 })
 
 

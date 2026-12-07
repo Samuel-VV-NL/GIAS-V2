@@ -272,7 +272,8 @@ class ReportDataBuilder:
         dist = cleaned_data.get('distribution_and_status', {})
         paths = cleaned_data.get('introduction_pathways', {})
 
-        intro = self._record_count(dist.get('introduction_records'))
+        # The fact memory files AquaNIS introduction records under pathways (#53).
+        intro = self._record_count(dist.get('introduction_records') or paths.get('introduction_records'))
         regions = self._record_count(dist.get('source_regions'))
         occurrences = self._record_count(dist.get('occurrence_sample'))
         pathways = sum(

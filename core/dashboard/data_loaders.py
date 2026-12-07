@@ -195,8 +195,8 @@ def merge_multi_source_list(field_data, key_fn=None):
     projection used by the dashboard.
 
     Args:
-        field_data: List of source entries, each a dict with a list 'value'
-                    (or one item of it), or a single legacy entry.
+        field_data: List of source entries, each a dict with a list 'value',
+                    or a single legacy entry.
         key_fn: Optional fn(item) -> hashable dedup key. Defaults to a
                 case-insensitive string key. First-seen item (original casing
                 and order) wins on duplicates.
@@ -214,9 +214,9 @@ def merge_multi_source_list(field_data, key_fn=None):
     seen = set()
     for entry in field_data:
         value = entry.get('value') if isinstance(entry, dict) else entry
-        # The fact memory stores one record per list item (#145): a single item counts too.
-        items = value if isinstance(value, list) else [] if value in (None, '') else [value]
-        for item in items:
+        if not isinstance(value, list):
+            continue
+        for item in value:
             try:
                 key = key_fn(item)
             except (TypeError, AttributeError, KeyError):
