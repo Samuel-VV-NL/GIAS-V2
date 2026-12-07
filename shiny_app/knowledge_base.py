@@ -17,11 +17,6 @@ from pathlib import Path
 
 from shiny import ui
 
-from core.cache_layer.categorized_data_helpers import (
-    MAP_HELPER_FIELDS,
-    count_topic_stats,
-    get_all_values_with_sources,
-)
 from core.dashboard.dashboard_tools import get_all_database_links_with_species
 from core.dashboard.overview_metrics import compute_overview_metrics
 from core.registries.topic_registry import StandardTopicRegistry
@@ -264,31 +259,45 @@ def topic_keys(categorized_fields: dict, custom_topics: list[str]) -> list[str]:
     return registry + extra + [t for t in custom_topics if t not in registry and t not in extra]
 
 
-def topic_card(key: str, topic_data: dict):
+def topic_card(key: str, counts: tuple, n_tagged: int = 0):
     """A stat tile: the whole tile opens the topic's records; facts in large
-    type, sources below, the topic description as a hover tip."""
-    points, sources = count_topic_stats(topic_data)
+    type (each fact counted once, under its own topic), sources below, plus
+    how many facts from other topics this chapter also shows (#58)."""
+    points, sources = counts
     description = StandardTopicRegistry.get_short_descriptions().get(key)
     tile = ui.tags.button(
         ui.div(topic_label(key), class_="gias-tile-label"),
         ui.div(str(points) if points else "—", ui.span(" facts" if points else "", class_="gias-tile-unit"), class_="gias-tile-value"),
         ui.div(f"{sources} source{'s' if sources != 1 else ''}" if points else "No data yet. Run Deep research.", class_="gias-tile-meta"),
+        ui.div(f"+{n_tagged} from other topics", class_="gias-tile-meta") if n_tagged else None,
         type="button", class_="gias-topic-tile" + ("" if points else " is-empty"),
         onclick=set_input_js("inspect_topic", key), aria_label=f"Open {topic_label(key)} records",
     )
     return ui.tooltip(tile, description, placement="top") if description else tile
 
 
-def topic_modal(key: str, topic_data: dict):
-    fields = [(name, values) for name, values in topic_data.items() if values and name not in MAP_HELPER_FIELDS]
-    body = [ui.p("Raw collected records — quick overview only. The Report page structures, deduplicates and cites this data.")]
-    if not fields:
+def topic_modal(key: str, topic_data: dict, tagged: dict | None = None):
+    """The topic's facts by field, then the facts filed under other topics that
+    this chapter also shows (a country named in a pathways passage, #58)."""
+    body = [ui.p("Collected facts — quick overview only. The Report page structures and cites this data.")]
+    if not topic_data and not tagged:
         body.append(ui.p("No data collected for this topic yet. Run deep research to fill it."))
-    for name, values in fields:
-        body.append(ui.h5(humanize_field_name(name)))
-        body.append(ui.tags.ul(*[ui.tags.li(value_text(e["value"]), ui.span(f" — {e['source']}", class_="text-muted"))
-                                 for e in get_all_values_with_sources(values)]))
+    body += _field_lists(topic_data)
+    if tagged:
+        body.append(ui.h4("Also relevant here", class_="mt-4"))
+        body.append(ui.p("Facts filed under another topic that also say something about this one.", class_="gias-muted small"))
+        body += _field_lists(tagged, show_topic=True)
     return ui.modal(*body, title=topic_label(key), size="xl", easy_close=True)
+
+
+def _field_lists(topic_data: dict, show_topic: bool = False) -> list:
+    out = []
+    for name, values in topic_data.items():
+        out.append(ui.h5(humanize_field_name(name)))
+        out.append(ui.tags.ul(*[ui.tags.li(value_text(e["value"]), ui.span(
+            f" — {e['source']}" + (f" · {topic_label(e['topic'])}" if show_topic else ""), class_="text-muted"))
+            for e in values]))
+    return out
 
 
 # ── Sources and CABI ────────────────────────────────────────────────────────

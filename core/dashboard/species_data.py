@@ -20,8 +20,13 @@ from core.dashboard.data_loaders import (
 from core.utils.cache_manager import get_cache_manager
 
 
-def get_taxonomic_data(species_name: str, universal_id: Optional[str] = None) -> Dict[str, Any]:
-    """Get complete structured taxonomic data from AI-categorized JSON with multi-source support."""
+def get_taxonomic_data(species_name: str, universal_id: Optional[str] = None,
+                       tax_identity: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Get complete structured taxonomic data with multi-source support.
+
+    `tax_identity` is the topic's {field: [entries]}; when not given it is read
+    from the AI-categorized JSON (Streamlit). Shiny passes it from the fact memory (#145).
+    """
     default_data = {
         "species_name": species_name,
         "kingdom": "Unknown",
@@ -45,7 +50,8 @@ def get_taxonomic_data(species_name: str, universal_id: Optional[str] = None) ->
     }
 
     data = default_data.copy()
-    tax_identity = get_category_data(species_name, 'taxonomic_identity', universal_id=universal_id)
+    if tax_identity is None:
+        tax_identity = get_category_data(species_name, 'taxonomic_identity', universal_id=universal_id)
 
     if not tax_identity:
         data["error"] = f"Species '{species_name}' not found in categorized cache"

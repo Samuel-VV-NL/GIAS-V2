@@ -34,13 +34,9 @@ from core.accounts import open_workspace
 from core.cache_layer.cache_cleanup import delete_source_cache, start_session_gc
 from core.cache_layer.workspace_snapshot import PDF_SUBDIR, serialize_research_state
 from core.cache_layer.workspace_snapshot import STATE_FILENAME as SNAPSHOT_FILENAME
-from core.cache_layer.categorized_data_helpers import (
-    count_topic_stats,
-    load_categorized_data_by_id,
-)
 from core.dashboard.image_fetchers import get_species_image_url
 from core.dashboard.overview_metrics import compute_overview_metrics
-from core.dashboard.species_data import get_management_data, get_taxonomic_data
+from core.dashboard.species_data import get_taxonomic_data
 from core.registries.topic_registry import StandardTopicRegistry
 from core.utils.session_context import (
     CLIENT_TOKEN_RE,
@@ -379,8 +375,29 @@ def _map_files(universal_id: str, kb_revision: str) -> tuple[str, ...]:
     return tuple(str(p) for p in (folder / f"distribution_map_{e}.png" for e in MAP_EXTENTS) if p.exists())
 
 
-def _topic_counts(universal_id: str) -> dict:
-    return views.topic_counts(load_memory(get_session_cache_base(create=False), universal_id))
+def _kb_memory_data(species_name: str, universal_id: str) -> dict:
+    """The Knowledge base's data from the fact memory (#145).
+
+    `fields`: each topic's own facts as {field: [entry]} (the shape the views
+    already draw); `tagged`: facts filed under another topic that a chapter
+    also shows (#58); `counts`: {topic: (facts, sources)}; `sources`: databases
+    with data. The identity card also gets the authority and name records.
+    """
+    memory = load_memory(get_session_cache_base(create=False), universal_id)
+    topics = {e["topic"] for e in views.facts(memory)} | {t for e in views.facts(memory) for t in e["tags"]}
+    fields = {t: views.topic_fields(memory, t) for t in topics}
+    fields["taxonomic_identity"] = views.topic_fields(memory, "taxonomic_identity",
+                                                      also_fields=("authority", "authorship", "species_name"))
+    return {
+        "fields": {t: f for t, f in fields.items() if f},
+        "tagged": {t: f for t in topics if (f := views.topic_fields(memory, t, tagged=True))},
+        "counts": views.topic_counts(memory),
+        "sources": sorted({s["db"] for s in memory["sources"] if s["source_type"] == "database"}),
+        "tax_data": get_taxonomic_data(species_name, universal_id, tax_identity=fields["taxonomic_identity"]),
+        # EASIN's EU IAS Regulation flag, as the database sent it.
+        "eu_concern": any(e["field"] == "is_eu_concern" and e["value"] is True and e["status"] == "kept"
+                          for e in memory["evidence"]),
+    }
 
 
 def _render_map(universal_id: str, kb_revision: str, update) -> dict:
@@ -630,32 +647,23 @@ def server(input, output, session):
         ws = workspace_id()
         # Disk and network reads run in a thread so other sessions on this
         # event loop are not blocked; run_in_workspace scopes the cache paths.
-        data, tax_data, image_url = await asyncio.gather(
-            asyncio.to_thread(run_in_workspace, ws, load_categorized_data_by_id, universal_id),
-            asyncio.to_thread(run_in_workspace, ws, get_taxonomic_data, species_name, universal_id),
+        data, image_url = await asyncio.gather(
+            asyncio.to_thread(run_in_workspace, ws, _kb_memory_data, species_name, universal_id),
             asyncio.to_thread(run_in_workspace, ws, get_species_image_url, species_name, universal_id),
         )
-        return {
-            "fields": (data or {}).get("categorized_fields", {}),
-            "sources": (data or {}).get("sources", []),
-            "tax_data": tax_data,
-            "image_url": image_url,
-        }
+        return {**data, "image_url": image_url}
 
     @reactive.calc
     async def fact_counts():
         """{topic: (facts, sources)} from the fact memory (#144); reloads after a merge."""
-        universal_id = selection()[0]
-        req(universal_id)
-        kb_revision()
-        return await asyncio.to_thread(run_in_workspace, workspace_id(), _topic_counts, universal_id)
+        return (await kb_data())["counts"]
 
     @reactive.effect
     @reactive.event(input.inspect_topic)
     async def _inspect_topic():
         key = input.inspect_topic()
         data = await kb_data()
-        ui.modal_show(knowledge_base.topic_modal(key, data["fields"].get(key, {})))
+        ui.modal_show(knowledge_base.topic_modal(key, data["fields"].get(key, {}), data["tagged"].get(key, {})))
 
     # (status, error, png paths) of the selected species' map. Deduped like
     # `selection`, so search progress does not re-send the images.
@@ -806,15 +814,11 @@ def server(input, output, session):
         """Silhouette and EU flag for the context bar (network/disk: in a thread)."""
         universal_id, species_name, _ = selection()
         req(universal_id)
-        ws = workspace_id()
-        silhouette, management = await asyncio.gather(
-            asyncio.to_thread(fetch_silhouette, species_name),
-            asyncio.to_thread(run_in_workspace, ws, get_management_data, species_name, universal_id),
-        )
+        silhouette, data = await asyncio.gather(asyncio.to_thread(fetch_silhouette, species_name), kb_data())
         src = None
         if silhouette:
             src = "data:image/png;base64," + base64.b64encode(Path(silhouette["path"]).read_bytes()).decode()
-        return {"silhouette": src, "eu_concern": bool(management.get("is_eu_concern"))}
+        return {"silhouette": src, "eu_concern": data["eu_concern"]}
 
     # ── Deep research (slice 1: read-only) ──────────────────────────────────
 
@@ -1283,14 +1287,13 @@ def server(input, output, session):
         universal_id = selection()[0]
         if not universal_id:
             return ui.p("No species loaded yet. Start by searching for a species.")
-        fields = (await kb_data())["fields"]
+        data = await kb_data()
+        fields = data["fields"]
         choices = {}
         deltas = (research_view().get("report_merge_deltas") or {}).get("by_topic", {})
         for key in knowledge_base.topic_keys(fields, research_view().get("custom_topics", [])):
-            data = fields.get(key, {})
-            points, sources = count_topic_stats(data)
-            research_n = sum(1 for vals in data.values() if isinstance(vals, list)
-                             for e in vals if isinstance(e, dict) and e.get("is_research_data"))
+            points, sources = data["counts"].get(key, (0, 0))
+            research_n = sum(1 for vals in fields.get(key, {}).values() for e in vals if e["is_research_data"])
             counts = f"{points} facts · {sources} src" + (f" · {research_n} deep research" if research_n else "") if points else "no data yet"
             choices[key] = ui.TagList(
                 ui.strong(research_service.topic_label(key)),
@@ -1396,7 +1399,7 @@ def server(input, output, session):
         data = await kb_data()
         fields = data["fields"]
         if not fields:
-            return ui.p("Could not load categorized data for this species.")
+            return ui.p("Could not load the facts for this species.")
         ext = await kb_extras()
         custom = research_view().get("custom_topics", [])
         return ui.div(
@@ -1417,7 +1420,9 @@ def server(input, output, session):
                 "Topic details",
                 ui.span(f"including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,
             ),
-            ui.div(*[knowledge_base.topic_card(key, fields.get(key, {})) for key in knowledge_base.topic_keys(fields, custom)],
+            ui.div(*[knowledge_base.topic_card(key, data["counts"].get(key, (0, 0)),
+                                               sum(map(len, data["tagged"].get(key, {}).values())))
+                     for key in knowledge_base.topic_keys(fields, custom)],
                    class_="gias-topic-wrap"),
             ui.div(knowledge_base.sources_ui(ext, ui.output_ui("kb_cabi_card")), class_="mt-4"),
             ui.output_ui("kb_insights", class_="mt-4"),

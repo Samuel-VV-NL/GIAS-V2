@@ -24,6 +24,26 @@ def facts(memory: dict) -> List[dict]:
             and (e["source_type"] != "literature" or e.get("in_knowledge_base"))]
 
 
+def topic_fields(memory: dict, topic: str, tagged: bool = False, also_fields: tuple = ()) -> Dict[str, List[dict]]:
+    """One chapter's facts as {field: [entry]}, entries shaped like the old
+    categorized ones ({value, source, ...}) so the Knowledge base views keep working (#145).
+
+    `tagged=True` gives the facts filed under another topic that this chapter's
+    view also shows (#58); `also_fields` adds kept records of those fields
+    whatever their kind (the identity card shows the authority, a housekeeping field).
+    """
+    labels = {s["source_id"]: (s.get("db") if s["source_type"] == "database" else None) or s.get("label")
+              or s["source_id"] for s in memory["sources"]}
+    chosen = [e for e in facts(memory) if (topic in e["tags"] if tagged else e["topic"] == topic)]
+    chosen += [e for e in memory["evidence"] if not tagged and e["field"] in also_fields and e["status"] == "kept"]
+    out: Dict[str, List[dict]] = defaultdict(list)
+    for e in chosen:
+        out[e["field"]].append({"value": e["value"], "source": labels.get(e["source_id"], e["source_id"]),
+                                "fact_id": e["fact_id"], "source_type": e["source_type"], "topic": e["topic"],
+                                "is_research_data": e["source_type"] == "literature"})
+    return dict(out)
+
+
 def topic_counts(memory: dict) -> Dict[str, Tuple[int, int]]:
     """{topic: (facts, sources)}: the numbers the search list and research page show."""
     n_facts, sources = Counter(), defaultdict(set)
