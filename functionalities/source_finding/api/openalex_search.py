@@ -50,8 +50,11 @@ _TOPIC_FILTER: Dict[str, str] = {
 # abstract_inverted_index is OpenAlex's abstract format — must be reconstructed.
 _SELECT_FIELDS = (
     "id,title,doi,publication_year,primary_location,"
-    "cited_by_count,abstract_inverted_index,open_access"
+    "cited_by_count,abstract_inverted_index,open_access,best_oa_location,locations"
 )
+
+# Fields for a single-work PDF lookup by DOI (openalex_pdf_urls).
+_PDF_LOOKUP_FIELDS = "best_oa_location,locations"
 
 
 # ============================================================================
@@ -157,7 +160,8 @@ def openalex_search_json(
         # -- Open access / PDF --
         open_access = work.get("open_access") or {}
         is_oa: bool = open_access.get("is_oa", False)
-        pdf_url: Optional[str] = open_access.get("oa_url") or None
+        # A direct PDF link, not open_access.oa_url: that is often a landing page (#121).
+        pdf_url: Optional[str] = next(iter(_pdf_urls(work)), None)
 
         # -- Journal name from primary_location --
         primary_location = work.get("primary_location") or {}
@@ -214,6 +218,37 @@ openalex_search_json_tool = Tool(
 # ============================================================================
 # HELPERS
 # ============================================================================
+
+def _pdf_urls(work: Dict[str, Any]) -> List[str]:
+    """Direct PDF links of a work, best open-access copy first, without repeats.
+
+    OpenAlex lists every copy it knows (publisher, repository, PMC…) under
+    `locations`; `best_oa_location` is its pick among them.
+    """
+    locations = [work.get("best_oa_location") or {}] + (work.get("locations") or [])
+    return list(dict.fromkeys(loc["pdf_url"] for loc in locations if loc and loc.get("pdf_url")))
+
+
+def openalex_pdf_urls(doi: str, timeout: int = 15) -> List[str]:
+    """Direct PDF links OpenAlex knows for a DOI, for the PDF fetcher (#121).
+
+    Covers sources from every search API, and sources found before OpenAlex
+    results stored a direct link. Returns [] when the DOI is unknown or the
+    lookup fails: the fetcher then tries the source's own links only.
+    """
+    params: Dict[str, Any] = {"select": _PDF_LOOKUP_FIELDS}
+    if OPENALEX_EMAIL:
+        params["mailto"] = OPENALEX_EMAIL
+    try:
+        response = http_get(f"{_API_ENDPOINT}/doi:{doi}", params=params, timeout=timeout)
+        if response.status_code != 200:
+            return []
+        return _pdf_urls(response.json())
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning("OpenAlex PDF lookup failed for %s: %s", doi, e)
+        return []
+
 
 def _reconstruct_abstract(inv_index: Optional[Dict[str, List[int]]]) -> str:
     """
