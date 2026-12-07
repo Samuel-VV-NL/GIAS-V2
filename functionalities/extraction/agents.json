@@ -5,7 +5,7 @@
       "model": "mistral-medium-latest",
       "temperature": 0.1,
       "description": "Extracts structured facts from PDF research text",
-      "coverage_check": false
+      "coverage_check": true
     },
     "verification": {
       "model": "mistral-medium-latest",
