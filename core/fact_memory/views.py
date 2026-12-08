@@ -25,9 +25,11 @@ def facts(memory: dict) -> List[dict]:
             and (e["source_type"] != "literature" or e.get("in_knowledge_base"))]
 
 
-def topic_fields(memory: dict, topic: str, tagged: bool = False, also_fields: tuple = ()) -> Dict[str, List[dict]]:
-    """One chapter's facts as {field: [entry]}, entries shaped like the old
-    categorized ones ({value, source, ...}) so the Knowledge base views keep working (#145).
+def facts_by_field(memory: dict, topic: str, tagged: bool = False, also_fields: tuple = ()) -> Dict[str, List[dict]]:
+    """One chapter's facts grouped by field, as the Knowledge base and the report
+    show them: {field: [{value, source, fact_ids, source_type, topic, is_research_data}]}.
+    The items of one database list ("…/present_in_countries/3") are one entry
+    per source holding the list; `fact_ids` names the records behind each entry.
 
     `tagged=True` gives the facts filed under another topic that this chapter's
     view also shows (#58); `also_fields` adds kept records of those fields

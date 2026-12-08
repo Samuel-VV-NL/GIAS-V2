@@ -35,7 +35,7 @@ class JSONLoaderComponent:
     )
     def run(self, species_name: str, universal_id: str) -> Dict[str, Any]:
         """
-        Load a species' facts from the fact memory, shaped like the old categorized data.
+        Load a species' facts from the fact memory, grouped by topic and field.
 
         Args:
             species_name: Scientific name of the species
@@ -55,9 +55,9 @@ class JSONLoaderComponent:
         try:
             memory = load_memory(get_session_cache_base(create=False), universal_id)
             topics = {e["topic"] for e in views.facts(memory)}
-            categorized_fields = {t: views.topic_fields(memory, t) for t in topics}
+            categorized_fields = {t: views.facts_by_field(memory, t) for t in topics}
             # The GBIF points are a map layer, not facts; the report counts them in a tile.
-            points = views.topic_fields(memory, "", also_fields=("occurrence_sample",))
+            points = views.facts_by_field(memory, "", also_fields=("occurrence_sample",))
             if points:
                 categorized_fields.setdefault("distribution_and_status", {}).update(points)
             # The date a regulatory list took the species in (GBIF "entry into force").
@@ -67,7 +67,7 @@ class JSONLoaderComponent:
                 if (o["kind"] == "listing" and o["slots"].get("list_type") == "regulatory" and o["slots"].get("year")
                         and rec and isinstance(rec["value"], dict) and rec["value"].get("description")):
                     categorized_fields.setdefault("management_biosecurity", {}).setdefault("entry_into_force", []).append(
-                        {"value": rec["value"]["description"], "source": rec["db"]})
+                        {"value": rec["value"]["description"], "source": rec["db"], "fact_ids": [rec["fact_id"]]})
             statuses = views.country_statuses(memory)["statuses"]
             if statuses:
                 categorized_fields.setdefault("distribution_and_status", {})["normalized_countries"] = [{

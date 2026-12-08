@@ -9,7 +9,7 @@ Haystack component that preprocesses categorized data for report generation.
 
 Strips metadata, deduplicates identical values across sources, and detects
 contradictions — so downstream components (AI or structured) receive only
-minimal {fact, sources, agreement} entries.
+minimal {fact, sources, agreement, fact_ids} entries.
 """
 
 import json
@@ -317,8 +317,11 @@ class DataCleanerComponent:
             else:
                 groups[hashable_key] = {
                     'value': value,
-                    'sources': {source}
+                    'sources': {source},
+                    'fact_ids': [],
                 }
+            # The fact memory records behind this claim (#163): kept to the template.
+            groups[hashable_key]['fact_ids'].extend(entry.get('fact_ids') or [])
 
         if not groups:
             return [], 0, set()
@@ -340,7 +343,8 @@ class DataCleanerComponent:
             result.append({
                 'fact': group['value'],
                 'sources': sorted(group['sources']),
-                'agreement': agreement
+                'agreement': agreement,
+                'fact_ids': group['fact_ids'],
             })
 
         # Collapse near-duplicate phrasings of the same fact (e.g. the same fact
@@ -418,6 +422,7 @@ class DataCleanerComponent:
                 'sources': sources,
                 'agreement': agreement,
                 'merged_variants': [e['fact'] for e in cluster[1:]],
+                'fact_ids': [fid for e in cluster for fid in e.get('fact_ids', [])],
             })
 
         return passthrough + merged
