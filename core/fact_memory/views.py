@@ -12,7 +12,7 @@ user approved it (#108).
 
 import re
 from collections import Counter, defaultdict
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from core.fact_memory.field_kinds import FACT_KINDS
 
@@ -155,6 +155,19 @@ def approved_paper_facts(memory: dict) -> set:
             if e["source_type"] == "literature" and e["status"] == "kept" and e.get("in_knowledge_base")}
 
 
+def row_source(memory: dict) -> Callable[[dict], Optional[str]]:
+    """Who stands behind a typed row: the database's name, "Papers" for a row from
+    a paper passage the user approved, None for one not approved (left out, #108)."""
+    db_of = {s["source_id"]: s.get("db") or s["label"] for s in memory["sources"] if s["source_type"] == "database"}
+    approved = approved_paper_facts(memory)
+
+    def who(o: dict) -> Optional[str]:
+        if o["source_type"] == "database":
+            return db_of.get(o["source_id"], o["source_id"])
+        return "Papers" if o.get("derived_from") in approved else None
+    return who
+
+
 def country_statuses(memory: dict) -> dict:
     """One country-status answer for the map, the Knowledge base and Insights (#111).
 
@@ -170,8 +183,7 @@ def country_statuses(memory: dict) -> dict:
     - `points`: GBIF occurrence points with coordinates.
     - `is_part_native`: EASIN's flag, for the caption.
     """
-    db_of = {s["source_id"]: s.get("db") or s["label"] for s in memory["sources"] if s["source_type"] == "database"}
-    approved = approved_paper_facts(memory)
+    who_of = row_source(memory)
     per_country: Dict[str, Dict[str, str]] = defaultdict(dict)
     literature: Dict[str, set] = defaultdict(set)
     unmapped = []
@@ -183,14 +195,11 @@ def country_statuses(memory: dict) -> dict:
         # An introduction record says "introduced" by what it is; a bare "present" says nothing.
         status = _ORIGIN_STATUS.get(slots.get("origin")) or (
             "INTRODUCED" if o["kind"] == "introduction_event" else "UNCERTAIN")
-        if o["source_type"] == "database":
-            who = db_of.get(o["source_id"], o["source_id"])
-        elif o.get("derived_from") in approved:
-            who = "Papers"
-            if country:
-                literature[country].add(o["source_id"])
-        else:
+        who = who_of(o)
+        if who is None:
             continue  # a paper passage the user has not approved
+        if who == "Papers" and country:
+            literature[country].add(o["source_id"])
         if country:
             current = per_country[country].get(who)
             if current is None or STATUS_PRIORITY[status] > STATUS_PRIORITY[current]:
@@ -249,15 +258,17 @@ def evidence_map(memory: dict) -> List[dict]:
 
 
 def introductions(memory: dict) -> List[dict]:
-    """Introduction events with a year, oldest first (AquaNIS, EASIN)."""
-    labels = source_labels(memory)
+    """Introduction events with a year, oldest first: databases (AquaNIS, EASIN)
+    and approved paper passages ("Papers", #55)."""
+    labels, who_of = source_labels(memory), row_source(memory)
     rows = []
     for o in memory["observations"]:
-        s = o["slots"]
-        if o["kind"] == "introduction_event" and (s.get("year_from") or s.get("year_to")):
+        s, who = o["slots"], who_of(o)
+        if o["kind"] == "introduction_event" and (s.get("year_from") or s.get("year_to")) and who:
             rows.append({"year": s.get("year_from") or s.get("year_to"), "year_to": s.get("year_to"),
                          "country": s.get("to_country"), "place": s.get("to_place"),
-                         "source": labels.get(o["source_id"], o["source_id"]), "fact_ids": o["fact_ids"]})
+                         "source": who if who == "Papers" else labels.get(o["source_id"], o["source_id"]),
+                         "fact_ids": o["fact_ids"]})
     return sorted(rows, key=lambda r: (r["year"], r["country"] or ""))
 
 
@@ -269,14 +280,16 @@ def impacts(memory: dict) -> List[dict]:
 
 
 def pathways(memory: dict) -> List[dict]:
-    """Pathway categories with how many records name each, and from which databases."""
+    """Pathway categories with how many records name each, and from which databases
+    ("Papers" for approved paper passages, #55)."""
     counts = defaultdict(lambda: {"n": 0, "sources": set()})
-    labels = source_labels(memory)
+    who_of = row_source(memory)
     for o in memory["observations"]:
-        if o["kind"] == "pathway":
+        who = who_of(o)
+        if o["kind"] == "pathway" and who:
             key = (o["slots"].get("category"), o["slots"].get("subcategory"))
             counts[key]["n"] += 1
-            counts[key]["sources"].add(labels.get(o["source_id"], o["source_id"]).split(" (")[0])
+            counts[key]["sources"].add(who)
     return [{"category": k[0], "subcategory": k[1], "records": v["n"], "sources": sorted(v["sources"])}
             for k, v in sorted(counts.items(), key=lambda kv: -kv[1]["n"])]
 
