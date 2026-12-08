@@ -47,7 +47,7 @@ def render_distribution_map_png(
         from core.fact_memory import load_memory
         from core.fact_memory.views import country_statuses, status_details
         from core.utils.session_context import get_session_cache_base
-        from frontend.ui_components.distribution_map import (
+        from functionalities.report_generation.distribution_map import (
             build_distribution_dataframe,
             iso2_to_iso3,
             _iso2_to_name,

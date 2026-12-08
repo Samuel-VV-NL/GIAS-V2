@@ -20,13 +20,13 @@ from shiny import ui
 from core.dashboard.dashboard_tools import get_all_database_links_with_species
 from core.dashboard.overview_metrics import compute_overview_metrics
 from core.registries.topic_registry import StandardTopicRegistry
-from frontend.ui_components.field_structure import humanize_field_name
-from frontend.utils.conflict_detection import (
+from core.utils.field_structure import humanize_field_name
+from core.utils.conflict_detection import (
     collect_name_variants,
     collect_rank_values_from_sources,
     merge_related_fields,
 )
-from frontend.utils.vernacular_utils import group_common_names
+from core.utils.vernacular_utils import group_common_names
 from shiny_app.jobs import ACTIVE
 from shiny_app.research_service import topic_label
 from shiny_app import shell
@@ -62,7 +62,7 @@ def distribution_summary(universal_id: str) -> dict | None:
     from core.fact_memory import load_memory
     from core.fact_memory.views import country_statuses, status_details
     from core.utils.session_context import get_session_cache_base
-    from frontend.ui_components.distribution_map import (
+    from functionalities.report_generation.distribution_map import (
         COLOR_MAP,
         EU_COUNTRIES_ISO2,
         SHORT_LABELS,

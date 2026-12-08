@@ -73,7 +73,7 @@ def figure_ui(fig, table):
 
 
 def _country_name(iso2: str) -> str:
-    from frontend.ui_components.distribution_map import _iso2_to_name
+    from functionalities.report_generation.distribution_map import _iso2_to_name
     return _iso2_to_name(iso2) or iso2
 
 

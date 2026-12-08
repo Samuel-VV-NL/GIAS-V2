@@ -14,8 +14,8 @@ from urllib.parse import quote
 
 from shiny import ui
 
-from frontend.utils.home_content import PRINCIPLES, SCREENS, STEP_CONTENT
-from frontend.utils.icons import GLYPH_ICONS, STEP_ICONS, _svg_wrap
+from shiny_app.home_content import PRINCIPLES, SCREENS, STEP_CONTENT
+from shiny_app.icons import GLYPH_ICONS, STEP_ICONS, _svg_wrap
 
 # Tokens from .streamlit/config.toml, so both apps share one palette.
 THEME = ui.Theme("shiny").add_defaults(

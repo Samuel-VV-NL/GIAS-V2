@@ -7,7 +7,7 @@ GIAS — frontend/utils/icons.py
 Dependency-free inline-SVG helpers for raw-HTML render contexts.
 
 Usage (in any file):
-    from frontend.utils.icons import glyph_svg
+    from shiny_app.icons import glyph_svg
 
 All glyphs: line-art, 24×24 viewBox, Feather/Lucide style.
 `stroke` defaults to 'currentColor' so parent CSS `color` is inherited.
