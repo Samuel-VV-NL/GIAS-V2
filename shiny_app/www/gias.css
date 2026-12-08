@@ -405,6 +405,8 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 
 /* Insights (#56, #59): fact sources per topic, name coverage, countries. */
 .gias-insight-stat{ cursor:default; }
+/* Not a button: no "click me" highlight on hover (#169). */
+.gias-insight-stat:hover{ border-color:var(--line); box-shadow:none; }
 .gias-legend{ display:flex; flex-wrap:wrap; gap:1rem; font-size:.8rem; color:var(--slate); margin-bottom:.5rem; }
 .gias-legend .gias-dot{ display:inline-block; width:.7rem; height:.7rem; border-radius:2px; vertical-align:-1px; }
 .gias-bar-row{ display:grid; grid-template-columns:minmax(0, 11rem) minmax(0, 1fr) auto; gap:.6rem; align-items:center; margin:.25rem 0; }
