@@ -4,7 +4,7 @@
 """
 MarkdownPreprocessor Component
 
-Deterministic pre-extraction glue as a single Haystack component: citation
+Deterministic pre-extraction glue as one step: citation
 backfill, language detection/translation, boilerplate noise stripping and text
 cleaning (LaTeX, emphasis).
 Runs between PDF conversion and extraction.
@@ -12,7 +12,6 @@ Runs between PDF conversion and extraction.
 
 from typing import Dict, Any, Optional
 
-from haystack import component
 
 from functionalities.extraction.agents.citation_extractor import extract_citation_from_markdown
 from functionalities.extraction.utils.paragraph_resolver import strip_noise_sections
@@ -20,7 +19,6 @@ from functionalities.extraction.utils.text_cleaner import clean as clean_text
 from core.utils.language_utils import detect_language, translate_to_english
 
 
-@component
 class MarkdownPreprocessor:
     """Backfill citation metadata, translate non-English text, strip noise sections.
 
@@ -32,11 +30,6 @@ class MarkdownPreprocessor:
         # Optional callback(label) — set externally before pipeline.run().
         self.progress_callback = None
 
-    @component.output_types(
-        markdown_text=str,
-        source_metadata=Dict[str, Any],
-        original_markdown_text=str,
-    )
     def run(
         self,
         markdown_text: str,

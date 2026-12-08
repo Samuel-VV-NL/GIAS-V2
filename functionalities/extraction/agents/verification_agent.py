@@ -4,7 +4,7 @@
 """
 Extraction Verification Agent
 
-Custom Haystack component that verifies extracted facts against source text.
+Verifies extracted facts against the source text.
 Uses direct Mistral API calls with structured JSON output format.
 """
 
@@ -13,7 +13,6 @@ import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from haystack import component
 from haystack.dataclasses import ChatMessage
 
 from functionalities.extraction.utils.output_saver import get_source_folder, topic_file_part
@@ -31,7 +30,6 @@ _PROMPT_FILE = Path(__file__).parent.parent / "prompts" / "verification_prompt.m
 _MAX_VERIFY_LOOKUPS_WARN = 50
 
 
-@component
 class ExtractionVerificationAgent:
     """
     Verifies extracted data against source text using custom Mistral prompts.
@@ -59,14 +57,6 @@ class ExtractionVerificationAgent:
         self.research_topic = None
         self.extracted_data_dir = None
 
-    @component.output_types(
-        verified_data=Dict[str, Any],
-        removed_fields=Dict[str, Any],
-        removed_hallucinations=list,
-        removed_wrong_species=list,
-        verification_report=Dict[str, Any],
-        fields_removed_count=int
-    )
     def run(
         self,
         extracted_data: Dict[str, Any],

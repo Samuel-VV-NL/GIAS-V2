@@ -21,7 +21,6 @@ author strings and returns an empty list.
 
 import re
 from typing import Dict, List, Any
-from haystack import component
 
 # Leading binomial: capitalized genus, optional (Subgenus), lowercase species epithet.
 # Anything after (author/year) is ignored and dropped.
@@ -42,14 +41,12 @@ def _is_infraspecific(rest: str) -> bool:
     return bool(word) and word.group(1) not in _AUTHOR_PARTICLES
 
 
-@component
 class SynonymCleanerAgent:
     """
     Filters raw synonym strings from taxonomic databases, keeping only valid
     latin binomial names and stripping author annotations.
     """
 
-    @component.output_types(cleaned_synonyms=List[str])
     def run(self, raw_synonyms: List[str]) -> Dict[str, Any]:
         """
         Filter and clean a list of raw synonym strings.

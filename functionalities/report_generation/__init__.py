@@ -5,7 +5,7 @@
 Report Generation Pipeline (RGP) Components
 ===========================================
 
-Haystack components for generating markdown reports from categorized species data.
+Steps that turn a species' fact memory into the PDF report.
 
 Components:
 - JSONLoaderComponent: Loads categorized JSON data

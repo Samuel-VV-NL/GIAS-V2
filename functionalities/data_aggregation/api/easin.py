@@ -209,12 +209,10 @@ def get_core_easin_data(species_name: str) -> Dict[str, Any]:
 
 
 # ============================================================================
-# HAYSTACK COMPONENT FOR PIPELINE INTEGRATION
+# DATABASE CLASS (one of the six the species search queries)
 # ============================================================================
 
-from haystack import component
 
-@component
 class EASINComponent:
     """
     EASIN Component that handles fetching and caching of European invasive species data.
@@ -230,18 +228,13 @@ class EASINComponent:
         """
         self.raw_store = None  # Must be set by pipeline before use
 
-    @component.output_types(
-        cached_data=Dict[str, Any],
-        easin_data=Dict[str, Any],
-        cache_status=str
-    )
     def run(self, species_name: str, raw_store=None) -> Dict[str, Any]:
         """
         Fetch EASIN data and save it as raw JSON (the fact memory reads it).
 
         Args:
             species_name: Scientific name to query
-            raw_store: RawDataStore instance (from SynonymCoordinator)
+            raw_store: RawDataStore instance (set by the species search)
 
         Returns:
             Dictionary with cached_data, easin_data, and cache_status

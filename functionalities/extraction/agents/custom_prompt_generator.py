@@ -16,13 +16,11 @@ Uses:
 
 from typing import Dict, Any
 from pathlib import Path
-from haystack import component
 from haystack.dataclasses import ChatMessage
 from core.utils.generator_factory import create_generator
 
 _PROMPT_FILE = Path(__file__).parent.parent / "prompts" / "custom_prompt_generator_prompt.md"
 
-@component
 class PromptGeneratorAgent:
     """
     CTS Agent 2: Prompt Generator
@@ -49,7 +47,6 @@ class PromptGeneratorAgent:
             print(f"Warning: Could not load {filepath}: {e}")
             return ""
 
-    @component.output_types(extraction_prompt=str, generation_status=str)
     def run(
         self,
         custom_topic: str,

@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The GIAS Authors
 """
-Species Database Integration Pipeline
-A Haystack Pipeline for extracting species information from multiple databases.
+Species database search: resolve the name, then query every name variant in
+all six databases (the databases run in parallel per name) and save the raw
+answers for the fact memory.
 """
 
 import time
@@ -12,10 +13,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import copy_context
 from typing import Dict, Any, Optional
 
-# Haystack imports
-from haystack import component, Pipeline
-from haystack.components.routers import ConditionalRouter
-
 # Import API components and agents
 from functionalities.data_aggregation.api.gbif import GBIFComponent
 from functionalities.data_aggregation.api.wrims import WRiMSComponent
@@ -23,17 +20,15 @@ from functionalities.data_aggregation.api.IUCN import IUCNComponent
 from functionalities.data_aggregation.api.easin import EASINComponent
 from functionalities.data_aggregation.api.aquanis import AquaNISComponent
 from functionalities.data_aggregation.api.cabi_sparql import CABIComponent
-from functionalities.data_aggregation.orchestration.synonym_coordinator import SynonymCoordinator
 from core.services.species_resolver import resolve_species
 from core.utils.universal_identifier import generate_cache_id
 from core.cache_layer.raw_data_store import RawDataStore
 from core.utils.subrequest_failures import collect
 
 
-# Each database is a self-contained Haystack component that owns the full path for its
-# source: API extraction, flattening/standardization through the universal SQL layer, and
-# caching in SQLite. GBIFComponent and WRiMSComponent are the reference implementations;
-# the remaining API components (IUCN, EASIN, AquaNIS, CABI) follow the same contract.
+# Each database class owns the full path for its source: API request, flattening and
+# saving the raw answer. GBIFComponent and WRiMSComponent are the reference
+# implementations; IUCN, EASIN, AquaNIS and CABI follow the same contract.
 
 # ============================================================================
 # PARALLEL API EXECUTION COMPONENT
@@ -48,15 +43,13 @@ _DB_STATUS_MAP = {
 }
 
 
-@component
-class ParallelAPIComponent:
+class ParallelDatabaseQuery:
     """
-    Queries all 6 databases concurrently for one synonym.
+    Queries all 6 databases concurrently for one name.
 
-    Fans out to the 6 database components for the synonym-aware pipeline. Each child component's run() is reused unchanged
-    and executed in its own thread (ThreadPoolExecutor). The fan-in / as_completed
-    loop runs on the calling (pipeline) thread, so db_progress_callback fires there
-    too.
+    Each database's run() executes in its own thread (ThreadPoolExecutor). The
+    fan-in / as_completed loop runs on the calling thread, so db_progress_callback
+    fires there too.
 
     Thread safety: each child writes to its own RawDataStore source subdirectory
     (one isolated file per species×source), so concurrent save_raw_data calls never
@@ -75,7 +68,7 @@ class ParallelAPIComponent:
             ("AquaNIS", AquaNISComponent()),
             ("CABI", CABIComponent()),
         ]
-        # Set externally before pipeline.run() (mirrors the legacy per-component pattern)
+        # Set by the caller before run()
         self.raw_store = None
         # Optional callback(db_name, status, done, total) — fired as each DB returns
         self.db_progress_callback = None
@@ -118,13 +111,8 @@ class ParallelAPIComponent:
             "ts": datetime.now().isoformat(),
         })
 
-    @component.output_types(species_name=str, ready=bool)
-    def run(self, species_name: str) -> Dict[str, Any]:
-        """
-        Query all 6 databases concurrently for one synonym.
-
-        Returns species_name + ready, which the downstream ConditionalRouter waits on.
-        """
+    def run(self, species_name: str) -> Dict[str, str]:
+        """Query all 6 databases concurrently for one name; returns {database: status}."""
         total = len(self._sources)
         done = 0
         statuses: Dict[str, str] = {}
@@ -144,85 +132,7 @@ class ParallelAPIComponent:
                     self.db_progress_callback(name, status, done, total)
 
         print(f"✓ Parallel API query complete for '{species_name}': {statuses}")
-        return {"species_name": species_name, "ready": True}
-
-
-# ============================================================================
-# SYNONYM-AWARE PIPELINE (WITH HAYSTACK LOOP ARCHITECTURE)
-# ============================================================================
-
-def create_synonym_aware_pipeline(max_runs: int) -> Pipeline:
-    """
-    Create synonym-aware species database pipeline with Haystack loop architecture.
-
-    Pipeline supports:
-    - Iterative querying of all synonym name variants
-    - Genuinely parallel API execution: all 6 databases (GBIF, WRiMS, IUCN,
-      EASIN, AquaNIS, CABI) queried concurrently per synonym via ParallelAPIComponent
-    - Loop-based architecture using Haystack native features
-    - Universal ID grouping for all variant data
-
-    Returns:
-        Configured Pipeline with loop connections
-    """
-
-    # The loop runs each component once per synonym, so the guard must scale with
-    # the synonym count (max_runs = len(synonym_list) + buffer). A fixed cap would
-    # crash any species with more variants than the cap.
-    pipeline = Pipeline(max_runs_per_component=max_runs)
-
-    # Add orchestration components
-    pipeline.add_component("synonym_coordinator", SynonymCoordinator())
-
-    # Add the parallel API component (queries all 6 databases concurrently)
-    pipeline.add_component("parallel_api", ParallelAPIComponent())
-
-    # ========================================================================
-    # FORWARD CONNECTIONS: SynonymCoordinator → ParallelAPIComponent
-    # ========================================================================
-
-    # Pass next_synonym to the parallel API component.
-    # NOTE: raw_store is set directly on the component (see run function below) —
-    # Haystack connections can't pass complex Python objects like RawDataStore.
-    pipeline.connect("synonym_coordinator.next_synonym", "parallel_api.species_name")
-
-    # ========================================================================
-    # CONDITIONAL ROUTING: ConditionalRouter (loop back OR finish)
-    # ========================================================================
-
-    # Add ConditionalRouter to decide: continue loop OR finish
-    conditional_router = ConditionalRouter(
-        routes=[
-            {
-                # Continue looping when not complete (and APIs are ready)
-                "condition": "{{is_complete == False and ready == True}}",
-                "output": "{{is_complete}}",
-                "output_name": "continue_loop",
-                "output_type": bool
-            },
-            {
-                # Finish when every synonym was queried (and APIs are ready)
-                "condition": "{{is_complete == True and ready == True}}",
-                "output": "{{universal_id}}",
-                "output_name": "done",
-                "output_type": str
-            }
-        ]
-    )
-    pipeline.add_component("conditional_router", conditional_router)
-
-    # SynonymCoordinator → ConditionalRouter
-    pipeline.connect("synonym_coordinator.is_complete", "conditional_router.is_complete")
-    pipeline.connect("synonym_coordinator.universal_id", "conditional_router.universal_id")
-
-    # ParallelAPIComponent triggers the router after all 6 DBs complete
-    # Router waits for ready=True before evaluating conditions
-    pipeline.connect("parallel_api.ready", "conditional_router.ready")
-
-    # ConditionalRouter → Loop back to SynonymCoordinator (only when is_complete=False)
-    pipeline.connect("conditional_router.continue_loop", "synonym_coordinator.loop_trigger")
-
-    return pipeline
+        return statuses
 
 
 def run_species_database_pipeline_with_synonyms(user_input: str, progress_callback=None, db_progress_callback=None, resolution_callback=None,
@@ -231,10 +141,9 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
     Run the synonym-aware species data collection pipeline.
 
     This is the main entry point for synonym-aware processing. It:
-    1. Validates the species name with Mistral AI
-    2. Gets synonyms from the validation
-    3. Creates a universal ID for grouping all variant data
-    4. Runs the Haystack loop pipeline to query all synonyms
+    1. Resolves the species name and its synonyms from taxonomic databases
+    2. Creates a universal ID for grouping all variant data
+    3. Queries every name, once, in all six databases
 
     Args:
         user_input: User's species name query (can be common name, misspelled, etc.)
@@ -250,7 +159,7 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
     """
 
     print(f"\n{'='*70}")
-    print(f"SYNONYM-AWARE PIPELINE (Haystack Architecture)")
+    print(f"SYNONYM-AWARE SPECIES SEARCH")
     print(f"{'='*70}")
     print(f"User Input: '{user_input}'\n")
 
@@ -276,32 +185,20 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
         if resolution_callback:
             resolution_callback(corrected_name=corrected_name, synonym_list=synonym_list)
 
-        # Step 2: Create and run synonym-aware pipeline
-        print("\nStep 2: Running Haystack loop pipeline...")
-        pipeline = create_synonym_aware_pipeline(max_runs=len(synonym_list) + 5)
-
-        # Create RawDataStore for this species
+        # Step 2: every name in every database, each name once, in list order.
+        print("\nStep 2: Querying the databases for every name...")
         raw_store = RawDataStore(universal_id=cache_id)
-
-        # Set raw_store directly on the parallel API component
-        # (Can't pass complex objects through Haystack pipeline connections)
-        parallel_api = pipeline.get_component("parallel_api")
-        parallel_api.raw_store = raw_store
-        parallel_api.set_accepted_gbif_key(gbif_key)
-
-        # Wire progress callbacks (None = no-op, safe for CLI usage):
-        #   progress_callback     → per-synonym (coordinator)
-        #   db_progress_callback  → per-database (parallel API component)
-        pipeline.get_component("synonym_coordinator").progress_callback = progress_callback
-        parallel_api.db_progress_callback = db_progress_callback
-
-        # Initialize pipeline with synonym list and cache_id
-        pipeline.run({
-            "synonym_coordinator": {
-                "initial_synonyms": synonym_list,
-                "universal_id": cache_id
-            }
-        })
+        databases = ParallelDatabaseQuery()
+        databases.raw_store = raw_store
+        databases.set_accepted_gbif_key(gbif_key)
+        databases.db_progress_callback = db_progress_callback  # per database
+        seen = set()
+        names = [n for n in synonym_list if not (n.lower().strip() in seen or seen.add(n.lower().strip()))]
+        for i, name in enumerate(names, 1):
+            print(f"\n{'='*70}\nQuerying {i}/{len(synonym_list)}: '{name}'\n{'='*70}")
+            if progress_callback:  # per name
+                progress_callback(current=i, total=len(synonym_list), current_name=name)
+            databases.run(species_name=name)
         raw_store.mark_search_done()
 
         print(f"\n{'='*70}")

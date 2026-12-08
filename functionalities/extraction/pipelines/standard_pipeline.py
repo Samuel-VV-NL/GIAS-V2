@@ -4,19 +4,17 @@
 """
 Source Extraction Pipeline (SEP)
 
-A Haystack Pipeline for extracting structured data from research PDFs.
-prepare_document (once per source: OCR → preprocess) → AI Extraction → JSON Output
+Extracts structured data from research PDFs, as plain calls in order:
+prepare_document (once per source: OCR → preprocess) → AI extraction →
+AI verification → JSON output.
 
 Also supports contextual extraction: always-run prompts that capture
 study metadata (geographic location, population details, methodology).
 """
 
-import json
 import re
-from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, Optional, List
-from haystack import Pipeline, component
 
 from core.utils.generator_factory import create_generator, get_agent_config
 
@@ -25,16 +23,13 @@ from functionalities.extraction.converters.pdf_to_markdown import PDFToMarkdownC
 from functionalities.extraction.agents.data_extraction_agent import DataExtractionAgent
 from functionalities.extraction.agents.verification_agent import ExtractionVerificationAgent
 from functionalities.extraction.components.markdown_preprocessor import MarkdownPreprocessor
-from functionalities.extraction.components.output_saver import OutputSaver
 
 # Import registries and utilities
 from core.registries.context_registry import ContextPromptRegistry
 from functionalities.extraction.utils.output_saver import save_extraction_output
 
 # Import session-aware cache manager
-from core.utils.cache_manager import get_extracted_data_dir
 from core.utils.session_context import get_session_id
-from core.utils.config_loader import get_api_key
 
 
 # Expected fields for paper_summary context extraction.
@@ -162,32 +157,6 @@ def prepare_document(pdf_bytes: bytes, source_metadata: Dict[str, Any],
 TOPIC_BM25_ALPHA = 0.60
 
 
-def create_source_extraction_pipeline(
-    generator: Any,
-    verification_generator: Any,
-    coverage_check: bool,
-) -> Pipeline:
-    """Build the topic Source Extraction Pipeline as a Haystack graph.
-
-    Flow: extraction_agent → verification_agent → output_saver, on a document
-    already prepared by prepare_document. Extraction-failed and no_data cases
-    still traverse the graph (cheaply) and are resolved by the caller from the
-    component outputs it collects via include_outputs_from.
-    """
-    pipeline = Pipeline()
-
-    pipeline.add_component("extraction_agent", DataExtractionAgent(
-        generator=generator, coverage_check=coverage_check, bm25_alpha=TOPIC_BM25_ALPHA))
-    pipeline.add_component("verification_agent",
-                           ExtractionVerificationAgent(generator=verification_generator))
-    pipeline.add_component("output_saver", OutputSaver())
-
-    pipeline.connect("extraction_agent.extracted_data", "verification_agent.extracted_data")
-    pipeline.connect("verification_agent.verified_data", "output_saver.verified_data")
-
-    return pipeline
-
-
 def run_source_extraction_pipeline(
     document: Dict[str, Any],
     species_name: str,
@@ -240,59 +209,22 @@ def run_source_extraction_pipeline(
             session_id = get_session_id()
 
         extraction_cfg = get_agent_config("data_extraction")
-        pipeline = create_source_extraction_pipeline(
+        extraction_agent = DataExtractionAgent(
             generator=create_generator("data_extraction"),
-            verification_generator=create_generator("verification"),
-            coverage_check=extraction_cfg.get("coverage_check", True),
-        )
-
+            coverage_check=extraction_cfg.get("coverage_check", True), bm25_alpha=TOPIC_BM25_ALPHA)
+        verification_agent = ExtractionVerificationAgent(generator=create_generator("verification"))
         # Each stage emits its own progress label as it runs.
         if progress_callback:
-            for name in ("extraction_agent", "verification_agent"):
-                pipeline.get_component(name).progress_callback = progress_callback
+            extraction_agent.progress_callback = progress_callback
+            verification_agent.progress_callback = progress_callback
 
         source_id = source_metadata.get('id', 'unknown')
         source_title = source_metadata.get('title', '')
 
-        result = pipeline.run(
-            {
-                "extraction_agent": {
-                    "markdown_text": markdown_text,
-                    "species_name": species_name,
-                    "research_topic": research_topic,
-                    "search_terms": search_terms,
-                    "universal_id": universal_id,
-                    "session_id": session_id,
-                    "synonym_list": synonym_list,
-                },
-                "verification_agent": {
-                    "source_text": markdown_text,
-                    "species_name": species_name,
-                    "research_topic": research_topic,
-                    "universal_id": universal_id,
-                    "source_id": source_id,
-                    "source_title": source_title,
-                    "extracted_data_dir": extracted_data_dir,
-                    "session_id": session_id,
-                    "synonym_list": synonym_list,
-                },
-                "output_saver": {
-                    "source_metadata": source_metadata,
-                    "universal_id": universal_id,
-                    "source_id": source_id,
-                    "research_topic": research_topic,
-                    "species_name": species_name,
-                    "extraction_type": "topic",
-                    "extracted_data_dir": extracted_data_dir,
-                    "save_output": save_output,
-                },
-            },
-            include_outputs_from={"extraction_agent", "verification_agent", "output_saver"},
-        )
-
-        # Map the collected component outputs to the return dict, applying the
-        # short-circuit order: extraction failure, then no_data.
-        extr = result.get("extraction_agent", {})
+        extr = extraction_agent.run(
+            markdown_text=markdown_text, species_name=species_name, research_topic=research_topic,
+            search_terms=search_terms, universal_id=universal_id, session_id=session_id,
+            synonym_list=synonym_list)
         # A real failure (API error) carries an error_message + error_type.
         if extr.get("extraction_status") == "failed":
             return {
@@ -315,10 +247,21 @@ def run_source_extraction_pipeline(
                 "fields_extracted": 0
             }
 
-        verif = result.get("verification_agent", {})
+        verif = verification_agent.run(
+            extracted_data=raw_extracted_data, source_text=markdown_text, species_name=species_name,
+            research_topic=research_topic, universal_id=universal_id, source_id=source_id,
+            source_title=source_title, extracted_data_dir=extracted_data_dir, session_id=session_id,
+            synonym_list=synonym_list)
         verified_data = verif.get("verified_data", {})
         fields_removed = verif.get("fields_removed_count", 0)
         fields_count = len(verified_data)
+
+        output_filepath = None
+        if save_output and verified_data:
+            output_filepath = save_extraction_output(
+                extracted_data=verified_data, universal_id=universal_id, source_id=source_id,
+                research_topic=research_topic, source_metadata=source_metadata, species_name=species_name,
+                extraction_type="topic", extracted_data_dir=extracted_data_dir)["output_filepath"]
 
         if fields_removed > 0:
             halluc = len(verif.get("removed_hallucinations", []))
@@ -330,7 +273,7 @@ def run_source_extraction_pipeline(
         return {
             "extraction_status": "success",
             "extracted_data": verified_data,
-            "output_filepath": result.get("output_saver", {}).get("output_filepath"),
+            "output_filepath": output_filepath,
             "error_message": None,
             "fields_extracted": fields_count,
             "translated_from": source_metadata.get("translated_from"),
@@ -352,81 +295,25 @@ def run_source_extraction_pipeline(
         }
 
 
-@component
-class ContextProcessor:
-    """Filter context extraction locally and persist it — the context path's terminal node.
+def _filter_and_save_context(extracted_data: Dict[str, Any], context_key: str, universal_id: str,
+                             source_id: str, source_metadata: Dict[str, Any], species_name: str,
+                             extracted_data_dir: Optional[Path], save_output: bool) -> tuple:
+    """Filter one context extraction locally and save it: (verified_data, output_filepath).
 
     Context fields use the structural checks in _filter_context_fields rather than LLM
     verification: the paper_summary schema is fixed, so structural checks suffice (see
-    that function's docstring). Returns empty on failed/empty input.
+    that function's docstring).
     """
-
-    @component.output_types(
-        verified_data=Dict[str, Any],
-        output_filepath=Optional[str],
-        fields_extracted=int,
-    )
-    def run(
-        self,
-        extracted_data: Dict[str, Any],
-        extraction_status: str,
-        context_key: str,
-        universal_id: str,
-        source_id: str,
-        source_metadata: Dict[str, Any],
-        species_name: str,
-        extracted_data_dir: Optional[Path] = None,
-        save_output: bool = True,
-    ) -> Dict[str, Any]:
-        if extraction_status == "failed" or not extracted_data:
-            return {"verified_data": {}, "output_filepath": None, "fields_extracted": 0}
-
-        verified_data, _removed, fields_removed = _filter_context_fields(
-            extracted_data, _PAPER_SUMMARY_FIELDS)
-        if fields_removed > 0:
-            print(f"[Context] {context_key}: Local filter removed {fields_removed} field(s)")
-
-        output_filepath = None
-        if save_output and verified_data:
-            save_result = save_extraction_output(
-                extracted_data=verified_data,
-                universal_id=universal_id,
-                source_id=source_id,
-                research_topic=context_key,
-                source_metadata=source_metadata,
-                species_name=species_name,
-                extraction_type="context",
-                extracted_data_dir=extracted_data_dir,
-            )
-            output_filepath = save_result["output_filepath"]
-
-        return {
-            "verified_data": verified_data,
-            "output_filepath": output_filepath,
-            "fields_extracted": len(verified_data),
-        }
-
-
-def create_context_extraction_pipeline(generator: Any) -> Pipeline:
-    """Build the context (paper_summary) extraction pipeline as a Haystack graph.
-
-    Flow: extraction_agent → context_processor, on a document already prepared
-    by prepare_document. The terminal ContextProcessor applies a local structural
-    filter and saves, in place of the topic path's LLM verifier.
-    """
-    pipeline = Pipeline()
-
-    # coverage_check=False: the schema is fixed (7 named fields), so a second open-ended
-    # pass only generates hallucinated field names.
-    # bm25_alpha=0.50: context fields are terse metadata with zero BM25 token overlap.
-    pipeline.add_component("extraction_agent", DataExtractionAgent(
-        generator=generator, coverage_check=False, bm25_alpha=0.50))
-    pipeline.add_component("context_processor", ContextProcessor())
-
-    pipeline.connect("extraction_agent.extracted_data", "context_processor.extracted_data")
-    pipeline.connect("extraction_agent.extraction_status", "context_processor.extraction_status")
-
-    return pipeline
+    verified_data, _removed, fields_removed = _filter_context_fields(extracted_data, _PAPER_SUMMARY_FIELDS)
+    if fields_removed > 0:
+        print(f"[Context] {context_key}: Local filter removed {fields_removed} field(s)")
+    output_filepath = None
+    if save_output and verified_data:
+        output_filepath = save_extraction_output(
+            extracted_data=verified_data, universal_id=universal_id, source_id=source_id,
+            research_topic=context_key, source_metadata=source_metadata, species_name=species_name,
+            extraction_type="context", extracted_data_dir=extracted_data_dir)["output_filepath"]
+    return verified_data, output_filepath
 
 
 def run_context_extraction_for_source(
@@ -476,8 +363,11 @@ def run_context_extraction_for_source(
     if session_id is None:
         session_id = get_session_id()
 
-    pipeline = create_context_extraction_pipeline(
-        generator=create_generator("data_extraction"))
+    # coverage_check=False: the schema is fixed (7 named fields), so a second open-ended
+    # pass only generates hallucinated field names.
+    # bm25_alpha=0.50: context fields are terse metadata with zero BM25 token overlap.
+    extraction_agent = DataExtractionAgent(
+        generator=create_generator("data_extraction"), coverage_check=False, bm25_alpha=0.50)
 
     context_results: Dict[str, Any] = {}
     context_keys_extracted: List[str] = []
@@ -486,28 +376,16 @@ def run_context_extraction_for_source(
     for context_key in context_keys:
         print(f"[Context] Extracting {context_key} from source '{source_id}'...")
         try:
-            result = pipeline.run(
-                {
-                    "extraction_agent": {
-                        "markdown_text": document["markdown_text"],
-                        "species_name": species_name,
-                        "research_topic": context_key,
-                        "search_terms": [],  # context prompts don't use search terms
-                        "universal_id": universal_id,
-                        "session_id": session_id,
-                    },
-                    "context_processor": {
-                        "source_metadata": source_metadata,
-                        "context_key": context_key,
-                        "universal_id": universal_id,
-                        "source_id": source_id,
-                        "species_name": species_name,
-                        "extracted_data_dir": extracted_data_dir,
-                        "save_output": save_output,
-                    },
-                },
-                include_outputs_from={"extraction_agent", "context_processor"},
-            )
+            extr = extraction_agent.run(
+                markdown_text=document["markdown_text"], species_name=species_name,
+                research_topic=context_key,
+                search_terms=[],  # context prompts don't use search terms
+                universal_id=universal_id, session_id=session_id)
+            raw_data = extr.get("extracted_data", {})
+            processed = (None if extr.get("extraction_status", "failed") == "failed" or not raw_data
+                         else _filter_and_save_context(raw_data, context_key, universal_id, source_id,
+                                                       source_metadata, species_name, extracted_data_dir,
+                                                       save_output))
         except Exception as e:
             print(f"[Context] {context_key}: Failed with error: {e}")
             context_results[context_key] = {
@@ -518,9 +396,7 @@ def run_context_extraction_for_source(
             }
             continue
 
-        extr = result.get("extraction_agent", {})
         extraction_status = extr.get("extraction_status", "failed")
-        raw_data = extr.get("extracted_data", {})
 
         if extraction_status == "failed":
             context_results[context_key] = {
@@ -540,15 +416,14 @@ def run_context_extraction_for_source(
             }
             continue
 
-        proc = result.get("context_processor", {})
-        verified_data = proc.get("verified_data", {})
+        verified_data, output_filepath = processed
         fields_count = len(verified_data)
 
         context_results[context_key] = {
             "extraction_status": "success",
             "extracted_data": verified_data,
             "fields_extracted": fields_count,
-            "output_filepath": proc.get("output_filepath"),
+            "output_filepath": output_filepath,
             "error_message": None,
         }
 

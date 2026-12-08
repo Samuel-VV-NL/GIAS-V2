@@ -20,7 +20,6 @@ import os
 import json
 from pathlib import Path
 from typing import Dict, Any, List, Optional
-from haystack import component
 from haystack.dataclasses import ChatMessage
 
 # Import registries and utilities
@@ -61,10 +60,9 @@ def _classify_api_error(exc: Exception) -> tuple:
     return ("unknown", f"Extraction error: {exc}")
 
 
-@component
 class DataExtractionAgent:
     """
-    Haystack component that uses AI to extract structured data from markdown text.
+    Uses AI to extract structured data from markdown text.
 
     The AI generator is injected at initialization, allowing easy swapping between
     Mistral, Gemini, OpenAI, or other providers following the Haystack pattern.
@@ -121,13 +119,6 @@ class DataExtractionAgent:
         # Cache for loaded prompts (shared between topic and context prompts)
         self._prompt_cache = {}
 
-    @component.output_types(
-        extracted_data=Dict[str, Any],
-        extraction_status=str,
-        error_message=Optional[str],
-        error_type=Optional[str],
-        fields_extracted=int
-    )
     def run(
         self,
         markdown_text: str,

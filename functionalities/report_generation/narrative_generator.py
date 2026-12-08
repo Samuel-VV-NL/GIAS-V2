@@ -5,7 +5,7 @@
 Narrative Generator Component
 ==============================
 
-Haystack component that converts JSON categorized data into narrative text using Mistral AI.
+Turns the report's cleaned facts into narrative text using Mistral AI.
 Follows STRICT anti-hallucination protocol (Level 1: pure reformatting, no interpretation).
 
 Chunked architecture: one Mistral call per category to prevent timeouts on large datasets.
@@ -17,7 +17,6 @@ import time
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 import markdown as _markdown
-from haystack import component
 from haystack.dataclasses import ChatMessage
 from core.utils.generator_factory import create_generator
 from functionalities.report_generation.report_formatter import ReportDataBuilder
@@ -47,7 +46,6 @@ _CATEGORY_PRIORITY = [
 _FIELD_SIZE_LIMIT = 10_000
 
 
-@component
 class NarrativeGeneratorComponent:
     """
     Converts filtered categorized JSON data into narrative text using Mistral AI.
@@ -66,7 +64,6 @@ class NarrativeGeneratorComponent:
         # Signature: callback(fraction: float, message: str) where fraction is 0.0–1.0.
         self.progress_callback = None
 
-    @component.output_types(narratives=Dict[str, str], ai_narrative_categories=List[str])
     def run(
         self,
         cleaned_data: Dict[str, Any],

@@ -18,7 +18,6 @@ import hashlib
 import re
 import time
 from typing import Dict, Any, List, Optional, Tuple
-from haystack import component
 
 from core.monitoring.llm import LlmCall, ms_since, record_llm_call
 from core.utils.bounded_cache import BoundedCache
@@ -125,10 +124,9 @@ def _with_tables(page: Dict[str, Any]) -> str:
     return markdown
 
 
-@component
 class PDFToMarkdownConverter:
     """
-    Haystack component that converts PDF bytes to markdown text.
+    Converts PDF bytes to markdown text.
 
     This component extracts text from PDF files and structures it in markdown format
     to make it easier for AI models to process and understand the document structure.
@@ -139,14 +137,6 @@ class PDFToMarkdownConverter:
         # Optional callback(label) — set externally before pipeline.run().
         self.progress_callback = None
 
-    @component.output_types(
-        markdown_text=str,
-        extraction_status=str,
-        error_message=Optional[str],
-        page_count=int,
-        character_count=int,
-        figures=List[Dict[str, Any]]
-    )
     def run(
         self,
         pdf_bytes: bytes,

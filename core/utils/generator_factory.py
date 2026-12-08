@@ -124,7 +124,7 @@ def create_generator(agent_name: str) -> Any:
 class TrackedGenerator:
     """A chat generator that records each call's tokens and latency (#75).
 
-    Callers only use run(); it is not a Haystack component, so do not add it to
+    Callers only use run(); do not add it to
     a Pipeline (wrap it in a component, as NarrativeGenerator does)."""
 
     def __init__(self, agent_name: str, model: str, generator: MistralChatGenerator):

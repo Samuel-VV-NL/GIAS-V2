@@ -423,12 +423,10 @@ def get_comprehensive_aquanis_data(species_name: str) -> Dict[str, Any]:
 
 
 # ============================================================================
-# HAYSTACK COMPONENT FOR PIPELINE INTEGRATION
+# DATABASE CLASS (one of the six the species search queries)
 # ============================================================================
 
-from haystack import component
 
-@component
 class AquaNISComponent:
     """
     AquaNIS Component that handles fetching and caching of aquatic invasive species data.
@@ -444,18 +442,13 @@ class AquaNISComponent:
         """
         self.raw_store = None  # Must be set by pipeline before use
 
-    @component.output_types(
-        cached_data=Dict[str, Any],
-        aquanis_data=Dict[str, Any],
-        cache_status=str
-    )
     def run(self, species_name: str, raw_store=None) -> Dict[str, Any]:
         """
         Fetch AquaNIS data and save it as raw JSON (the fact memory reads it).
 
         Args:
             species_name: Scientific name to query
-            raw_store: RawDataStore instance (from SynonymCoordinator)
+            raw_store: RawDataStore instance (set by the species search)
 
         Returns:
             Dictionary with cached_data, aquanis_data, and cache_status

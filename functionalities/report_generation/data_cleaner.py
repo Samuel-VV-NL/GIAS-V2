@@ -5,7 +5,7 @@
 Data Cleaner Component
 =======================
 
-Haystack component that preprocesses categorized data for report generation.
+Report step that cleans the loaded facts for the report.
 
 Strips metadata, deduplicates identical values across sources, and detects
 contradictions — so downstream components (AI or structured) receive only
@@ -17,7 +17,6 @@ import logging
 import re
 import unicodedata
 from typing import Dict, List, Any, Optional, Set
-from haystack import component
 from rapidfuzz import fuzz
 
 logger = logging.getLogger(__name__)
@@ -33,7 +32,6 @@ _TRANSLATION_CACHE: Dict[str, str] = {}
 _NEAR_DUP_THRESHOLD = 92
 
 
-@component
 class DataCleanerComponent:
     """
     Preprocesses categorized data for report generation.
@@ -87,11 +85,6 @@ class DataCleanerComponent:
     def __init__(self):
         pass
 
-    @component.output_types(
-        cleaned_data=Dict[str, Any],
-        all_sources=List[str],
-        stats=Dict[str, int]
-    )
     def run(self, filtered_data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Clean and deduplicate categorized data.

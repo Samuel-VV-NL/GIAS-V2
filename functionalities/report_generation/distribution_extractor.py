@@ -5,7 +5,7 @@
 Distribution Table Extractor Component
 ========================================
 
-Haystack component that sits between DataCleanerComponent and the narrative
+Report step that sits between DataCleanerComponent and the narrative
 generator. When distribution_and_status is in the cleaned data, it:
 
 1. Extracts the distribution_records field
@@ -18,7 +18,6 @@ The structured rows feed the report's occurrence-records appendix table.
 """
 
 from typing import Dict, Any, List, Set
-from haystack import component
 
 from functionalities.report_generation.display_utils import INTERNAL_SOURCE_LABELS
 
@@ -75,7 +74,6 @@ _CONTINENT_BLOCKLIST: Set[str] = {
 }
 
 
-@component
 class DistributionTableExtractor:
     """
     Extracts distribution_records from cleaned data and renders a markdown table.
@@ -91,10 +89,6 @@ class DistributionTableExtractor:
     def __init__(self):
         pass
 
-    @component.output_types(
-        remaining_data=Dict[str, Any],
-        distribution_records=List[Dict[str, Any]]
-    )
     def run(self, cleaned_data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Extract distribution_records as structured rows for the report appendix.

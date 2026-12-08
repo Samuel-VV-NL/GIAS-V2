@@ -185,7 +185,7 @@ def run_research_round(store, species_name: str, universal_id: str, synonyms: li
                 enable_caching=enable_caching, search_filters=filters, on_api_results=on_api,
             )
             # Idempotent catch-all: merges anything not already reported per API.
-            final = (result.get("search_executor") or {}).get("search_results") or []
+            final = result.get("search_results") or []
             store.mutate(ws, add(final))
         except JobCancelled:
             raise

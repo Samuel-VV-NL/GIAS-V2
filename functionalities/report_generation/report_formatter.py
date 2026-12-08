@@ -6,7 +6,7 @@ Report Data Builder
 ===================
 
 Builds the structured pieces of the report that the WeasyPrint template renders
-but the per-category pipeline components don't produce directly:
+but the per-category report steps don't produce directly:
 
 - risk indicators  -> cover verdict tiles
 - management priority matrix
@@ -16,7 +16,7 @@ but the per-category pipeline components don't produce directly:
 - report metadata rows
 
 This is plain data-shaping logic reused by the report renderer's
-build_report_context() — not a Haystack component. The per-entry citation
+build_report_context(). The per-entry citation
 formatters and the translation/metadata lookups are preserved verbatim from the
 former markdown formatter; only the markdown assembly was removed.
 """

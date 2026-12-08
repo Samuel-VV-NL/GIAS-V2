@@ -116,62 +116,50 @@ def fetch_cabi_compendium_datasheet_urls(
 
 
 # ============================================================================
-# HAYSTACK PIPELINE COMPONENT
+# DATABASE CLASS (one of the six the species search queries)
 # ============================================================================
 
-try:
-    from haystack import component
+class CABIComponent:
+    """
+    CABI Thesaurus SPARQL lookups for the species search.
 
-    @component
-    class CABIComponent:
-        """
-        Haystack pipeline component for CABI Thesaurus SPARQL lookups.
+    Fetches Compendium datasheet URLs for a species name and saves them to
+    the RawDataStore, where the fact memory reads them.
+    """
 
-        Fetches Compendium datasheet URLs for a species name and persists them
-        to the shared RawDataStore so the categorisation step can reference them.
-        """
+    def __init__(self) -> None:
+        self.raw_store = None
 
-        def __init__(self) -> None:
-            self.raw_store = None
+    def run(self, species_name: str, raw_store=None) -> Dict[str, Any]:
+        """Fetch CABI datasheet URLs for the species, persist them to raw_store,
+        and report a cache_status of raw_saved, no_data, or error."""
+        if raw_store is not None:
+            self.raw_store = raw_store
 
-        @component.output_types(
-            cached_data=Dict[str, Any],
-            cabi_data=Dict[str, Any],
-            cache_status=str,
-        )
-        def run(self, species_name: str, raw_store=None) -> Dict[str, Any]:
-            """Fetch CABI datasheet URLs for the species, persist them to raw_store,
-            and report a cache_status of raw_saved, no_data, or error."""
-            if raw_store is not None:
-                self.raw_store = raw_store
+        try:
+            urls = fetch_cabi_compendium_datasheet_urls(species_name)
+        except Exception as e:
+            print(f"  [CABI] Error fetching datasheets for '{species_name}': {e}")
+            return {"cached_data": {}, "cabi_data": {}, "cache_status": "error"}
 
-            try:
-                urls = fetch_cabi_compendium_datasheet_urls(species_name)
-            except Exception as e:
-                print(f"  [CABI] Error fetching datasheets for '{species_name}': {e}")
-                return {"cached_data": {}, "cabi_data": {}, "cache_status": "error"}
+        if not urls:
+            return {"cached_data": {}, "cabi_data": {}, "cache_status": "no_data"}
 
-            if not urls:
-                return {"cached_data": {}, "cabi_data": {}, "cache_status": "no_data"}
+        cabi_data: Dict[str, Any] = {
+            "species_name": species_name,
+            "datasheet_urls": urls,
+            # First URL exposed as cabi_url so get_all_database_links_with_species
+            # picks it up automatically (scans for {source_lower}_url pattern).
+            "cabi_url": urls[0],
+            "source": "CABI",
+        }
 
-            cabi_data: Dict[str, Any] = {
-                "species_name": species_name,
-                "datasheet_urls": urls,
-                # First URL exposed as cabi_url so get_all_database_links_with_species
-                # picks it up automatically (scans for {source_lower}_url pattern).
-                "cabi_url": urls[0],
-                "source": "CABI",
-            }
+        if self.raw_store is not None:
+            self.raw_store.save_raw_data(species_name, "CABI", cabi_data)
 
-            if self.raw_store is not None:
-                self.raw_store.save_raw_data(species_name, "CABI", cabi_data)
+        return {
+            "cached_data": cabi_data,
+            "cabi_data": cabi_data,
+            "cache_status": "raw_saved",
+        }
 
-            return {
-                "cached_data": cabi_data,
-                "cabi_data": cabi_data,
-                "cache_status": "raw_saved",
-            }
-
-except ImportError:
-    # Haystack not installed — component unavailable, plain fetch function still works.
-    pass

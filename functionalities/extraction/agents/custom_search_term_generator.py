@@ -6,15 +6,13 @@ Search Term Generator Agent
 Generates intelligent search terms for invasive species research using AI.
 """
 
-from typing import List, Dict, Any
+from typing import Dict, Any
 from pathlib import Path
-from haystack import component
 from haystack.dataclasses import ChatMessage
 from core.utils.generator_factory import create_generator
 
 _PROMPT_FILE = Path(__file__).parent.parent / "prompts" / "custom_search_terms_prompt.md"
 
-@component
 class SearchTermGeneratorAgent:
     """
     Agent that generates targeted search terms using AI based on research topic and optional species name.
@@ -25,7 +23,6 @@ class SearchTermGeneratorAgent:
         self.generator = create_generator("custom_search_term_generator")
         self._prompt_template = _PROMPT_FILE.read_text(encoding="utf-8")
     
-    @component.output_types(search_terms=List[str], research_topic=str, species_name=str)
     def run(self, 
             research_topic: str,
             species_name: str,
