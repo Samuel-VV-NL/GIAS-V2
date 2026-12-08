@@ -181,7 +181,9 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
                 "reasoning": f"Read by {fig.get('read_by')} from figure {fig.get('figure_id')}"
                              f" ({fig.get('caption') or 'no caption'}); approved by the user.",
                 "status": "kept", "drop_reason": None,
-                "in_knowledge_base": isinstance(fig.get("value"), str) and fig["value"].strip() in in_kb,
+                # Approved values reach the figures file only at merge (#150), so they are in
+                # the knowledge base while their paper stays merged: the review rule (#108).
+                "in_knowledge_base": local_id in approvals,
                 "ai_marks": None,
             })
     return evidence, list(sources.values())
