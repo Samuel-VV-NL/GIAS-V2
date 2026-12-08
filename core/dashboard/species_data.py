@@ -9,7 +9,6 @@ This module contains the actual implementations for all get_*_data() functions.
 
 import json
 from typing import Any, Dict, List, Optional
-from pathlib import Path
 
 from core.dashboard.data_loaders import (
     load_categorized_species_json,
@@ -25,7 +24,7 @@ def get_taxonomic_data(species_name: str, universal_id: Optional[str] = None,
     """Get complete structured taxonomic data with multi-source support.
 
     `tax_identity` is the topic's {field: [entries]}; when not given it is read
-    from the AI-categorized JSON (Streamlit). Shiny passes it from the fact memory (#145).
+    from the AI-categorized JSON. Shiny passes it from the fact memory (#145).
     """
     default_data = {
         "species_name": species_name,
@@ -231,62 +230,6 @@ def get_available_databases(species_name: str, universal_id: Optional[str] = Non
     return sorted(databases)
 
 
-def get_database_url_from_raw_data(database_name: str, species_name: str, universal_id: Optional[str] = None) -> Optional[str]:
-    """
-    Extract database URL from raw API data JSON files.
-
-    Looks for URL fields like 'easin_url', 'gbif_url', etc. in the raw data.
-
-    Args:
-        database_name: Name of the database (e.g., 'EASIN', 'GBIF')
-        species_name: Scientific name of the species
-        universal_id: Optional universal species identifier
-
-    Returns:
-        URL string or None if not found
-    """
-    if not universal_id:
-        return None
-
-    # Use session-aware cache manager
-    cache_manager = get_cache_manager()
-    raw_data_dir = cache_manager.raw_api_data_dir() / universal_id / database_name
-
-    if not raw_data_dir.exists():
-        return None
-
-    # Look for JSON files in the database directory
-    json_files = list(raw_data_dir.glob('*.json'))
-    if not json_files:
-        return None
-
-    # Read the first JSON file (usually there's one per species name variant)
-    try:
-        with open(json_files[0], 'r', encoding='utf-8') as f:
-            raw_data = json.load(f)
-
-        # Try to find URL field (common patterns: easin_url, gbif_url, worms_url, etc.)
-        url_key = _DB_URL_KEY_OVERRIDES.get(database_name, f"{database_name.lower()}_url")
-
-        # Check in data section (incl. the metadata envelope WRiMS/WoRMS uses)
-        if 'data' in raw_data and isinstance(raw_data['data'], dict):
-            if url_key in raw_data['data']:
-                return raw_data['data'][url_key]
-            data_metadata = raw_data['data'].get('metadata')
-            if isinstance(data_metadata, dict) and url_key in data_metadata:
-                return data_metadata[url_key]
-
-        # Check at root level
-        if url_key in raw_data:
-            return raw_data[url_key]
-
-    except Exception as e:
-        print(f"Error reading raw data for {database_name}: {e}")
-        return None
-
-    return None
-
-
 def _build_wrims_introduced_url(envelope: Dict[str, Any], worms_url: str) -> Optional[str]:
     """Build the WRiMS introduced-register URL for a WoRMS record.
 
@@ -385,70 +328,6 @@ def get_all_database_links_with_species(universal_id: str) -> List[Dict[str, str
                 continue
 
     return links
-
-
-def get_species_metadata(species_name: str, universal_id: Optional[str] = None) -> Dict[str, Any]:
-    """Get species metadata including database keys."""
-    default_data = {
-        "gbif_key": None,
-        "aphia_id": None,
-        "iucn_taxon_id": None,
-        "match_type": "Unknown",
-        "data_source": "Unknown"
-    }
-
-    data = default_data.copy()
-    categorized_data = load_categorized_species_json(species_name, universal_id=universal_id)
-
-    if not categorized_data:
-        data["error"] = f"Species '{species_name}' not found in categorized cache"
-        return data
-
-    # Get sources
-    sources = categorized_data.get('sources', [])
-    if sources:
-        data['data_source'] = ', '.join(sources)
-
-    # Extract metadata
-    metadata_category = get_category_data(species_name, 'data_metadata', universal_id=universal_id)
-
-    # The metadata is stored in a 'metadata' field as an array with nested dict values
-    if 'metadata' in metadata_category:
-        metadata_info = extract_multi_source_field(metadata_category['metadata'])
-        metadata_dict = metadata_info['primary_value']
-
-        if isinstance(metadata_dict, dict):
-            if 'gbif_key' in metadata_dict:
-                data['gbif_key'] = metadata_dict['gbif_key']
-            if 'aphia_id' in metadata_dict:
-                data['aphia_id'] = metadata_dict['aphia_id']
-            if 'iucn_taxon_id' in metadata_dict:
-                data['iucn_taxon_id'] = metadata_dict['iucn_taxon_id']
-            if 'match_type' in metadata_dict:
-                data['match_type'] = metadata_dict['match_type']
-
-    # Fallback: Try direct field access (legacy format or alternate structure)
-    if data['gbif_key'] is None and 'gbif_key' in metadata_category:
-        field_info = extract_multi_source_field(metadata_category['gbif_key'])
-        if field_info['primary_value']:
-            data['gbif_key'] = field_info['primary_value']
-
-    if data['aphia_id'] is None and 'aphia_id' in metadata_category:
-        field_info = extract_multi_source_field(metadata_category['aphia_id'])
-        if field_info['primary_value']:
-            data['aphia_id'] = field_info['primary_value']
-
-    if data['iucn_taxon_id'] is None and 'iucn_taxon_id' in metadata_category:
-        field_info = extract_multi_source_field(metadata_category['iucn_taxon_id'])
-        if field_info['primary_value']:
-            data['iucn_taxon_id'] = field_info['primary_value']
-
-    if data['match_type'] == 'Unknown' and 'match_type' in metadata_category:
-        field_info = extract_multi_source_field(metadata_category['match_type'])
-        if field_info['primary_value']:
-            data['match_type'] = field_info['primary_value']
-
-    return data
 
 
 # New category data fetchers

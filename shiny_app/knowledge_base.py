@@ -4,8 +4,7 @@
 """
 Knowledge base view (#105): everything collected about the species, read-only.
 
-Layout and content follow the Streamlit knowledge base (wiki: Shiny Flow Map):
-taxonomic identity with name variants and conflict highlighting, common names
+Taxonomic identity with name variants and conflict highlighting, common names
 by language, distribution maps with EU presence and the conflict / unmapped
 lists, topic cards with a record modal, the sources panel and the CABI
 Compendium link. `extras()` gathers the slower data in one worker-thread call;
@@ -17,7 +16,7 @@ from pathlib import Path
 
 from shiny import ui
 
-from core.dashboard.dashboard_tools import get_all_database_links_with_species
+from core.dashboard.species_data import get_all_database_links_with_species
 from core.dashboard.overview_metrics import compute_overview_metrics
 from core.registries.topic_registry import StandardTopicRegistry
 from core.utils.field_structure import humanize_field_name
@@ -32,7 +31,7 @@ from shiny_app.research_service import topic_label
 from shiny_app import shell
 from shiny_app.shell import set_input_js
 
-# Categories the Streamlit knowledge base leaves out of the topic grid.
+# Categories left out of the topic grid.
 NOT_TOPICS = ("taxonomic_identity", "data_metadata", "needs_review")
 RANKS = ["genus", "family", "order", "class", "phylum", "kingdom"]
 _DB_COLORS = {"GBIF": "#4A90A4", "WRiMS": "#006BA6", "IUCN": "#22c55e", "EASIN": "#9333ea",
@@ -57,8 +56,8 @@ def distribution_summary(universal_id: str) -> dict | None:
     """Country statuses, EU presence, caption and the conflict / unmapped lists.
 
     From the fact memory (`views.country_statuses`), the same answer as the map
-    and Insights (#111). Colours and caption text still come from the Streamlit
-    map module, which the report's map renderer uses too."""
+    and Insights (#111). Colours and caption text come from the map drawing
+    module the report's map renderer uses too."""
     from core.fact_memory import load_memory
     from core.fact_memory.views import country_statuses, status_details
     from core.utils.session_context import get_session_cache_base
@@ -253,7 +252,7 @@ def value_text(value) -> str:
 
 def topic_keys(categorized_fields: dict, custom_topics: list[str]) -> list[str]:
     """Registry topics in registry order, then other data categories, then custom
-    research topics (Streamlit KB order)."""
+    research topics."""
     registry = [k for k in StandardTopicRegistry.get_all_topic_keys() if k not in NOT_TOPICS]
     extra = sorted(k for k in categorized_fields if k not in registry and k not in NOT_TOPICS)
     return registry + extra + [t for t in custom_topics if t not in registry and t not in extra]

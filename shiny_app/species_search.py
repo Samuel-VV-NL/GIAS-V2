@@ -10,9 +10,7 @@ each database result is a cancel point. A call in progress is not interruptible:
 after Cancel, the current resolution step or the current synonym's database calls
 finish first.
 
-Unlike the Streamlit ingest view, this does not clear the workspace cache when
-the species changes; whether the Shiny Search view should is a parity decision
-for the real port.
+A new species does not clear the workspace cache: earlier searches stay listed.
 """
 
 import copy

@@ -2,12 +2,12 @@
 # Copyright 2026 The GIAS Authors
 
 """
-GIAS — Shiny for Python spike (#105, epic #77).
+GIAS — the Shiny app (#105, epic #77).
 
 Workspace model: every piece of state belongs to a workspace id, never to
 Shiny's per-connection session.id, so accounts (#76) can later map one user to
-many workspaces. The id is the same URL token (`gias_cid`) the Streamlit app
-uses, so a Streamlit workspace link opens the same cache folder here.
+many workspaces. The id is the URL token `gias_cid`, which names the
+workspace's cache folder.
 
 Long work runs on the workspace JobRunner (jobs.py). A session only watches:
 the runner notifies it from the worker thread, and the session bumps a
@@ -100,13 +100,10 @@ logger = logging.getLogger(__name__)
 _DEV_USER = os.environ.get("GIAS_DEV_USER") or None
 if _DEV_USER:
     logger.warning("GIAS_DEV_USER is set: every visitor is signed in as %r", _DEV_USER)
-# The Streamlit workspace snapshot file, shared by both apps: research_state
-# is read and written by the Shiny app; routing is only read, to open a
-# workspace that was started in Streamlit.
+# The workspace snapshot file: research_state is read and written here.
 RESEARCH = WorkspaceState(on_change=RUNNER.notify, filename=SNAPSHOT_FILENAME, section="research_state",
                           # PDF bytes and OCR figures go to files next to the snapshot.
                           serialize=lambda state, folder: serialize_research_state(state, folder / PDF_SUBDIR))
-STREAMLIT_ROUTING = WorkspaceState(on_change=RUNNER.notify, filename=SNAPSHOT_FILENAME, section="routing")
 
 
 def _search_and_select(species_name: str, update) -> dict:
@@ -178,7 +175,7 @@ def _build_report(species_name: str, universal_id: str, categories: list[str], r
     """Report job: the report pipeline, PDF saved in the workspace.
 
     The PDF and its build inputs go into workspace state, so a refresh, a second
-    tab or a restart still finds the last report (the Streamlit #94 refresh loss).
+    tab or a restart still finds the last report (#94).
     The pipeline reports progress only at 2 % and 85 %, so a cancel lands just
     before the PDF render, after the AI narrative calls."""
     from functionalities.report_generation.pipeline import run_report_generation_pipeline
@@ -188,7 +185,6 @@ def _build_report(species_name: str, universal_id: str, categories: list[str], r
         species_name=species_name,
         universal_id=universal_id,
         # The AI needs taxonomic context even though it is no topic choice
-        # (same rule as Streamlit's generate_report_content).
         selected_categories=["taxonomic_identity", *categories],
         reference_style=reference_style,
         progress_callback=lambda fraction, message: update(fraction=fraction, message=message),
@@ -407,7 +403,7 @@ def _render_map(universal_id: str, kb_revision: str, update) -> dict:
     """Map job: the report's PNG renderer (10–40 s, kaleido), run once per species.
 
     Same images as the PDF report, so the dashboard and report share one map
-    code path. The renderer still imports the Streamlit map component (#101)."""
+    code path."""
     update(stage="render")
     written, _conflicts, _unmapped = render_distribution_map_png(universal_id, _map_dir(universal_id, kb_revision))
     return {extent: str(path) for extent, path in written.items()}
@@ -595,17 +591,6 @@ def server(input, output, session):
                 if message:
                     ui.notification_show(message, type=kind, duration=6)
 
-    @reactive.effect
-    def _adopt_streamlit_workspace():
-        """A workspace started in Streamlit: take over its species selection once."""
-        ws = workspace_id()
-        req(ws)
-        if STATE.get(ws).get("universal_id"):
-            return
-        routing = STREAMLIT_ROUTING.get(ws)
-        if routing.get("universal_id"):
-            STATE.update(ws, **{k: routing[k] for k in ("selected_species", "universal_id", "synonyms_searched") if k in routing})
-
     @reactive.calc
     def search_job():
         workspace_version()
@@ -614,7 +599,7 @@ def server(input, output, session):
         return RUNNER.latest(ws, SEARCH)
 
     # Search job this tab saw running, so only a search finishing while the tab
-    # watched it moves the tab to the knowledge base (as Streamlit's switch_page did).
+    # watched it moves the tab to the knowledge base.
     watched_search = {"id": None}
 
     @reactive.effect
@@ -852,7 +837,7 @@ def server(input, output, session):
     def _open_source():
         key = input.open_source()
         active_source.set(key)
-        # Opening a source fetches its PDF (as Streamlit did), unless it has one
+        # Opening a source fetches its PDF, unless it has one
         # or an earlier fetch for it is known.
         source = research.research_sources(research_view()).get(key)
         if source and research_service.can_fetch_pdf(source) and _source_job("fetch_pdf", source) is None:
@@ -1329,7 +1314,7 @@ def server(input, output, session):
                 ui.div(counts, class_="gias-muted small"),
             )
         # Controls stay usable during a build: the job got its inputs when it
-        # started, so changing them cannot restart or break it (Streamlit #102).
+        # started, so changing them cannot restart or break it (#102).
         return ui.input_checkbox_group("report_categories", None, choices=choices, selected=list(choices))
 
     @reactive.effect
@@ -1521,8 +1506,8 @@ app = App(
 )
 app.on_shutdown(RUNNER.shutdown)
 
-# Inactive workspaces are deleted after this many minutes (Streamlit: 300, as the
-# sidebar disclaimer says); 0 turns the clean-up off, e.g. for a dev server that
+# Inactive workspaces are deleted after this many minutes (300, as the sidebar
+# disclaimer says); 0 turns the clean-up off, e.g. for a dev server that
 # shares a cache folder with other work. Accounts (#76) will need per-account
 # retention instead.
 _TTL_MINUTES = int(os.environ.get("GIAS_WORKSPACE_TTL_MINUTES", "300"))

@@ -61,7 +61,7 @@ def archive_research_for_new_search(state: dict, new_universal_id: str, previous
     kept in research_archive/<universal_id>.json, never deleted, so a later
     "previous searches" view can restore it. Returns the archive path, if any.
 
-    Research states from before this tag (and from Streamlit) belong to the
+    Research states from before this tag belong to the
     search that was selected when they were made: previous_universal_id."""
     owner = state.get("universal_id") or previous_universal_id
     if not state.get("anchor_topics") or not owner or owner == new_universal_id:
@@ -150,7 +150,7 @@ def run_research_round(store, species_name: str, universal_id: str, synonyms: li
                        topics: list[str], filters: dict, enable_caching: bool, update) -> dict:
     """Job: search literature for each topic; sources appear as each API reports.
 
-    Topics run one after another (as in Streamlit); within a topic the APIs run
+    Topics run one after another; within a topic the APIs run
     in parallel inside the source finder."""
     ws = get_session_id()  # the job's workspace (run_in_workspace)
     round_id = uuid.uuid4().hex[:8]
@@ -229,7 +229,7 @@ def can_fetch_pdf(source: dict) -> bool:
 
 
 def auto_pdf_filename(source: dict) -> str:
-    """Readable file name for a fetched PDF: title, else DOI, else id (as Streamlit)."""
+    """Readable file name for a fetched PDF: title, else DOI, else id."""
     from core.utils.universal_identifier import sanitize_for_id
     title, doi = source.get("title") or "", source.get("doi") or ""
     base = sanitize_for_id(title)[:60] if title else sanitize_for_id(doi) if doi else f"source_{str(source.get('id', '')).replace('-', '')[:8]}"
@@ -246,7 +246,7 @@ def attach_pdf(state: dict, key: str, pdf_bytes: bytes, filename: str) -> None:
 
 
 def clear_pdf(state: dict, key: str, workspace_folder: Path) -> None:
-    """Remove a source's PDF and everything derived from it (as Streamlit's Clear PDF).
+    """Remove a source's PDF and everything derived from it.
 
     The PDF and the document text files are deleted too: the serializer writes a
     source's PDF only once."""
@@ -285,7 +285,7 @@ def source_metadata(source: dict) -> dict:
 
 def analyze_source_job(store, key: str, species_name: str, universal_id: str, workspace_folder: Path, update) -> dict:
     """Job: prepare the document once (OCR/translation), then run the study-context
-    extraction and the topic suggestion in parallel (as Streamlit's analysis worker)."""
+    extraction and the topic suggestion in parallel."""
     from contextvars import copy_context
 
     from core.utils.cache_manager import get_extracted_data_dir
@@ -366,8 +366,7 @@ def topics_to_extract(source: dict) -> list[str]:
 
 
 def ensure_custom_prompt(state: dict, topic: str, species_name: str) -> bool:
-    """Custom topics need a generated extraction prompt first (Streamlit's
-    ensure_custom_prompt_exists, without the session)."""
+    """Custom topics need a generated extraction prompt first."""
     from functionalities.extraction.pipelines.custom_pipeline import run_prompt_generation
     from functionalities.extraction.utils.prompt_loader import prompt_exists
     if topic not in state.get("custom_topics", []) or prompt_exists(topic):
@@ -467,7 +466,7 @@ def extract_source_job(store, key: str, extra_topics: list[str], species_name: s
 
 
 def rejected_facts(source: dict, topic: str) -> set[str]:
-    """Facts the user unticked. Older Streamlit snapshots saved these sets as the
+    """Facts the user unticked. Older snapshots saved these sets as the
     string "set()" (json default=str); anything not a list counts as empty."""
     value = (source.get("rejected_facts") or {}).get(topic)
     return set(value) if isinstance(value, list) else set()
@@ -486,8 +485,7 @@ def set_fact_included(state: dict, key: str, topic: str, field: str, included: b
 
 
 def merge_source_job(store, workspace_state, key: str, universal_id: str, update) -> dict:
-    """Job: merge the source's ticked facts into the knowledge base (Streamlit's
-    _run_source_merge). One merge per workspace at a time.
+    """Job: merge the source's ticked facts into the knowledge base. One merge per workspace at a time.
 
     What the Shiny views show comes from the fact memory, which reads the
     approval from `merged` and the unticked facts in the research state (#148).
@@ -678,7 +676,7 @@ def record_figure_approvals(source: dict, universal_id: str) -> None:
 
 # ── Find more, manual papers, delete, custom topics (slice 5) ───────────────
 
-MAX_CHAT_EXCHANGES = 8  # custom-topic clarification turns, as in Streamlit
+MAX_CHAT_EXCHANGES = 8  # custom-topic clarification turns
 
 STATUS_FACETS = {
     "Has PDF": has_pdf,
@@ -751,7 +749,7 @@ def pdf_file_problem(path: Path) -> str | None:
 
 
 def add_manual_papers(state: dict, files: list[tuple[str, bytes]]) -> list[str]:
-    """Uploaded PDFs as research sources (Streamlit's Add Papers). Returns their keys."""
+    """Uploaded PDFs as research sources. Returns their keys."""
     keys = []
     for name, pdf_bytes in files:
         key = f"manual_{uuid.uuid4().hex[:8]}"

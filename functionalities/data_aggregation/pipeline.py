@@ -6,8 +6,6 @@ Species Database Integration Pipeline
 A Haystack Pipeline for extracting species information from multiple databases.
 """
 
-import json
-import logging
 import time
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -17,10 +15,9 @@ from typing import Dict, Any, Optional
 # Haystack imports
 from haystack import component, Pipeline
 from haystack.components.routers import ConditionalRouter
-from haystack.dataclasses import ChatMessage
 
 # Import API components and agents
-from functionalities.data_aggregation.api.gbif import GBIFComponent, _get_gbif_species_match
+from functionalities.data_aggregation.api.gbif import GBIFComponent
 from functionalities.data_aggregation.api.wrims import WRiMSComponent
 from functionalities.data_aggregation.api.IUCN import IUCNComponent
 from functionalities.data_aggregation.api.easin import EASINComponent
@@ -31,7 +28,6 @@ from core.services.categorize_to_json import CategorizationComponent
 from core.services.species_resolver import resolve_species
 from core.utils.universal_identifier import generate_cache_id
 from core.cache_layer.raw_data_store import RawDataStore
-from core.utils.config_loader import get_api_key
 from core.utils.subrequest_failures import collect
 
 
@@ -61,7 +57,7 @@ class ParallelAPIComponent:
     Fans out to the 6 database components for the synonym-aware pipeline. Each child component's run() is reused unchanged
     and executed in its own thread (ThreadPoolExecutor). The fan-in / as_completed
     loop runs on the calling (pipeline) thread, so db_progress_callback fires there
-    too — safe to update Streamlit widgets from it.
+    too.
 
     Thread safety: each child writes to its own RawDataStore source subdirectory
     (one isolated file per species×source), so concurrent save_raw_data calls never
@@ -355,16 +351,3 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
             "status": "error",
             "error_message": str(e)
         }
-
-
-if __name__ == "__main__":
-    import sys
-
-    if len(sys.argv) != 2:
-        print("Usage: python -m functionalities.data_aggregation.pipeline <species name>")
-        sys.exit(1)
-
-    result = run_species_database_pipeline_with_synonyms(sys.argv[1])
-    print(f"\nStatus: {result.get('categorization_status')}  |  universal_id: {result.get('universal_id')}")
-    print(f"Categorized data: {result.get('categorized_path')}")
-    sys.exit(0 if result.get("categorization_status") == "success" else 1)

@@ -2,7 +2,7 @@
 # Copyright 2026 The GIAS Authors
 
 """
-GIAS — frontend/utils/icons.py
+GIAS — shiny_app/icons.py
 ================================
 Dependency-free inline-SVG helpers for raw-HTML render contexts.
 

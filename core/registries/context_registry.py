@@ -89,22 +89,9 @@ class ContextPromptRegistry:
         """Return mapping of context key to prompt filename."""
         return {key: ctx.prompt_file for key, ctx in cls.CONTEXTS.items()}
 
-    @classmethod
-    def get_context_definition(cls, key: str) -> ContextDefinition:
-        """Get a specific context definition by key."""
-        if key not in cls.CONTEXTS:
-            raise ValueError(
-                f"Unknown context key '{key}'. "
-                f"Available: {list(cls.CONTEXTS.keys())}"
-            )
-        return cls.CONTEXTS[key]
 
     @classmethod
     def is_context_key(cls, key: str) -> bool:
         """Check if a key belongs to the context registry."""
         return key in cls.CONTEXTS
 
-    @classmethod
-    def get_all_definitions(cls) -> Dict[str, Dict[str, Any]]:
-        """Return all context definitions as dictionaries."""
-        return {key: ctx.to_dict() for key, ctx in cls.CONTEXTS.items()}

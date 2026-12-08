@@ -11,10 +11,7 @@ from the GBIF API. Wrapped for Haystack integration.
 import requests
 from core.utils.http_client import http_get
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Dict, List, Any, Optional
-from haystack.tools import Tool
-import json
-import sys
+from typing import Dict, Any, Optional
 
 from core.services.locality_blob_splitter import split_locality_blob
 from core.utils.species_name_utils import get_binomial_name, get_author_string
@@ -518,41 +515,3 @@ class GBIFComponent:
             return {
                 "cached_data": {}, "gbif_data": {}, "cache_status": "error"
             }
-
-# ============================================================================
-# HAYSTACK TOOL WRAPPER (Legacy Support)
-# ============================================================================
-
-gbif_tool = Tool(
-    name="get_core_species_data",
-    description="Gets comprehensive species data from GBIF. Returns a dictionary with taxonomy, scientific name, habitat details, locality-based distribution statuses, synonyms, vernacular names, descriptions, media (images/videos/sounds), bibliographic references, type specimens, child taxa (subspecies/varieties), and occurrence records with detailed geographic and institutional information.",
-    parameters={
-        "species_name": {"type": "string", "description": "The scientific or common name of the species (e.g., 'Panthera leo', 'Lepomis gibbosus')."}
-    },
-    function=get_core_species_data
-)
-
-# ============================================================================
-# TEST EXECUTION BLOCK
-# ============================================================================
-
-if __name__ == "__main__":
-    # Check if a species name was provided as a command-line argument
-    if len(sys.argv) > 1:
-        species_to_test = sys.argv[1]
-    else:
-        # Use a default species that has distribution data
-        species_to_test = "Lepomis gibbosus" 
-
-    print(f"--- Running GBIF Core Data test for taxon: '{species_to_test}' ---")
-    
-    # Call the main function to get the data
-    species_data = get_core_species_data(species_to_test)
-    
-    # Check if data was returned and print it in a readable format
-    if species_data:
-        print("--- Successfully retrieved core data from GBIF: ---")
-        # Use json.dumps for pretty-printing the dictionary
-        print(json.dumps(species_data, indent=4))
-    else:
-        print(f"--- No data found for taxon: '{species_to_test}' ---")

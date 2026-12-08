@@ -259,8 +259,3 @@ def _build_ss_query(raw_query: str) -> str:
         parts.append(keywords[0])    # single keyword, no grouping needed
 
     return " ".join(parts)
-
-
-if __name__ == "__main__":
-    print("Semantic Scholar Search API Module")
-    print("Run with a query to test: e.g. python -m functionalities.source_finding.api.semantic_scholar_search")

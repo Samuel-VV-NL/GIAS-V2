@@ -5,7 +5,7 @@
 Deep research view (#105), slice 1: read-only topics, filters, sources list
 and study panel over the workspace's research_state.
 
-research_state is the Streamlit snapshot format (core/cache_layer/
+research_state is the workspace snapshot format (core/cache_layer/
 workspace_snapshot.py), kept in its serialized form: PDFs are files
 (`_uploaded_pdf_file`), never bytes in memory. Pure helpers + UI builders;
 the server logic stays in app.py.
@@ -53,7 +53,7 @@ def research_sources(research_state: dict) -> dict:
 
 
 def status_badge(source: dict) -> tuple[str, str]:
-    """(label, Bootstrap colour) — the Streamlit list's status rules."""
+    """(label, Bootstrap colour) for a source's research status."""
     if source.get("merged"):
         n = source.get("merged_fact_count")
         return (f"✓ merged · {n} facts" if n else "✓ merged"), "success"
@@ -88,7 +88,7 @@ def _badge(label: str, colour: str):
 def topics_ui(research_state: dict, counts: dict, selected: list[str]):
     """1 · Topics: a checkbox per topic still to research, with its
     knowledge-base counts; researched topics are listed but not tickable
-    (as in Streamlit; Reset re-runs them). `selected` keeps the user's ticks
+    (Reset re-runs them). `selected` keeps the user's ticks
     when the list is redrawn."""
     researched = set(research_state.get("researched_topics", []))
     keys = list(research_state.get("anchor_topics", [])) + list(research_state.get("custom_topics", []))
@@ -286,7 +286,7 @@ def extract_topics_id(source: dict) -> str:
 
 
 def default_ticks(source: dict) -> list[str]:
-    """Suggested topics ticked by default: strong matches (score >= 0.9), as in Streamlit."""
+    """Suggested topics ticked by default: strong matches (score >= 0.9)."""
     base = set(source.get("pre_analysis_topics", source.get("topics", [])))
     suggestions = (source.get("suggested_topics_analysis") or {}).get("suggestions") or {}
     return [t for t, d in suggestions.items() if t not in base and (d.get("score") or 0) >= 0.9]
@@ -577,7 +577,7 @@ CONFIDENCE_HELP = ("Confidence is an AI estimate of how likely each topic is cov
 
 def _provenance(source: dict, via: str):
     """How the source was found: APIs (search terms on hover), and for web results
-    the badges and search relevance Streamlit showed."""
+    their badges and search relevance."""
     if not via:
         return None
     apis = source.get("source_api") or []

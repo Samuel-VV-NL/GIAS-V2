@@ -21,7 +21,6 @@ report object and render_report_pdf() renders it (Jinja2 -> HTML -> WeasyPrint).
 
 import tempfile
 from datetime import datetime
-from pathlib import Path
 from typing import Dict, List, Any, Optional
 from haystack import Pipeline
 
@@ -297,28 +296,3 @@ def run_report_generation_pipeline(
             'success': False,
             'error': f'Unexpected error during report generation: {str(e)}'
         }
-
-
-# ============================================================================
-# TESTING
-# ============================================================================
-
-if __name__ == "__main__":
-    print("Testing Report Generation Pipeline")
-    print("=" * 80)
-
-    test_result = run_report_generation_pipeline(
-        species_name="Procambarus clarkii",
-        universal_id="urn:lsid:marinespecies.org:taxname:606418",
-        selected_categories=['taxonomic_identity', 'morphological_traits', 'distribution'],
-    )
-
-    if test_result['success']:
-        print(f"\nPipeline test successful!")
-        print(f"  Generated: {test_result['report_filename']}")
-        print(f"  Categories: {test_result['categories_included']}")
-        print(f"  PDF size: {len(test_result['pdf_bytes'])} bytes")
-    else:
-        print(f"\nPipeline test failed: {test_result['error']}")
-
-    print("\nReport Generation Pipeline test completed!")

@@ -70,7 +70,7 @@ class ExtractionVerificationAgent:
     def run(
         self,
         extracted_data: Dict[str, Any],
-        source_text: str = "",  # kept for backward compatibility; no longer used by the prompt
+        source_text: str = "",  # builds the paragraph resolver when none is passed
         species_name: str = "",
         research_topic: str = "",
         universal_id: Optional[str] = None,

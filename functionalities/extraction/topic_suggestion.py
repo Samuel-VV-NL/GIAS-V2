@@ -5,7 +5,7 @@
 Topic Suggestion Service
 
 Analyzes a source document's structure (TOC, abstract, keywords) and scores
-each topic's relevance using AI. Pure service layer — no Streamlit imports.
+each topic's relevance using AI. Pure service layer.
 
 Used by source_extraction.py to power per-card topic suggestions.
 """

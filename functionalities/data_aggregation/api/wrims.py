@@ -10,13 +10,10 @@ from core.utils.config_loader import get_contact_email
 from core.utils.http_client import http_get
 import requests
 import json
-import time
-import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import copy_context
 from typing import Dict, List, Any, Optional
 from urllib.parse import quote
-from haystack.tools import Tool
 
 import logging
 
@@ -678,42 +675,3 @@ class WRiMSComponent:
             return {
                 "cached_data": {}, "wrims_data": {}, "cache_status": "error"
             }
-
-
-# ============================================================================
-# HAYSTACK TOOL WRAPPER (Legacy Support)
-# ============================================================================
-
-wrims_tool = Tool(
-    name="get_wrims_species_data",
-    description="Get comprehensive marine species data from WRiMS (World Register of Introduced Marine Species) including taxonomy, distribution, invasion status, synonyms, common names, related taxa, biological attributes, and scientific literature references. Returns structured data ready for database integration.",
-    parameters={
-        "species_name": {"type": "string", "description": "Scientific name of the species (e.g., 'Carcinus maenas', 'Mytilus galloprovincialis')"}
-    },
-    function=get_wrims_structured_data
-)
-
-# ============================================================================
-# TEST EXECUTION BLOCK
-# ============================================================================
-
-if __name__ == "__main__":
-    # Check if a species name was provided as a command-line argument
-    if len(sys.argv) > 1:
-        species_to_test = sys.argv[1]
-    else:
-        # Use a default species if no argument is given
-        species_to_test = "Carcinus maenas"
-
-    print(f"--- Running WRiMS structured data test for: '{species_to_test}' ---")
-    
-    # Call the main data gathering function
-    structured_data = get_wrims_structured_data(species_to_test)
-    
-    # Pretty-print the final result
-    if structured_data.get('found_in_worms'):
-        print("--- Successfully retrieved and processed data from WoRMS: ---")
-        print(json.dumps(structured_data, indent=4))
-    else:
-        print(f"--- No data found for species: '{species_to_test}' ---")
-        print(json.dumps(structured_data, indent=4))

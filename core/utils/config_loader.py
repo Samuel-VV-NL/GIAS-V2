@@ -31,7 +31,7 @@ def get_project_root() -> Path:
 def _load_secrets() -> dict:
     """API keys from .streamlit/secrets.toml in the project root.
 
-    The file keeps its Streamlit-era path until #154 decides where keys live.
+    The file keeps this path until #154 decides where keys live.
     """
     import toml
     return toml.load(str(get_project_root() / ".streamlit" / "secrets.toml"))

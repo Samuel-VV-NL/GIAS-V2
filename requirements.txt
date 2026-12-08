@@ -1,17 +1,9 @@
-# Pin to 1.50.x — shell.css uses data-testid CSS hooks that track Streamlit
-# internals. Drift between releases. Bump manually after testing CSS selectors.
-streamlit>=1.50.0,<1.51.0
-streamlit-elements==0.1.*
-# Native st.pdf viewer (PDF.js). Pin to the 1.0.x line: 2.0.x needs
-# streamlit>=1.51 (imports streamlit.components.v2), which our <1.51 pin lacks.
-streamlit-pdf>=1.0.8,<2.0
+shiny==1.9.0
 haystack-ai==2.18.0
 mistral-haystack==0.3.1
-httpx>=0.27.0
-pydantic>=2.0.0
 pandas>=2.3.0
 plotly==6.5.2
-# Charts for the dashboard and report (#139). Streamlit 1.50 needs altair<6.
+# Charts for Insights and the report (#139); below 6 until a new major is tested.
 # vl-convert renders static SVG without Chrome and supplies the browser JS bundle.
 altair>=5.5,<6
 vl-convert-python>=1.9,<2
@@ -21,8 +13,8 @@ pymupdf>=1.24.0
 numpy>=1.26.0
 langdetect>=1.0.9
 deep-translator>=1.11.4
-# kaleido 1.x drives external Chrome (via choreographer) — no bundled Chromium.
-# Cloud needs packages.txt: chromium. See packages.txt comment.
+# kaleido 1.x drives an external Chrome (via choreographer) for the map PNGs:
+# install chromium from packages.txt (the Containerfile does).
 kaleido==1.2.0
 choreographer==1.2.1
 langcodes>=3.5.0

@@ -404,7 +404,7 @@ class StandardTopicRegistry:
     }
 
     # Highlight colours per topic — used by the PDF preview annotator and the UI legend.
-    # Stored as hex strings for CSS/Streamlit and converted to (r, g, b) 0-1 tuples for PyMuPDF.
+    # Stored as hex strings for CSS and converted to (r, g, b) 0-1 tuples for PyMuPDF.
     TOPIC_COLORS: Dict[str, str] = {
         'taxonomic_identity':      '#B8E0F7',  # light blue
         'biological_traits':       '#C8F0D0',  # light green
@@ -417,17 +417,6 @@ class StandardTopicRegistry:
         'detection_monitoring':    '#D0E8FF',  # light teal
     }
 
-    @classmethod
-    def get_topic_color_hex(cls, topic_key: str) -> str:
-        """Return hex colour string for a topic key, or a neutral grey fallback."""
-        return cls.TOPIC_COLORS.get(topic_key, '#E0E0E0')
-
-    @classmethod
-    def get_topic_color_rgb(cls, topic_key: str) -> tuple:
-        """Return (r, g, b) tuple in 0-1 range for PyMuPDF highlight annotation."""
-        hex_color = cls.get_topic_color_hex(topic_key).lstrip('#')
-        r, g, b = (int(hex_color[i:i+2], 16) / 255.0 for i in (0, 2, 4))
-        return (r, g, b)
 
     # System categories for backend use
     SYSTEM_CATEGORIES = {
@@ -440,10 +429,6 @@ class StandardTopicRegistry:
         """Get list of all topic keys (underscore format)."""
         return list(cls.TOPICS.keys())
 
-    @classmethod
-    def get_all_display_names(cls) -> List[str]:
-        """Get list of all display names (user-facing format)."""
-        return [topic.display_name for topic in cls.TOPICS.values()]
 
     @classmethod
     def get_topic(cls, key: str) -> Optional[TopicDefinition]:
@@ -524,21 +509,6 @@ class StandardTopicRegistry:
         """
         return {key: topic.dashboard_card for key, topic in cls.TOPICS.items()}
 
-    @classmethod
-    def get_valid_categories(cls, include_system_categories: bool = True) -> List[str]:
-        """
-        Get list of all valid category keys for validation.
-
-        Args:
-            include_system_categories: Whether to include data_metadata and needs_review
-
-        Returns:
-            List of valid category keys
-        """
-        categories = cls.get_all_topic_keys()
-        if include_system_categories:
-            categories.extend(cls.SYSTEM_CATEGORIES.keys())
-        return categories
 
     @classmethod
     def normalize_topic_name(cls, name: str) -> Optional[str]:

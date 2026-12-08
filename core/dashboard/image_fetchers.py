@@ -27,14 +27,13 @@ from core.utils.config_loader import get_contact_email
 # cached-data and GBIF fallbacks below still run for those.
 _WIKIPEDIA_IMAGE_CACHE = BoundedCache(max_items=256)
 
-def get_species_image_url(species_name: str, universal_id: Optional[str] = None, gbif_key: Optional[int] = None) -> Optional[str]:
+def get_species_image_url(species_name: str, universal_id: Optional[str] = None) -> Optional[str]:
     """
     Get species image URL, prioritizing Wikipedia, then cached image_url, then GBIF media.
 
     Args:
         species_name: The species name
         universal_id: Optional universal identifier for cache lookup
-        gbif_key: Optional GBIF taxon key (kept for backwards compatibility, not used)
 
     Returns:
         Image URL string or None

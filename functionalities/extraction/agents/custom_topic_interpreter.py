@@ -276,35 +276,3 @@ class TopicInterpreterAgent:
 
         except Exception:
             return []
-
-
-# ============================================================================
-# TEST EXECUTION
-# ============================================================================
-
-if __name__ == "__main__":
-    """Test the topic interpreter agent."""
-
-    print("=== Testing CTS Topic Interpreter Agent ===\n")
-
-    # Create agent
-    agent = TopicInterpreterAgent()
-
-    # Test cases
-    test_topics = [
-        ("invasive potential", "Dreissena polymorpha"),
-        ("climate change resilience", ""),
-        ("economic impact on fisheries", "Procambarus clarkii")
-    ]
-
-    for custom_topic, species_name in test_topics:
-        print(f"\nTest: '{custom_topic}'" + (f" for {species_name}" if species_name else ""))
-        print("-" * 80)
-
-        result = agent.run(custom_topic=custom_topic, species_name=species_name)
-
-        print("\nFull Interpretation:")
-        print(result['full_interpretation'])
-        print("\n" + "=" * 80)
-
-    print("\n=== Tests Complete ===")

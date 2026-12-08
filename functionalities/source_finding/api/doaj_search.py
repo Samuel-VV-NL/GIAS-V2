@@ -238,7 +238,3 @@ def _url_encode_query(query: str) -> str:
     """URL-encode a query string for use in the DOAJ path-based API."""
     from urllib.parse import quote
     return quote(query, safe="")
-
-
-if __name__ == "__main__":
-    print("DOAJ Search API Module")

@@ -22,7 +22,7 @@ from core.utils.config_loader import get_secret
 _API_ENDPOINT = "https://api.openalex.org/works"
 
 # Email for the OpenAlex polite pool (higher rate limits, no API key required).
-# Users should set OPENALEX_EMAIL in .streamlit/secrets.toml.
+# Set OPENALEX_EMAIL in .streamlit/secrets.toml.
 OPENALEX_EMAIL: str = get_secret("OPENALEX_EMAIL") or ""
 
 # OpenAlex topic IDs that best match each standard research topic.
@@ -268,7 +268,3 @@ def _reconstruct_abstract(inv_index: Optional[Dict[str, List[int]]]) -> str:
         return " ".join(words)
     except (ValueError, TypeError):
         return ""
-
-
-if __name__ == "__main__":
-    print("OpenAlex Search API Module")
