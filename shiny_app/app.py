@@ -382,12 +382,12 @@ def _kb_memory_data(species_name: str, universal_id: str) -> dict:
     """
     memory = load_memory(get_session_cache_base(create=False), universal_id)
     topics = {e["topic"] for e in views.facts(memory)} | {t for e in views.facts(memory) for t in e["tags"]}
-    fields = {t: views.topic_fields(memory, t) for t in topics}
-    fields["taxonomic_identity"] = views.topic_fields(memory, "taxonomic_identity",
+    fields = {t: views.facts_by_field(memory, t) for t in topics}
+    fields["taxonomic_identity"] = views.facts_by_field(memory, "taxonomic_identity",
                                                       also_fields=("authority", "authorship", "species_name"))
     return {
         "fields": {t: f for t, f in fields.items() if f},
-        "tagged": {t: f for t in topics if (f := views.topic_fields(memory, t, tagged=True))},
+        "tagged": {t: f for t in topics if (f := views.facts_by_field(memory, t, tagged=True))},
         "counts": views.topic_counts(memory),
         "sources": sorted({s["db"] for s in memory["sources"] if s["source_type"] == "database"}),
         "tax_data": get_taxonomic_data(species_name, fields["taxonomic_identity"]),

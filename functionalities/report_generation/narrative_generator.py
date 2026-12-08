@@ -256,6 +256,8 @@ class NarrativeGeneratorComponent:
                 if not isinstance(entry, dict):
                     trimmed.append(entry)
                     continue
+                # Fact ids stay out of the prompt until the narrative cites by id (#159).
+                entry = {k: v for k, v in entry.items() if k != 'fact_ids'}
                 fact = entry.get('fact')
                 fact_size = len(json.dumps(fact, ensure_ascii=False))
                 if fact_size > _FIELD_SIZE_LIMIT:
@@ -263,7 +265,6 @@ class NarrativeGeneratorComponent:
                         f"[DIAG] dropped oversized fact in "
                         f"'{category_name}.{field_name}' ({fact_size} bytes)"
                     )
-                    entry = dict(entry)
                     entry['fact'] = (
                         "[large dataset omitted from narrative — see structured tables in report]"
                     )

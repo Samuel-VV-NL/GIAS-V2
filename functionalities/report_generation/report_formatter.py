@@ -372,6 +372,7 @@ class ReportDataBuilder:
                         "fact": text,
                         "sources": best.get('sources', []),
                         "agreement": best.get('agreement', 'single'),
+                        "fact_ids": best.get('fact_ids', []),
                     })
                 continue
 
@@ -380,6 +381,7 @@ class ReportDataBuilder:
                     "fact": f"{label}: {self._scalar_str(fact)}",
                     "sources": best.get('sources', []),
                     "agreement": best.get('agreement', 'single'),
+                    "fact_ids": best.get('fact_ids', []),
                     "translated_from": best.get('translated_from'),
                 })
             elif isinstance(fact, list) and fact and isinstance(fact[0], dict):
@@ -402,6 +404,7 @@ class ReportDataBuilder:
                     "fact": f"{label}: {self._chip_text(fact)}",
                     "sources": best.get('sources', []),
                     "agreement": best.get('agreement', 'single'),
+                    "fact_ids": best.get('fact_ids', []),
                     "translated_from": best.get('translated_from'),
                 })
 
