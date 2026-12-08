@@ -71,8 +71,6 @@ def get_category_data(species_name: str, category: str, universal_id: Optional[s
     """
     Get data from a specific AI category.
 
-    If universal_id is not provided, attempts to get it from Streamlit session state.
-
     Args:
         species_name: Scientific name
         category: Category name (taxonomic_identity, distribution, etc.)
@@ -81,19 +79,6 @@ def get_category_data(species_name: str, category: str, universal_id: Optional[s
     Returns:
         Category data dictionary or empty dict if not found
     """
-    # Try to get universal_id from Streamlit session state if not provided.
-    # Guard with get_script_run_ctx(suppress_warning=True) so this never emits
-    # ScriptRunContext warnings when called from pipelines or CLI scripts.
-    if universal_id is None:
-        try:
-            from streamlit.runtime.scriptrunner import get_script_run_ctx
-            if get_script_run_ctx(suppress_warning=True) is not None:
-                import streamlit as st
-                if hasattr(st.session_state, 'universal_id'):
-                    universal_id = st.session_state.universal_id
-        except Exception:
-            pass  # Streamlit not available or version mismatch
-
     categorized_data = load_categorized_species_json(species_name, universal_id)
     if not categorized_data:
         return {}

@@ -81,31 +81,6 @@ def get_species_name_variations(species_name: str) -> list:
     return variations
 
 
-def update_streamlit_input_with_standardized_name(raw_input: str):
-    """
-    Standardize species name and update Streamlit session state to show corrected version in input field.
-    This runs BEFORE any pipeline to correct user input immediately.
-
-    Args:
-        raw_input: Whatever the user typed in the input field
-
-    Returns:
-        standardized_name: The corrected species name
-    """
-    standardized_name = standardize_species_name(raw_input)
-
-    try:
-        import streamlit as st
-        if hasattr(st, 'session_state'):
-            # Force update the input field to show standardized name
-            st.session_state.user_input_corrected = standardized_name
-            print(f"Input corrected: '{raw_input}' → '{standardized_name}'")
-    except Exception as e:
-        print(f"Could not update input field: {e}")
-
-    return standardized_name
-
-
 def get_binomial_name(full_string):
     """
     Extracts the first two words (Genus species) using a regex pattern.

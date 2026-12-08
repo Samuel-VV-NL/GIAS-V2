@@ -34,12 +34,6 @@ from core.cache_layer.raw_data_store import RawDataStore
 from core.utils.config_loader import get_api_key
 from core.utils.subrequest_failures import collect
 
-# Import Streamlit for caching (if available)
-try:
-    import streamlit as st
-except ImportError:
-    st = None
-
 
 # Each database is a self-contained Haystack component that owns the full path for its
 # source: API extraction, flattening/standardization through the universal SQL layer, and
