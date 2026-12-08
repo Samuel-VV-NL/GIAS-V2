@@ -21,8 +21,9 @@ from typing import Dict, Iterable, List
 
 from core.cache_layer.raw_data_store import RawDataStore
 from core.cache_layer.workspace_snapshot import DOC_SUBDIR, STATE_FILENAME, load_document
-from core.fact_memory.database import (MAPPING_FILE, apply_place_judgements,
+from core.fact_memory.database import (MAPPING_FILE, apply_place_judgements, apply_topic_judgements,
                                        database_evidence, database_observations)
+from core.services import topic_judge
 from core.services.place_judge import judgements_path, load_judgements
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.literature import literature_evidence, passage_observations
@@ -31,7 +32,7 @@ from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 18
+BUILD_VERSION = 19
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -54,8 +55,9 @@ def _inputs(workspace: Path, uid: str) -> Iterable[Path]:
     resolution = _resolution_path(workspace, uid)
     if resolution.is_file():
         yield resolution
-    if judgements_path(workspace, uid).is_file():
-        yield judgements_path(workspace, uid)
+    for path in (judgements_path(workspace, uid), topic_judge.judgements_path(workspace, uid)):
+        if path.is_file():
+            yield path
     yield MAPPING_FILE
 
 
@@ -163,6 +165,7 @@ def _build(workspace: Path, universal_id: str, markdown: dict, approvals: dict) 
     raw_dir = workspace / "raw_api_data" / universal_id
     db_evidence, db_sources = (database_evidence(raw_dir, resolution.get("corrected_name"))
                                if raw_dir.is_dir() else ([], []))
+    n_ai_fallback = apply_topic_judgements(db_evidence, topic_judge.load_judgements(workspace, universal_id))
     lit_evidence, lit_sources = literature_evidence(
         workspace / "extracted_data" / universal_id,
         approvals,
@@ -189,6 +192,8 @@ def _build(workspace: Path, universal_id: str, markdown: dict, approvals: dict) 
         "by_field_kind": dict(Counter(e["field_kind"] for e in evidence)),
         "drop_reasons": dict(Counter(e["drop_reason"] for e in evidence if e["drop_reason"])),
         "observations_by_kind": dict(Counter(o["kind"] for o in observations)),
+        # Facts filed by the AI fallback's saved answers (#148): fields the table does not know.
+        "ai_fallback": n_ai_fallback,
         # Occurrences placed by the place judge's saved answers (#54).
         "places_judged": n_judged,
         # The passage tagger's marks after the code checks (#55): what failed, and why.

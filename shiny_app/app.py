@@ -48,6 +48,7 @@ from core.utils.session_context import (
 from functionalities.report_generation.map_renderer import render_distribution_map_png
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
 from core.fact_memory import load_memory, views
+from core.services.topic_judge import judge_unplaced_facts
 from core.fact_memory.evidence_package import build_package
 from core.monitoring import compute
 from shiny_app import insights, knowledge_base, research, research_service, searches, shell
@@ -380,6 +381,8 @@ def _kb_memory_data(species_name: str, universal_id: str) -> dict:
     also shows (#58); `counts`: {topic: (facts, sources)}; `sources`: databases
     with data. The identity card also gets the authority and name records.
     """
+    # A search made before the AI fallback (#148) gets its unknown fields filed on first open.
+    judge_unplaced_facts(get_session_cache_base(create=False), universal_id)
     memory = load_memory(get_session_cache_base(create=False), universal_id)
     topics = {e["topic"] for e in views.facts(memory)} | {t for e in views.facts(memory) for t in e["tags"]}
     fields = {t: views.facts_by_field(memory, t) for t in topics}
@@ -483,6 +486,7 @@ def _search_progress_ui(job):
         ("Expand synonyms", state(bool(synonyms), False), f"{len(synonyms)} variant(s): " + " · ".join(synonyms) if synonyms else ""),
         ("Query databases", state(queried_all, stage == "query"),
          f"synonym {synonym['current']} of {synonym['total']}: {synonym['name']}" if synonym and not queried_all else ""),
+        ("Categorize fields", state(stage == "done", queried_all), ""),
     ]
     pipeline = ui.div(
         ui.strong("Pipeline"),

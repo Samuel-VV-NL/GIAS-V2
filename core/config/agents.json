@@ -16,6 +16,11 @@
       "temperature": 0,
       "description": "Judges place names code cannot settle (#54): kind, ISO-2 country, water type; closed answers only"
     },
+    "topic_judge": {
+      "model": "mistral-medium-latest",
+      "temperature": 0.1,
+      "description": "AI fallback (#148): files database facts the mapping table does not know into a topic and tags, from the closed topic list; same model as the categoriser it replaces"
+    },
     "passage_tagger": {
       "model": "mistral-medium-latest",
       "temperature": 0,
