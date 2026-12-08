@@ -5,14 +5,12 @@
 Category Filter Component
 =========================
 
-Haystack component that filters categorized data to selected categories.
+Filters the loaded topics to the ones selected for the report.
 """
 
 from typing import Dict, List, Any
-from haystack import component
 
 
-@component
 class CategoryFilterComponent:
     """
     Filters categorized species data to only selected categories.
@@ -25,10 +23,6 @@ class CategoryFilterComponent:
         """Initialize the category filter component."""
         pass
 
-    @component.output_types(
-        filtered_data=Dict[str, Any],
-        categories_included=List[str]
-    )
     def run(self, categorized_data: Dict[str, Any], selected_categories: List[str]) -> Dict[str, Any]:
         """
         Filter categorized data to selected categories.

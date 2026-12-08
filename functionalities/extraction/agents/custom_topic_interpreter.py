@@ -17,13 +17,11 @@ The interpretation explains:
 
 from typing import Dict, Any
 from pathlib import Path
-from haystack import component
 from haystack.dataclasses import ChatMessage
 from core.utils.generator_factory import create_generator
 
 _PROMPT_FILE = Path(__file__).parent.parent / "prompts" / "custom_topic_interpreter_prompt.md"
 
-@component
 class TopicInterpreterAgent:
     """
     CTS Agent 1: Topic Interpreter
@@ -162,7 +160,6 @@ class TopicInterpreterAgent:
             "scope_boundaries": self._extract_section(response_text, "Scope Boundaries:"),
         }
 
-    @component.output_types(interpretation=str, key_concepts=list, scope_boundaries=str, full_interpretation=str)
     def run(self, custom_topic: str, species_name: str = "") -> Dict[str, Any]:
         """
         Generate an interpretation of a custom research topic.

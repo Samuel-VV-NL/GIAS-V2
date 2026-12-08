@@ -16,7 +16,6 @@ and reasoning for each suggestion.
 import logging
 from typing import Dict, Any, List, Optional
 from pathlib import Path
-from haystack import component
 from haystack.dataclasses import ChatMessage
 
 from core.registries.topic_registry import StandardTopicRegistry
@@ -25,10 +24,9 @@ from functionalities.extraction.utils.json_parser import recover_json_from_respo
 logger = logging.getLogger(__name__)
 
 
-@component
 class DocumentTopicAnalyzer:
     """
-    Haystack component that analyzes document TOC and suggests relevant topics.
+    Analyzes a document's TOC and suggests relevant topics.
 
     The analyzer dynamically loads available topics (standard + custom) and
     uses AI to score relevance based on document structure.
@@ -91,12 +89,6 @@ For each topic listed above, determine relevance based ONLY on the TOC.
 - Base scores ONLY on TOC, not on general knowledge
 - Be conservative - only high scores for explicit mentions"""
 
-    @component.output_types(
-        topic_suggestions=Dict[str, Any],
-        analysis_status=str,
-        error_message=Optional[str],
-        topics_suggested=int
-    )
     def run(
         self,
         toc_text: str,

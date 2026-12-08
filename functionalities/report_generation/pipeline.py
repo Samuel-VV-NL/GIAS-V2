@@ -5,9 +5,7 @@
 Report Generation Pipeline (RGP)
 =================================
 
-Haystack pipeline that generates the species report PDF from categorized data.
-
-Pipeline flow:
+Generates the species report PDF from the fact memory, as plain calls in order:
     JSONLoaderComponent
       -> CategoryFilterComponent
       -> DataCleanerComponent
@@ -22,7 +20,6 @@ report object and render_report_pdf() renders it (Jinja2 -> HTML -> WeasyPrint).
 import tempfile
 from datetime import datetime
 from typing import Dict, List, Any, Optional
-from haystack import Pipeline
 
 from functionalities.report_generation.json_loader import JSONLoaderComponent
 from functionalities.report_generation.category_filter import CategoryFilterComponent
@@ -172,71 +169,38 @@ def run_report_generation_pipeline(
         )
 
         # ====================================================================
-        # BUILD PIPELINE
+        # LOAD -> FILTER -> CLEAN -> PULL OUT TABLES -> NARRATIVE (plain calls, in order)
         # ====================================================================
-        # json_loader -> category_filter -> data_cleaner -> distribution_extractor
-        #   -> regulatory_extractor -> narrative_generator
-        # The components emit STRUCTURED data; build_report_context() shapes it
-        # into the report object and render_report_pdf() renders the PDF.
-        pipeline = Pipeline()
+        # The steps emit STRUCTURED data; build_report_context() shapes it into
+        # the report object and render_report_pdf() renders the PDF.
+        if progress_callback:
+            progress_callback(0.02, "Loading and cleaning species data...")
 
-        pipeline.add_component("json_loader", JSONLoaderComponent())
-        pipeline.add_component("category_filter", CategoryFilterComponent())
-        pipeline.add_component("data_cleaner", DataCleanerComponent())
-        pipeline.add_component("distribution_extractor", DistributionTableExtractor())
-        pipeline.add_component("regulatory_extractor", RegulatoryStatusExtractor())
+        loaded = JSONLoaderComponent().run(species_name=species_name, universal_id=universal_id)
+        filtered = CategoryFilterComponent().run(
+            categorized_data=loaded['categorized_data'], selected_categories=selected_categories)
+        categories_included = filtered.get('categories_included', selected_categories)
+        cleaner_out = DataCleanerComponent().run(filtered_data=filtered['filtered_data'])
+        cleaned_data = cleaner_out.get('cleaned_data', {})
+        all_sources = cleaner_out.get('all_sources', [])
+        stats = cleaner_out.get('stats', {})
+        if stats:
+            print(f"\nData cleaning stats: {stats}")
+
+        distribution = DistributionTableExtractor().run(cleaned_data=cleaned_data)
+        distribution_records = distribution.get('distribution_records', [])
+        regulatory = RegulatoryStatusExtractor().run(cleaned_data=distribution['remaining_data'])
+        regulatory_status = regulatory.get('regulatory_status', [])
+        remaining_data = regulatory.get('remaining_data', {})
 
         narrative_component = NarrativeGeneratorComponent()
         if progress_callback:
             narrative_component.progress_callback = progress_callback
-        pipeline.add_component("narrative_generator", narrative_component)
-
-        pipeline.connect("json_loader.categorized_data", "category_filter.categorized_data")
-        pipeline.connect("category_filter.filtered_data", "data_cleaner.filtered_data")
-        pipeline.connect("data_cleaner.cleaned_data", "distribution_extractor.cleaned_data")
-        pipeline.connect("distribution_extractor.remaining_data", "regulatory_extractor.cleaned_data")
-        pipeline.connect("regulatory_extractor.remaining_data", "narrative_generator.cleaned_data")
-        pipeline.connect("data_cleaner.all_sources", "narrative_generator.all_sources")
-
-        # ====================================================================
-        # RUN PIPELINE
-        # ====================================================================
-        if progress_callback:
-            progress_callback(0.02, "Loading and cleaning species data...")
-
-        result = pipeline.run(
-            {
-                "json_loader": {"species_name": species_name, "universal_id": universal_id},
-                "category_filter": {"selected_categories": selected_categories},
-                "narrative_generator": {
-                    "species_name": species_name,
-                    "reference_style": reference_style,
-                    "citation_map": citation_map,
-                    "universal_id": universal_id,
-                },
-            },
-            include_outputs_from={
-                "category_filter", "data_cleaner",
-                "distribution_extractor", "regulatory_extractor", "narrative_generator",
-            },
-        )
-
-        # ====================================================================
-        # EXTRACT STRUCTURED RESULTS
-        # ====================================================================
-        categories_included = result.get('category_filter', {}).get(
-            'categories_included', selected_categories)
-        cleaned_data = result.get('data_cleaner', {}).get('cleaned_data', {})
-        all_sources = result.get('data_cleaner', {}).get('all_sources', [])
-        stats = result.get('data_cleaner', {}).get('stats', {})
-        if stats:
-            print(f"\nData cleaning stats: {stats}")
-
-        distribution_records = result.get('distribution_extractor', {}).get('distribution_records', [])
-        regulatory_status = result.get('regulatory_extractor', {}).get('regulatory_status', [])
-        remaining_data = result.get('regulatory_extractor', {}).get('remaining_data', {})
-        narratives = result.get('narrative_generator', {}).get('narratives', {})
-        ai_narrative_categories = result.get('narrative_generator', {}).get('ai_narrative_categories', [])
+        narrative = narrative_component.run(
+            cleaned_data=remaining_data, all_sources=all_sources, species_name=species_name,
+            reference_style=reference_style, citation_map=citation_map, universal_id=universal_id)
+        narratives = narrative.get('narratives', {})
+        ai_narrative_categories = narrative.get('ai_narrative_categories', [])
 
         if not narratives and not cleaned_data:
             return {

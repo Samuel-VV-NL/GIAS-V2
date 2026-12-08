@@ -614,12 +614,10 @@ def get_wrims_structured_data(species_name: str) -> Dict[str, Any]:
     return structured_data
 
 # ============================================================================
-# HAYSTACK COMPONENT FOR PIPELINE INTEGRATION
+# DATABASE CLASS (one of the six the species search queries)
 # ============================================================================
 
-from haystack import component
 
-@component
 class WRiMSComponent:
     """
     WRiMS Component that handles data fetching, processing, and caching.
@@ -634,18 +632,13 @@ class WRiMSComponent:
         """
         self.raw_store = None  # Must be set by pipeline before use
     
-    @component.output_types(
-        cached_data=Dict[str, Any],
-        wrims_data=Dict[str, Any],
-        cache_status=str
-    )
     def run(self, species_name: str, raw_store=None) -> Dict[str, Any]:
         """
         Fetch WRiMS data and save it as raw JSON (the fact memory reads it).
 
         Args:
             species_name: Scientific name to query
-            raw_store: RawDataStore instance (from SynonymCoordinator in synonym-aware pipeline)
+            raw_store: RawDataStore instance (set by the species search)
         """
         try:
             # Use provided raw_store if available, otherwise use instance variable (backward compatibility)

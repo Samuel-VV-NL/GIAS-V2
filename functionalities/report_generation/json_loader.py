@@ -5,7 +5,7 @@
 JSON Loader Component
 =====================
 
-Haystack component that loads a species' facts for the report from the fact
+Loads a species' facts for the report from the fact
 memory (#147, #108), in the {topic: {field: [entry]}} shape the report
 components read. Paper passages count once the user approved them. The
 country table gets the map's country statuses (`views.country_statuses`, #111)
@@ -13,12 +13,10 @@ as `normalized_countries`, so the report, the map and the Knowledge base agree.
 """
 
 from typing import Dict, List, Any
-from haystack import component
 
 from functionalities.report_generation.display_utils import COUNTRY_STATUS_LABEL
 
 
-@component
 class JSONLoaderComponent:
     """Loads a species' facts from the fact memory for the report."""
 
@@ -26,13 +24,6 @@ class JSONLoaderComponent:
         """Initialize the JSON loader component."""
         pass
 
-    @component.output_types(
-        categorized_data=Dict[str, Any],
-        all_categories=List[str],
-        sources=List[str],
-        species_name=str,
-        universal_id=str
-    )
     def run(self, species_name: str, universal_id: str) -> Dict[str, Any]:
         """
         Load a species' facts from the fact memory, grouped by topic and field.

@@ -12,13 +12,11 @@ Handles:
 """
 
 from typing import Dict, Any
-from haystack import component
 from haystack.dataclasses import ChatMessage
 from functionalities.extraction.utils.json_parser import recover_json_from_response
 from core.utils.generator_factory import create_generator
 
 
-@component
 class SpeciesNameValidatorAgent:
     """
     AI agent that validates and corrects species names.
@@ -33,7 +31,6 @@ class SpeciesNameValidatorAgent:
         """Create the Mistral generator used for name validation."""
         self.generator = create_generator("species_name_validator")
 
-    @component.output_types(corrected_name=str, translation_applied=bool, confidence=str, original_input=str, explanation=str)
     def run(self, user_input: str) -> Dict[str, Any]:
         """
         Validate and correct a species name input.

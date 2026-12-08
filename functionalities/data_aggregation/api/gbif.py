@@ -451,12 +451,10 @@ def get_core_species_data(species_name: str, accepted_key: Optional[int] = None)
     }
 
 # ============================================================================
-# HAYSTACK COMPONENT FOR PIPELINE INTEGRATION
+# DATABASE CLASS (one of the six the species search queries)
 # ============================================================================
 
-from haystack import component
 
-@component
 class GBIFComponent:
     """
     GBIF Component that handles fetching, flattening, and caching of core species data.
@@ -474,18 +472,13 @@ class GBIFComponent:
         # files under another taxon bring no data (#112). None = no check.
         self.accepted_key = None
     
-    @component.output_types(
-        cached_data=Dict[str, Any],
-        gbif_data=Dict[str, Any],
-        cache_status=str
-    )
     def run(self, species_name: str, raw_store=None) -> Dict[str, Any]:
         """
         Fetch GBIF data and save it as raw JSON (the fact memory reads it).
 
         Args:
             species_name: Scientific name to query
-            raw_store: RawDataStore instance (from SynonymCoordinator in synonym-aware pipeline)
+            raw_store: RawDataStore instance (set by the species search)
         """
         try:
 

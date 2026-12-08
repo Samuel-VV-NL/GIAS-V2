@@ -3,7 +3,7 @@
 # Copyright 2026 The GIAS Authors
 """
 Aquatic Species Source Finding Pipeline
-A Haystack Pipeline-based approach for sequential source discovery workflow.
+Runs every search term on every literature API, then deduplicates and caches the results.
 
 APIs run per search term:
   - Semantic Scholar:  broad academic coverage with citation metrics
@@ -23,7 +23,6 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional, Callable
 
 # Haystack imports
-from haystack import component, Pipeline
 
 # Import all search functions
 from functionalities.source_finding.api.tavily_search import (
@@ -147,11 +146,9 @@ def _search_one_api(api: str, search_term: str, species_name: str,
 # COMPONENT: SEARCH EXECUTOR
 # ============================================================================
 
-@component
 class SearchExecutorComponent:
     """
-    Pipeline component that executes search terms across all configured APIs
-    and caches results per API.
+    Executes search terms across all configured APIs and caches results per API.
 
     APIs: Semantic Scholar, Europe PMC, OpenAlex, DOAJ (management-core only),
     Google Scholar (first 2 search terms only) and Tavily (one grey-literature call per
@@ -170,17 +167,9 @@ class SearchExecutorComponent:
     def __init__(self, enable_caching: bool = True):
         """`enable_caching` toggles reuse of previously discovered sources across runs."""
         self.enable_caching = enable_caching
-        # Optional callback(api, results), set before pipeline.run() (#104).
+        # Optional callback(api, results), set before run() (#104).
         self.on_api_results: Optional[Callable[[str, List[Dict[str, Any]]], None]] = None
 
-    # ------------------------------------------------------------------
-    # Output type signature
-    # ------------------------------------------------------------------
-    @component.output_types(
-        search_results=List[Dict[str, Any]],
-        total_results=int,
-        api_breakdown=Dict[str, Any],
-    )
     def run(
         self,
         search_terms: List[str],
@@ -544,24 +533,6 @@ def _write_cache_file(
 # PIPELINE CONSTRUCTION
 # ============================================================================
 
-def create_source_finding_pipeline(enable_caching: bool = True) -> Pipeline:
-    """
-    Create and configure the source finding pipeline.
-
-    Pipeline flow: Search Terms → [Semantic Scholar + Europe PMC + OpenAlex + DOAJ +
-    Google Scholar + Tavily] → Deduplicated Results
-    Search terms are provided externally (from registry or AI agent).
-
-    Returns:
-        Configured Pipeline object ready for execution
-    """
-    pipeline = Pipeline()
-    pipeline.add_component(
-        "search_executor", SearchExecutorComponent(enable_caching=enable_caching)
-    )
-    return pipeline
-
-
 # ============================================================================
 # CONVENIENCE FUNCTIONS
 # ============================================================================
@@ -593,8 +564,7 @@ def run_source_finding_pipeline(
                          results before cross-API deduplication.
 
     Returns:
-        Dictionary containing pipeline results with search_results, total_results,
-        cache_filepath, and api_breakdown.
+        Dict with search_results, total_results and api_breakdown.
     """
     if not search_terms:
         raise ValueError(
@@ -603,16 +573,7 @@ def run_source_finding_pipeline(
             "or SearchTermGeneratorAgent for custom topics."
         )
 
-    pipeline = create_source_finding_pipeline(enable_caching=enable_caching)
-    pipeline.get_component("search_executor").on_api_results = on_api_results
-
-    result = pipeline.run({
-        "search_executor": {
-            "search_terms": search_terms,
-            "species_name": species_name,
-            "research_topic": research_topic,
-            "search_filters": search_filters or {},
-        }
-    })
-
-    return result
+    executor = SearchExecutorComponent(enable_caching=enable_caching)
+    executor.on_api_results = on_api_results
+    return executor.run(search_terms=search_terms, species_name=species_name,
+                        research_topic=research_topic, search_filters=search_filters or {})

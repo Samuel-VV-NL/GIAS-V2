@@ -5,7 +5,7 @@
 Regulatory Status Extractor Component
 ======================================
 
-Haystack component that extracts regulatory/listing/status fields from cleaned
+Report step that extracts regulatory/listing/status fields from cleaned
 species data and renders them as a traceable "Regulatory Status" box.
 
 Every line in the box cites its source database. No AI judgements — facts only.
@@ -19,7 +19,6 @@ be a Mistral Small classification call per report.
 import copy
 from typing import Any, Dict, List
 
-from haystack import component
 
 from core.fact_memory.field_kinds import REGULATORY_LISTING
 from functionalities.report_generation.display_utils import (
@@ -37,7 +36,6 @@ _KNOWN_LABELS = {
 }
 
 
-@component
 class RegulatoryStatusExtractor:
     """
     Extracts regulatory/status fields from cleaned data and renders a traceable box.
@@ -47,10 +45,6 @@ class RegulatoryStatusExtractor:
     render them again.
     """
 
-    @component.output_types(
-        remaining_data=Dict[str, Any],
-        regulatory_status=List[Dict[str, Any]],
-    )
     def run(self, cleaned_data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Extract the regulatory listing fields as structured rows.
