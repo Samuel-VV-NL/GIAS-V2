@@ -63,7 +63,24 @@
             "Distribution": "distribution_and_status",
             "habit": "biological_traits",
             "life form": "biological_traits",
-            "discussion": "taxonomic_identity"
+            "discussion": "taxonomic_identity",
+            "Fecha de introducción del taxón": "distribution_and_status",
+            "Usos": "impacts",
+            "Evaluación del riesgo": "management_biosecurity",
+            "Distribución del taxón en las regiones naturales": "distribution_and_status",
+            "Región de Colombia": "distribution_and_status",
+            "Autoridades Ambientales en Jurisdicción del territorio de distribución del taxón": "management_biosecurity",
+            "Grupo biológico": "taxonomic_identity",
+            "Distribución del taxón en las áreas protegidas del SIRAP": "distribution_and_status",
+            "El taxón es huésped": "biological_traits",
+            "Tipo de introducción del taxón": "introduction_pathways",
+            "Distribución global": "distribution_and_status",
+            "Lugar de procedencia": "distribution_and_status",
+            "El taxón cuenta con plan de manejo": "management_biosecurity",
+            "El taxón es salobre": "habitat_ecology",
+            "Estatus en Colombia": "distribution_and_status",
+            "Presencia en Humedales de Bogotá": "distribution_and_status",
+            "Categoria de amenaza Catálogo de Plantas de Colombia": "distribution_and_status"
           }
         }
       },
