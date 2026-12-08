@@ -139,6 +139,9 @@ def convert_extracted_field_to_categorized(
         entry['verification_confidence'] = field_data['verification_confidence']
     if 'verification_verdict' in field_data:
         entry['verification_verdict'] = field_data['verification_verdict']
+    # A value read from a figure and approved by the user (#150): where it was read.
+    if 'figure' in field_data:
+        entry['figure'] = field_data['figure']
 
     return entry
 

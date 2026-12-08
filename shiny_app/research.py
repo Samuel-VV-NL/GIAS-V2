@@ -12,6 +12,7 @@ the server logic stays in app.py.
 """
 
 import json
+from urllib.parse import quote
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -263,12 +264,16 @@ class StudyView:
     fetch_job: Any = None           # latest jobs for this source (shiny_app.jobs.Job)
     analyze_job: Any = None
     extract_job: Any = None
+    figures_job: Any = None
     merge_job: Any = None
+    file_route: str | None = None    # route serving this workspace's research files (figure images)
     ticked: list[str] | None = None  # extraction topics the user ticked, kept across redraws
     # Unticked facts. Not compared: a fact toggle is saved, but must not redraw
     # the panel (the checkbox already shows it; the open tab stays put).
     rejected: dict = field(default_factory=dict, compare=False)
     tab: str | None = field(default=None, compare=False)  # open results tab, kept across redraws
+    # Ticked figure values (#150); not compared, like `rejected`.
+    figures_approved: list = field(default_factory=list, compare=False)
 
 
 def action_js(action: str, key: str) -> str:
@@ -423,6 +428,70 @@ def _topic_facts(view: StudyView, topic: str, result: dict):
     return ui.div(ui.p(hint, class_="gias-muted small"), *rows, class_="gias-fact-list")
 
 
+def _figure_toggle_js(key: str, value_id: str) -> str:
+    target = json.dumps({"key": key, "value_id": value_id})
+    return f"Shiny.setInputValue('figure_toggle', Object.assign({target}, {{approved: this.checked}}), {{priority: 'event'}})"
+
+
+def _figure_value(view: StudyView, value: dict, value_id: str):
+    """One printed value: unticked until the user approves it next to the image (#150)."""
+    approved, merged = value_id in view.figures_approved, bool(view.source.get("merged"))
+    topic = value.get("topic")
+    if merged:
+        box = ui.span("✓ ", title="Merged") if approved else None
+    else:
+        box = ui.tags.input(type="checkbox", class_="form-check-input me-2", checked=True if approved else None,
+                            disabled=None if topic else True, onchange=_figure_toggle_js(view.key, value_id),
+                            title=None if topic else "No topic: this value can't be merged")
+    text = f"{value.get('value')} {value.get('unit') or ''}".strip()
+    return ui.div(ui.tags.label(box, ui.strong((value.get("refers_to") or "Value") + ": "), text,
+                                ui.span(" · " + (topic_label(topic) if topic else "no topic"), class_="gias-muted small"),
+                                class_="form-check-label"), class_="gias-fact")
+
+
+def _figures_panel(view: StudyView):
+    """Each figure with its image, caption and the values printed in it; logos are left out."""
+    readings = [r for r in view.source.get("figure_readings") or [] if r.get("figure_type") != "logo"]
+    if not readings:
+        return ui.p("No figures with data were found.", class_="gias-muted")
+    cards = []
+    for r in readings:
+        page = r.get("page")
+        file_name = f"{view.source.get('id', view.key)}_figures/{research_service.figure_file_name(r)}"
+        values = [_figure_value(view, v, research_service.figure_value_id(r, i))
+                  for i, v in enumerate(r.get("printed_values") or [])]
+        cards.append(ui.div(
+            ui.tags.img(src=f"{view.file_route}&file={quote(file_name)}", alt=r.get("caption") or "Figure",
+                        loading="lazy", class_="gias-figure-img") if view.file_route else None,
+            ui.div(
+                ui.p(ui.strong(r.get("caption") or f"Figure {r.get('id')}"), " ",
+                     ui.tags.a(f"page {page} ", shell.icon("external", 12), href=f"{view.pdf_src}#page={page}",
+                               target="_blank", rel="noopener", class_="small") if page and view.pdf_src else None),
+                ui.p(r.get("error") or r.get("description") or "", class_="gias-muted small"),
+                *values,
+                ui.p("No values printed in this figure.", class_="gias-muted small") if not values and not r.get("error") else None,
+                class_="gias-figure-text"),
+            class_="gias-figure"))
+    hint = ("Values read from figures by AI, not copied from the text. They are unticked: tick only the ones you "
+            "checked against the image.") if not view.source.get("merged") else "Values read from figures."
+    return ui.div(ui.p(hint, class_="gias-muted small"), *cards)
+
+
+def _figures_section(view: StudyView):
+    """The Read figures button: after extraction, before merge (#150)."""
+    source, key, job = view.source, view.key, view.figures_job
+    if source.get("merged") or not research_service.extracted_topics(source):
+        return None
+    if _running(job):
+        return _busy((job.progress or {}).get("stage") or "Reading figures…")
+    failed = ui.p(f"Reading figures failed: {job.error}", class_="text-danger small") if job is not None and job.status == "failed" else None
+    if source.get("figure_readings") is not None:
+        return failed
+    return ui.div(failed, _button("Read figures", "read_figures", key,
+                                  tip="AI reads the values printed in this paper's figures; you approve each one"),
+                  class_="my-2")
+
+
 def _context_summary(context: dict):
     if context.get("context_status") == "failed":
         return ui.p(f"Context extraction failed: {context.get('error_message') or 'Unknown error'}", class_="text-warning")
@@ -455,7 +524,10 @@ def _results_tabs(view: StudyView):
         n = len(result.get("extracted_data") or {})
         label = f"{topic_label(topic)} ({n})" if status in ("success", "no_data") else f"{topic_label(topic)} ✕"
         panels.append(ui.nav_panel(label, _topic_facts(view, topic, result), value=topic))
-    values = ["__summary__"] * bool(context) + list(results)
+    if source.get("figure_readings") is not None:
+        n = sum(len(r.get("printed_values") or []) for r in source["figure_readings"])
+        panels.append(ui.nav_panel(f"Figures ({n})", _figures_panel(view), value="__figures__"))
+    values = ["__summary__"] * bool(context) + list(results) + ["__figures__"] * (source.get("figure_readings") is not None)
     return ui.navset_card_tab(*panels, id=results_tabs_id(source), selected=view.tab if view.tab in values else None)
 
 
@@ -562,6 +634,7 @@ def study_panel_ui(view: StudyView | None):
         body.append(_analysis_section(view))
         if source.get("suggested_topics_analysis") is not None or source.get("extraction_results"):
             body.append(_extract_section(view))
+    body.append(_figures_section(view))
     body.append(_results_tabs(view))
     if not source.get("merged"):
         body.append(_merge_section(view))

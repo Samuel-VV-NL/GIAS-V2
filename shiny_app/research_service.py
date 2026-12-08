@@ -14,6 +14,8 @@ searches never overwrite each other.
 `store` is the research_state section store (shiny_app.workspace_state.WorkspaceState).
 """
 
+import base64
+import json
 import uuid
 # Module level, so the test harness can make research pools serial while recording.
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -255,7 +257,8 @@ def clear_pdf(state: dict, key: str, workspace_folder: Path) -> None:
         path.unlink()
     remove_document_files(source.get("document"), doc_dir(workspace_folder))
     for k in ("uploaded_pdf", "pdf_filename", "_uploaded_pdf_file", "document", "suggested_topics_analysis",
-              "pre_analysis_topics", "context_results", "translated_from", "translation_failed", "translation_note"):
+              "pre_analysis_topics", "context_results", "translated_from", "translation_failed", "translation_note",
+              "figure_readings", "figure_reading_file", "figure_read_at", "figure_values_approved"):
         source.pop(k, None)
     source["uploaded_pdf"] = None
 
@@ -512,7 +515,17 @@ def merge_source_job(store, workspace_state, key: str, universal_id: str, update
         skipped_total += skipped
         if added:
             by_topic[topic] = by_topic.get(topic, 0) + added
+    for topic, data in approved_figure_facts(source).items():
+        metadata = {"research_topic": topic, "topic_type": "custom" if topic in custom else "standard",
+                    "source_title": source.get("title", "Research Source"),
+                    "extraction_timestamp": source.get("figure_read_at")}
+        added, skipped = merge_extracted_data_dict(extracted_data=data, metadata=metadata, categorized_data=categorized)
+        added_total += added
+        skipped_total += skipped
+        if added:
+            by_topic[topic] = by_topic.get(topic, 0) + added
     save_categorized_data_by_id(universal_id, categorized)
+    record_figure_approvals(source, universal_id)
     GeoNormalizationService().normalize_distribution(universal_id)
 
     def mark(s: dict) -> None:
@@ -531,6 +544,133 @@ def merge_source_job(store, workspace_state, key: str, universal_id: str, update
     # The knowledge base changed: views reload it, the map renders again.
     workspace_state.update(ws, kb_revision=uuid.uuid4().hex[:8])
     return {"added": added_total, "skipped": skipped_total}
+
+
+# ── Figures (#150) ──────────────────────────────────────────────────────────
+# Values printed in a figure are read by a vision model, so they are not copied
+# from the paper text. They become facts only when the user ticks them next to
+# the image (unticked by default): the one exception to No Value Unless Copied.
+
+def extracted_topics(source: dict) -> dict[str, str]:
+    """{topic: label} of the topics extracted from this source: what a figure value can be filed under."""
+    return {t: topic_label(t) for t, r in (source.get("extraction_results") or {}).items()
+            if r.get("extraction_status") in ("success", "no_data")}
+
+
+def figure_value_id(reading: dict, index: int) -> str:
+    return f"p{reading.get('page')}_{reading.get('id')}#{index}"
+
+
+def figure_file_name(reading: dict) -> str:
+    """The figure's image file in research_pdfs/<source id>_figures/ (as the snapshot writes it)."""
+    return f"p{reading.get('page')}_{reading.get('id')}"
+
+
+def _with_image(figure: dict, fig_dir: Path) -> dict:
+    """The figure with its image as a data URI. After a reload a figure has only a
+    file name; the reader still prefers a sharp crop from the PDF when it can make one."""
+    path = fig_dir / str(figure.get("file") or "")
+    if figure.get("image_base64") or not figure.get("file") or not path.is_file():
+        return figure
+    mime = "image/png" if path.suffix == ".png" else "image/jpeg"
+    return {**figure, "image_base64": f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode()}
+
+
+def _paper_folder(universal_id: str, source: dict) -> Path:
+    """The paper's folder in extracted_data, where its extraction files are. Extraction names
+    it after the title in the PDF, which can differ from the source's title: find it by id."""
+    from core.utils.cache_manager import get_extracted_data_dir
+    from functionalities.extraction.utils.output_saver import get_source_folder
+    meta = source_metadata(source)
+    species_dir = get_extracted_data_dir() / universal_id
+    found = [p for p in species_dir.glob(f"{meta['id']}_*") if any(p.glob("*_extraction.json"))]
+    return found[0] if found else get_source_folder(universal_id, meta["id"], meta.get("title") or "",
+                                                    get_extracted_data_dir())
+
+
+def read_figures_job(store, key: str, species_name: str, universal_id: str, workspace_folder: Path, update) -> dict:
+    """Job: read every figure of the source with the figure reader and keep the readings
+    in the source and in extracted_data/<uid>/<source>/figures_<ts>_reading.json."""
+    from datetime import datetime
+    from functionalities.extraction.agents.figure_reader import read_figures
+
+    ws = get_session_id()
+    source = store.get(ws)["all_sources"][key]
+    topics = extracted_topics(source)
+    if not topics:
+        raise RuntimeError("Extract topics first: each figure value is filed under one of them.")
+    figures = (load_document(source.get("document"), doc_dir(workspace_folder)) or {}).get("figures") or []
+    if not figures:
+        raise RuntimeError("OCR found no figures in this PDF.")
+    update(stage=f"Reading {len(figures)} figures…")
+    fig_dir = pdf_dir(workspace_folder) / f"{source.get('id', key)}_figures"
+    pdf_path = source_pdf_path(workspace_folder, source)
+    species = standardize_species_name(species_name)
+    readings = read_figures([_with_image(f, fig_dir) for f in figures], species, topics,
+                            pdf_bytes=pdf_path.read_bytes() if pdf_path else None)
+    read_at = datetime.now()
+    name = f"figures_{read_at.strftime('%Y%m%d_%H%M%S')}_reading.json"
+    write_json_atomic(_paper_folder(universal_id, source) / name,
+                      {"metadata": {**source_metadata(source), "species": species}, "figures": readings, "approved": []})
+
+    def save(s: dict) -> None:
+        s["all_sources"][key].update(figure_readings=readings, figure_reading_file=name,
+                                     figure_read_at=read_at.isoformat(), figure_values_approved=[])
+
+    store.mutate(ws, save)
+    return {"figures": len(readings), "values": sum(len(r.get("printed_values") or []) for r in readings)}
+
+
+def set_figure_value_approved(state: dict, key: str, value_id: str, approved: bool) -> None:
+    source = existing_source(state, key)
+    if source is None:
+        return
+    ids = set(source.get("figure_values_approved") or [])
+    (ids.add if approved else ids.discard)(value_id)
+    source["figure_values_approved"] = sorted(ids)
+
+
+def approved_figure_values(source: dict) -> list[tuple[dict, dict, str]]:
+    """(reading, value, value id) of each ticked value that has a topic."""
+    ids = set(source.get("figure_values_approved") or [])
+    return [(r, v, figure_value_id(r, i)) for r in source.get("figure_readings") or []
+            for i, v in enumerate(r.get("printed_values") or [])
+            if figure_value_id(r, i) in ids and v.get("topic")]
+
+
+def approved_figure_facts(source: dict) -> dict[str, dict]:
+    """{topic: extracted_data} of the ticked figure values, in the shape the merge takes,
+    each with a `figure` record saying where the value was read and that the user approved it."""
+    from core.utils.universal_identifier import sanitize_for_id
+    out: dict[str, dict] = {}
+    for reading, value, value_id in approved_figure_values(source):
+        field = sanitize_for_id(value["refers_to"])[:60] or "figure_value"
+        data = out.setdefault(value["topic"], {})
+        if field in data:
+            field = f"{field}_{value_id}"
+        data[field] = {
+            "value": f"{value['value']} {value['unit']}".strip(),
+            "reasoning": f"Read from figure {reading.get('id')} on page {reading.get('page')}: {value['refers_to']}",
+            "figure": {"page": reading.get("page"), "id": reading.get("id"), "caption": reading.get("caption", ""),
+                       "refers_to": value["refers_to"], "read_by": reading.get("read_by"),
+                       "approved_by_user": True},
+        }
+    return out
+
+
+def record_figure_approvals(source: dict, universal_id: str) -> None:
+    """Write the merged values into the figures file: the fact memory reads them from there."""
+    name = source.get("figure_reading_file")
+    if not name:
+        return
+    path = _paper_folder(universal_id, source) / name
+    if path.is_file():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["approved"] = [{"id": value_id, "page": r.get("page"), "figure_id": r.get("id"),
+                             "caption": r.get("caption", ""), "read_by": r.get("read_by"),
+                             "value": f"{v['value']} {v['unit']}".strip(), "refers_to": v["refers_to"],
+                             "topic": v["topic"]} for r, v, value_id in approved_figure_values(source)]
+        write_json_atomic(path, data)
 
 
 # ── Find more, manual papers, delete, custom topics (slice 5) ───────────────

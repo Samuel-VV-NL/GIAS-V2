@@ -10,8 +10,8 @@ shows data about the target, a short description, and the values the figure itse
 prints (labels, numbers, place names).
 
 What it returns is written by a model, not copied from the paper, so it never enters the
-data as a fact on its own (No Value Unless Copied): it is a suggestion a user approves
-next to the image. Values estimated from bar heights or axis positions are refused in the
+data as a fact on its own (No Value Unless Copied): each value is a suggestion the user
+approves next to the image (#150), the one exception to that rule. Values estimated from bar heights or axis positions are refused in the
 prompt: measured on the test papers, those were wrong about half the time.
 
 The image read is cut from the PDF at high resolution (crop_figure), not OCR's own crop:
@@ -48,11 +48,18 @@ Return JSON only:
   "about_target": "yes" | "partly" | "no"   (does the figure show data about {species} itself?),
   "species_shown": "species the figure shows data for, from its legend, labels or caption",
   "description": "what the figure shows, 1-2 sentences, from what is visible",
-  "printed_values": ["each value, place name or label PRINTED in the figure that says something about {species}, with what it refers to and its unit, e.g. 'D = 0.29 (EU vs Asia niche overlap)'"]}}
+  "printed_values": [{{"value": "the value as printed, e.g. '0.29' or 'Lake Trasimeno'",
+                      "refers_to": "what it measures or names, e.g. 'niche overlap D, EU vs Asia'",
+                      "unit": "its unit, or ''",
+                      "topic": one of {topic_keys}}}]}}
+
+Topics:
+{topics}
 
 Rules for printed_values:
 - Only data printed in the image: a number with what it measures (count, %, size, temperature, statistic, date range),
-  or a named place on a map where {species} is shown. Each entry names the value, what it refers to and its unit.
+  or a named place on a map where {species} is shown.
+- topic: the key of the topic in the list above that the value is about.
 - Not data, leave out: axis titles, legend entries, colour keys, panel letters, scale bars, sample or haplotype IDs
   (MI03, HT01, Bio1), site numbers without a value.
 - Never estimate a value from a bar height, line, axis or colour scale. If a chart prints no values, give [].
@@ -60,12 +67,21 @@ Rules for printed_values:
 - Nothing from your own knowledge."""
 
 
-def _ask(image_b64: str, caption: str, species: str, model: str, temperature: float) -> Dict[str, Any]:
+def _value(item: Any, topics: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """One printed value as {value, refers_to, unit, topic}; None when it has no value.
+    A topic the reader made up becomes None: the value is shown but can't be merged."""
+    if not isinstance(item, dict) or not str(item.get("value") or "").strip():
+        return None
+    topic = item.get("topic")
+    return {"value": str(item["value"]).strip(), "refers_to": str(item.get("refers_to") or "").strip(),
+            "unit": str(item.get("unit") or "").strip(), "topic": topic if topic in topics else None}
+
+
+def _ask(image_b64: str, prompt: str, model: str, temperature: float, topics: Dict[str, str]) -> Dict[str, Any]:
     started = time.perf_counter()
     body = {"model": model, "temperature": temperature, "response_format": {"type": "json_object"},
             "messages": [{"role": "user", "content": [
-                {"type": "text", "text": _PROMPT.format(species=species, caption=caption or "",
-                                                        types=" | ".join(FIGURE_TYPES))},
+                {"type": "text", "text": prompt},
                 {"type": "image_url", "image_url": image_b64}]}]}
     try:
         response = http_post(_CHAT_URL, json=body, timeout=_TIMEOUT_S,
@@ -84,9 +100,13 @@ def _ask(image_b64: str, caption: str, species: str, model: str, temperature: fl
         reading = json.loads((choice.get("message") or {}).get("content") or "")
     except json.JSONDecodeError:
         return {"error": "reply was not JSON"}
+    if not isinstance(reading, dict):
+        return {"error": "reply was not a JSON object"}
     if reading.get("figure_type") not in FIGURE_TYPES:
         reading["figure_type"] = "other"
-    reading["printed_values"] = [str(v) for v in reading.get("printed_values") or [] if str(v).strip()]
+    values = reading.get("printed_values")
+    values = [_value(v, topics) for v in values] if isinstance(values, list) else []
+    reading["printed_values"] = [v for v in values if v]
     return reading
 
 
@@ -108,20 +128,30 @@ def crop_figure(pdf_bytes: bytes, figure: Dict[str, Any]) -> Optional[str]:
         return None
 
 
-def read_figures(figures: List[Dict[str, Any]], species_name: str,
+def read_figures(figures: List[Dict[str, Any]], species_name: str, topics: Dict[str, str],
                  pdf_bytes: Optional[bytes] = None) -> List[Dict[str, Any]]:
-    """One reading per figure that has image data, in the figures' order.
+    """One reading per figure that has an image, in the figures' order.
 
     figures: as PDFToMarkdownConverter returns them ({page, id, bbox, caption, page_dpi,
-    image_base64}). With pdf_bytes, each figure is re-cut sharp from the PDF first.
+    image_base64}). With pdf_bytes, each figure is cut sharp from the PDF; without a
+    crop (no bbox/dpi) its image_base64 is used, and a figure with neither is skipped.
+    topics: {topic key: label} the reader may file each value under.
     Each result: {page, id, caption, figure_type, about_target, species_shown, description,
-    printed_values, read_by: "<model> (figure reader)"} or {page, id, error}.
+    printed_values: [{value, refers_to, unit, topic}], read_by} or {page, id, error}.
     """
     cfg = get_agent_config("figure_reader")
     model, temperature = cfg["model"], cfg.get("temperature", 0.0)
-    todo = [f for f in figures if f.get("image_base64")]
+    images = [(f, (pdf_bytes and crop_figure(pdf_bytes, f)) or f.get("image_base64")) for f in figures]
+    todo = [(f, image) for f, image in images if image]
+    listing = "\n".join(f"- {key}: {label}" for key, label in topics.items())
+
+    def ask(item):
+        figure, image = item
+        prompt = _PROMPT.format(species=species_name, caption=figure.get("caption") or "", topics=listing,
+                                topic_keys=" | ".join(topics) or '""', types=" | ".join(FIGURE_TYPES))
+        return _ask(image, prompt, model, temperature, topics)
+
     with ThreadPoolExecutor(_WORKERS) as pool:
-        readings = list(pool.map(lambda f: _ask((pdf_bytes and crop_figure(pdf_bytes, f)) or f["image_base64"],
-                                                f.get("caption", ""), species_name, model, temperature), todo))
+        readings = list(pool.map(ask, todo))
     return [{"page": f["page"], "id": f["id"], "caption": f.get("caption", ""), **r,
-             "read_by": f"{model} (figure reader)"} for f, r in zip(todo, readings)]
+             "read_by": f"{model} (figure reader)"} for (f, _), r in zip(todo, readings)]

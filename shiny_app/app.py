@@ -153,6 +153,7 @@ def _job_notice(job) -> tuple[str | None, str]:
         "analyze": ("Analysis finished — pick the topics to extract.", "message"),
         "extract": ("Extraction finished — review the facts, then merge.", "message"),
         "merge": (f"Merged {result.get('added', 0)} facts into the knowledge base.", "message"),
+        "read_figures": (f"Read {result.get('figures', 0)} figures: {result.get('values', 0)} values to review.", "message"),
         "report": ("Report ready.", "message"),
     }.get(kind, (None, "message"))
 
@@ -396,19 +397,29 @@ def _research_pdf_dir() -> Path:
     return get_session_cache_subdirectory(PDF_SUBDIR)
 
 
-_SERVED_TYPES = {".pdf": "application/pdf", ".zip": "application/zip"}
+_SERVED_TYPES = {".pdf": "application/pdf", ".zip": "application/zip",
+                 ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".png": "image/png"}
+
+
+def _served_name(name: str) -> bool:
+    """A plain file name, or <source id>_figures/<file name> for a figure image (#150)."""
+    parts = Path(name).parts
+    plain = all(part not in ("", ".", "..") and Path(part).name == part for part in parts)
+    return plain and (len(parts) == 1 or (len(parts) == 2 and parts[0].endswith("_figures")))
 
 
 def _file_handler(folder: Path):
-    """Dynamic-route handler serving ?file=<name>.pdf (or the evidence .zip) from one workspace folder.
+    """Dynamic-route handler serving ?file=<name>.pdf (or the evidence .zip, or a figure image)
+    from one workspace folder.
 
-    Only a plain file name inside that folder; ?download=1 asks the browser to save it."""
+    Only a plain file name inside that folder, or one in a <source id>_figures/ subfolder;
+    ?download=1 asks the browser to save it."""
 
     def serve(request):
         name = request.query_params.get("file", "")
         path = folder / name
         media_type = _SERVED_TYPES.get(Path(name).suffix)
-        if Path(name).name != name or not media_type or not path.is_file():
+        if not _served_name(name) or not media_type or not path.is_file():
             return PlainTextResponse("Not found", status_code=404)
         disposition = "attachment" if request.query_params.get("download") else "inline"
         return FileResponse(path, media_type=media_type, filename=name, content_disposition_type=disposition)
@@ -1089,13 +1100,16 @@ def server(input, output, session):
         merge = RUNNER.latest(ws, MERGE)
         source = dict(source)  # a copy: research_view's value must stay untouched
         rejected = source.pop("rejected_facts", None)
+        figures_approved = source.pop("figure_values_approved", None)
         study_view.set(research.StudyView(
             key=key, source=source,
             pdf_src=f"{route}&file={quote(source['_uploaded_pdf_file'])}" if has_file and route else None,
             fetch_job=_source_job("fetch_pdf", source), analyze_job=_source_job("analyze", source),
-            extract_job=_source_job("extract", source),
+            extract_job=_source_job("extract", source), figures_job=_source_job("read_figures", source),
             merge_job=merge if merge is not None and merge.progress.get("key") == key else None,
+            file_route=route,
             ticked=ticked, rejected=rejected if isinstance(rejected, dict) else {}, tab=tab,
+            figures_approved=figures_approved if isinstance(figures_approved, list) else [],
         ))
 
     @render.ui
@@ -1141,6 +1155,9 @@ def server(input, output, session):
             _start_source_job("extract", key, partial(research_service.extract_source_job, RESEARCH, key, extra,
                                                        species_name, universal_id,
                                                        STATE.get(ws).get("synonyms_searched", []), folder))
+        elif action == "read_figures":
+            _start_source_job("read_figures", key, partial(research_service.read_figures_job, RESEARCH, key,
+                                                            species_name, universal_id, folder))
         elif action == "delete":
             RESEARCH.mutate(ws, lambda s: research_service.delete_source(s, key, folder))
             if universal_id:
@@ -1159,6 +1176,15 @@ def server(input, output, session):
         if not isinstance(t, dict):
             return
         RESEARCH.mutate(workspace_id(), lambda s: research_service.set_fact_included(s, t.get("key"), t.get("topic"), t.get("field"), bool(t.get("included"))))
+
+    @reactive.effect
+    @reactive.event(input.figure_toggle)
+    def _figure_toggle():
+        t = input.figure_toggle()
+        if not isinstance(t, dict):
+            return
+        RESEARCH.mutate(workspace_id(), lambda s: research_service.set_figure_value_approved(
+            s, t.get("key"), t.get("value_id"), bool(t.get("approved"))))
 
     @reactive.effect
     @reactive.event(input.study_pdf_upload)
