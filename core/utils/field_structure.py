@@ -6,7 +6,7 @@ Field Structure Module
 ======================
 
 Provides utility functions for detecting and analyzing field data structures
-in the categorized JSON data format.
+in the facts-by-field format (views.facts_by_field).
 
 This module handles:
 - Field structure detection (simple values, dicts, lists, etc.)

@@ -5,7 +5,7 @@
 Search Overview Metrics
 =======================
 
-Computes lightweight coverage metrics from already-loaded categorized data.
+Computes lightweight coverage metrics from the topic facts (views.facts_by_field).
 Used to render a quick-glance overview panel above the dashboard.
 """
 
@@ -17,15 +17,15 @@ ALL_DATABASES = ["GBIF", "WRiMS", "IUCN", "EASIN", "AquaNIS", "CABI"]
 
 
 def compute_overview_metrics(
-    categorized_fields: Dict[str, Any],
+    fields: Dict[str, Any],
     synonyms_searched: List[str],
     sources_with_data: List[str],
 ) -> Dict[str, Any]:
     """
-    Compute overview metrics from categorized species data.
+    Compute overview metrics from the species' topic facts.
 
     Args:
-        categorized_fields: The 'categorized_fields' dict from load_categorized_data_by_id.
+        fields: {topic: {field: [entries]}} from views.facts_by_field.
                             Structure: {topic_key: {field_name: [entries, ...]}}
         synonyms_searched:  List of synonym strings that were queried (from session state).
         sources_with_data:  List of database names that returned data (from manifest 'sources').
@@ -44,7 +44,7 @@ def compute_overview_metrics(
     total_fields = 0
 
     for topic_key in StandardTopicRegistry.get_all_topic_keys():
-        topic_data = categorized_fields.get(topic_key, {})
+        topic_data = fields.get(topic_key, {})
         field_count = sum(1 for v in topic_data.values() if v)
         total_fields += field_count
 

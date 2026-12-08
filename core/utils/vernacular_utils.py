@@ -21,7 +21,7 @@ def group_common_names(tax_data: Dict, tax_identity_raw: Dict) -> List[tuple]:
 
     Args:
         tax_data: get_taxonomic_data() result ('vernacular_names': {language: [names]})
-        tax_identity_raw: categorized taxonomic_identity fields ('common_names' entries)
+        tax_identity_raw: taxonomic_identity facts by field ('common_names' entries)
     """
     from core.utils.flags import normalize_language_name
 

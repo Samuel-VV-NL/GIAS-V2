@@ -8,7 +8,7 @@ Report Generation Pipeline (RGP) Components
 Steps that turn a species' fact memory into the PDF report.
 
 Components:
-- JSONLoaderComponent: Loads categorized JSON data
+- JSONLoaderComponent: Loads the species' facts from the fact memory
 - CategoryFilterComponent: Filters to selected categories
 - DataCleanerComponent: Strips metadata, deduplicates, detects contradictions
 - NarrativeGeneratorComponent: Converts cleaned JSON to per-category narrative HTML

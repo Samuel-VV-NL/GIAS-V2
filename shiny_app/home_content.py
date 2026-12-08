@@ -111,7 +111,7 @@ PRINCIPLES = [
      "You always know where the information came from."),
     ("extract", "gold",
      "AI works, you lead",
-     "AI handles the hours of searching, aggregating, and categorising. "
+     "AI handles the hours of searching, aggregating, and extracting. "
      "You pick the topics, shape the report, and your domain expertise stays central."),
 ]
 

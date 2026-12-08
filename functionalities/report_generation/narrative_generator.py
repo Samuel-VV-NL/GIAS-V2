@@ -48,7 +48,7 @@ _FIELD_SIZE_LIMIT = 10_000
 
 class NarrativeGeneratorComponent:
     """
-    Converts filtered categorized JSON data into narrative text using Mistral AI.
+    Converts the report's cleaned topic facts into narrative text using Mistral AI.
 
     One Mistral call per category — avoids timeouts on large species datasets where
     a single combined prompt can exceed 100K characters.

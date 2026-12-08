@@ -13,7 +13,7 @@ from typing import Dict, List, Any
 
 class CategoryFilterComponent:
     """
-    Filters categorized species data to only selected categories.
+    Filters the species' topic facts to the selected topics.
 
     This component takes the full categorized_fields dict and returns only
     the categories that the user has selected for the report.
@@ -25,7 +25,7 @@ class CategoryFilterComponent:
 
     def run(self, categorized_data: Dict[str, Any], selected_categories: List[str]) -> Dict[str, Any]:
         """
-        Filter categorized data to selected categories.
+        Filter the topic facts to the selected topics.
 
         Args:
             categorized_data: Full categorized_fields dict (all categories)

@@ -483,7 +483,6 @@ def _search_progress_ui(job):
         ("Expand synonyms", state(bool(synonyms), False), f"{len(synonyms)} variant(s): " + " · ".join(synonyms) if synonyms else ""),
         ("Query databases", state(queried_all, stage == "query"),
          f"synonym {synonym['current']} of {synonym['total']}: {synonym['name']}" if synonym and not queried_all else ""),
-        ("Categorize fields", state(stage == "done", queried_all), ""),
     ]
     pipeline = ui.div(
         ui.strong("Pipeline"),

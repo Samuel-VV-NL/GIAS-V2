@@ -85,7 +85,7 @@ def distribution_summary(universal_id: str) -> dict | None:
 
 
 def extras(species_name: str, universal_id: str, fields: dict, sources: list, synonyms: list) -> dict:
-    """Everything beyond the categorized data, from local files: identity
+    """Everything beyond the topic facts, from local files: identity
     variants and conflicts, distribution summary, source metrics and links."""
     identity = fields.get("taxonomic_identity") or {}
     accepted, names = collect_name_variants(identity, accepted_name=species_name)
@@ -242,7 +242,7 @@ def _table(headers: tuple, rows: list[tuple]):
 # ── Topics ──────────────────────────────────────────────────────────────────
 
 def value_text(value) -> str:
-    """One categorized value as plain text (values are str, number, list or dict)."""
+    """One fact value as plain text (values are str, number, list or dict)."""
     if isinstance(value, dict):
         return "; ".join(f"{humanize_field_name(str(k))}: {value_text(v)}" for k, v in value.items() if v not in (None, "", []))
     if isinstance(value, list):
@@ -250,11 +250,11 @@ def value_text(value) -> str:
     return str(value)
 
 
-def topic_keys(categorized_fields: dict, custom_topics: list[str]) -> list[str]:
+def topic_keys(fields: dict, custom_topics: list[str]) -> list[str]:
     """Registry topics in registry order, then other data categories, then custom
     research topics."""
     registry = [k for k in StandardTopicRegistry.get_all_topic_keys() if k not in NOT_TOPICS]
-    extra = sorted(k for k in categorized_fields if k not in registry and k not in NOT_TOPICS)
+    extra = sorted(k for k in fields if k not in registry and k not in NOT_TOPICS)
     return registry + extra + [t for t in custom_topics if t not in registry and t not in extra]
 
 

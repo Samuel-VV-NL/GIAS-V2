@@ -34,7 +34,7 @@ _NEAR_DUP_THRESHOLD = 92
 
 class DataCleanerComponent:
     """
-    Preprocesses categorized data for report generation.
+    Cleans the loaded topic facts for the report.
 
     Tasks:
     1. Strip metadata fields (data_type, categorization_method, original_field, ai_reasoning)
@@ -87,10 +87,10 @@ class DataCleanerComponent:
 
     def run(self, filtered_data: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Clean and deduplicate categorized data.
+        Clean the topic facts and group equal values across sources.
 
         Args:
-            filtered_data: Categorized data filtered to selected categories
+            filtered_data: Topic facts filtered to the selected topics
 
         Returns:
             Dict with:
