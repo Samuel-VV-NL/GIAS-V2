@@ -89,22 +89,73 @@ def resolve_species(
 _SPECIES_RANKS = {"SPECIES", "SUBSPECIES", "VARIETY", "FORM"}
 
 
-def _reject_higher_rank(user_input: str) -> None:
+def _reject_higher_rank(user_input: str) -> Optional[Dict[str, Any]]:
     """
     Stop when GBIF knows the input itself as a genus, family or higher (#112).
 
     Without this the name check silently swaps "Dreissena" for one species of the
-    genus. Only an EXACT match counts: a HIGHERRANK answer means GBIF did not know
-    the name, which is for the name check to handle (common names, typos).
+    genus. An EXACT match counts, and so does an EXACT alternative: GBIF answers
+    "Elodea" with a phylum and lists the genus only among the alternatives.
+    Returns GBIF's match for the input (None when GBIF knows nothing), which the
+    name verdict reuses.
     """
     if not user_input.strip():
-        return  # nothing to look up; the name check reports it (#81)
+        return None  # nothing to look up; the name check reports it (#81)
     from functionalities.data_aggregation.api.gbif import _get_gbif_species_match
     match = _get_gbif_species_match(user_input.strip())
-    rank = (match or {}).get("rank")
-    if match and match.get("matchType") == "EXACT" and rank and rank not in _SPECIES_RANKS:
-        raise ValueError(f"'{user_input}' is a {rank.lower()}, not a species. "
-                         f"Enter one species name (Genus species).")
+    for m in [match or {}] + list((match or {}).get("alternatives") or []):
+        rank = m.get("rank")
+        if m.get("matchType") == "EXACT" and rank and rank not in _SPECIES_RANKS:
+            raise ValueError(f"'{user_input}' is a {rank.lower()}, not a species. "
+                             f"Enter one species name (Genus species).")
+    return match
+
+
+_SYNONYM_STATUSES = {"SYNONYM", "HETEROTYPIC_SYNONYM", "HOMOTYPIC_SYNONYM", "PROPARTE_SYNONYM"}
+
+
+def name_verdict(user_input: str, chosen: str, input_match: Optional[Dict[str, Any]],
+                 chosen_match: Dict[str, Any], checker_confidence: str) -> Dict[str, Any]:
+    """Which name GIAS searches for, and why, decided by code from GBIF's answers (#112).
+
+    `level`: "ok" (GBIF knows the name as typed), "info" (GIAS changed it for a
+    reason GBIF gives), "check" (the user should look: ambiguous, doubtful, or
+    the AI name check decided alone). The message is written by code; the AI's
+    only part is the name check that turned free text into `chosen`.
+    """
+    accepted = (chosen_match.get("species") if chosen_match.get("status") in _SYNONYM_STATUSES
+                else chosen_match.get("canonicalName")) or chosen
+    gbif = {k: chosen_match.get(k) for k in ("matchType", "confidence", "status", "rank")}
+    typed = user_input.strip()
+
+    def verdict(category: str, level: str, message: str) -> Dict[str, Any]:
+        return {"category": category, "level": level, "message": message, "input": typed,
+                "chosen": chosen, "accepted_name": accepted, "gbif": gbif}
+
+    rivals = sorted({a.get("species") or a.get("canonicalName") for a in chosen_match.get("alternatives") or []
+                     if a.get("matchType") == "EXACT" and a.get("rank") in _SPECIES_RANKS
+                     and (a.get("species") or a.get("canonicalName")) not in (None, accepted)})
+    if rivals:
+        return verdict("ambiguous", "check", f"GBIF also matches this name to {', '.join(rivals)}: check manually.")
+    if chosen_match.get("status") == "DOUBTFUL":
+        return verdict("doubtful", "check", f"GBIF marks {chosen} as a doubtful name: check manually.")
+    if (chosen_match.get("confidence") or 0) < 90:
+        return verdict("low_confidence", "check",
+                       f"GBIF matched {chosen} with low confidence ({chosen_match.get('confidence')}): check manually.")
+    if chosen_match.get("status") in _SYNONYM_STATUSES:
+        return verdict("synonym", "info", f"{chosen} is a synonym in GBIF; accepted name {accepted}.")
+    if typed.lower() == chosen.lower():
+        if chosen_match.get("matchType") == "FUZZY":
+            return verdict("spelling", "info", f"GBIF reads it as {accepted} (spelling variant).")
+        return verdict("exact", "ok", f"Exact match in GBIF ({(chosen_match.get('status') or '').lower()}).")
+    if input_match and input_match.get("matchType") == "FUZZY" and \
+            (input_match.get("canonicalName") or "").lower() == chosen.lower():
+        return verdict("spelling", "info", f"Spelling variant of {chosen} (GBIF).")
+    if not input_match or input_match.get("matchType") in (None, "NONE", "HIGHERRANK"):
+        level = "info" if checker_confidence == "high" else "check"
+        return verdict("common_name", level, f"Not a scientific name in GBIF; the AI name check read it as {chosen}"
+                       f" (confidence {checker_confidence})." + ("" if level == "info" else " Check it is the species you mean."))
+    return verdict("changed", "check", f"The AI name check changed '{typed}' to {chosen}: check it is the species you mean.")
 
 
 def _build_resolution(user_input: str, on_step: Callable[[str], None]) -> Dict[str, Any]:
@@ -125,7 +176,7 @@ def _build_resolution(user_input: str, on_step: Callable[[str], None]) -> Dict[s
     """
     # Step 1: Validate and correct the species name
     on_step("Checking the name")
-    _reject_higher_rank(user_input)
+    input_match = _reject_higher_rank(user_input)
     from functionalities.data_aggregation.agents.species_name_validator_agent import SpeciesNameValidatorAgent
     validator = SpeciesNameValidatorAgent()
     validation = validator.run(user_input=user_input)
@@ -144,6 +195,13 @@ def _build_resolution(user_input: str, on_step: Callable[[str], None]) -> Dict[s
     gbif_match = _get_gbif_species_match(corrected_name)
     if not gbif_match or not gbif_match.get("usageKey"):
         raise ValueError(f"Could not find '{corrected_name}' in GBIF database")
+    if gbif_match.get("matchType") == "HIGHERRANK":
+        # GBIF only knows a genus or higher by this name: its data would not be about one species (#112).
+        read_as = "" if corrected_name.lower() == user_input.strip().lower() else f" (read as '{corrected_name}')"
+        raise ValueError(f"GBIF knows '{user_input.strip()}'{read_as} only at {str(gbif_match.get('rank')).lower()} "
+                         f"level ({gbif_match.get('canonicalName')}). Check the spelling or enter another species name.")
+    name_match = name_verdict(user_input, corrected_name, input_match, gbif_match, confidence)
+    print(f"  Name: {name_match['message']}")
     # Anchor on the accepted record: a synonym's key has no synonyms of its own, and
     # the #112 check would then turn away the accepted name's data.
     gbif_key = gbif_match.get("acceptedUsageKey") or gbif_match["usageKey"]
@@ -191,6 +249,8 @@ def _build_resolution(user_input: str, on_step: Callable[[str], None]) -> Dict[s
         "gbif_key": gbif_key,
         "confidence": confidence,
         "original_input": user_input,
+        # Which name was searched and why, decided by code from GBIF's answers (#112).
+        "name_match": name_match,
         "synonym_origin": synonym_origin,
         # Sources whose synonym fetch raised an error (network/API failure). Empty list
         # means every source was reached — so an empty synonym_list is then a genuine

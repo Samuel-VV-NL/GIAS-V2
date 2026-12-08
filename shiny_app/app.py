@@ -395,6 +395,8 @@ def _kb_memory_data(species_name: str, universal_id: str) -> dict:
         "counts": views.topic_counts(memory),
         "sources": sorted({s["db"] for s in memory["sources"] if s["source_type"] == "database"}),
         "tax_data": get_taxonomic_data(species_name, universal_id, tax_identity=fields["taxonomic_identity"]),
+        # Which name was searched and why, decided by code from GBIF (#112); None for older searches.
+        "name_match": (memory.get("resolution") or {}).get("name_match"),
         # EASIN's EU IAS Regulation flag, as the database sent it.
         "eu_concern": any(e["field"] == "is_eu_concern" and e["value"] is True and e["status"] == "kept"
                           for e in memory["evidence"]),
@@ -1228,7 +1230,7 @@ def server(input, output, session):
         metrics = compute_overview_metrics(data["fields"], synonyms, data["sources"])
         return shell.species_bar_ui(
             species_name, state.get("original_query", ""), len(synonyms), extras["silhouette"],
-            extras["eu_concern"], metrics.get("total_fields", 0), len(data["sources"]),
+            extras["eu_concern"], metrics.get("total_fields", 0), len(data["sources"]), data["name_match"],
         )
 
     # Per-session URLs that serve this workspace's PDFs (reports, research papers).

@@ -58,12 +58,16 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 }
 .gias-species-id{ display:flex; align-items:center; gap:.9rem; min-width:0; }
 .gias-species-id img{ width:40px; height:auto; flex-shrink:0; }
+.gias-species-id > div{ min-width:0; }
 .gias-species{
   font-style:italic; font-weight:500; color:var(--cyan-600);
   font-size:clamp(1.4rem, 1.1rem + 1vw, 1.9rem); line-height:1.15;
   overflow-wrap:anywhere;
 }
 .gias-species-sub{ color:var(--slate); font-size:.9rem; margin:0; }
+/* Why this name was searched (#112): wraps on narrow panes, never clips. */
+.gias-name-match{ font-size:.82rem; margin:.1rem 0 0; color:var(--slate); overflow-wrap:anywhere; }
+.gias-name-match.is-check{ color:#8a5a00; background:var(--gold-soft); border-radius:4px; padding:0 .35rem; display:inline-block; }
 .gias-species-meta{ display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; }
 .gias-eu-badge{
   background:var(--coral); color:#fff; font-size:.8rem; font-weight:700;

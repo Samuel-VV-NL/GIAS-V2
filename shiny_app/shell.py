@@ -222,14 +222,25 @@ def disclaimer_modal():
 
 
 def species_bar_ui(species: str, original: str, n_variants: int, silhouette: str | None,
-                   eu_concern: bool, n_fields, n_sources):
-    """Species context bar shown above every view once a species is loaded."""
+                   eu_concern: bool, n_fields, n_sources, name_match: dict | None = None):
+    """Species context bar shown above every view once a species is loaded.
+
+    `name_match` (#112): why this name was searched, written by code from GBIF's
+    answer; shown unless the name matched exactly, in amber when the user should check it.
+    """
     sub = []
     if original and original.lower() != species.lower():
         sub.append(f"you typed “{original}”")
     if n_variants > 1:
         sub.append(f"{n_variants} name variants searched")
-    name = [ui.div(species, class_="gias-species"), ui.p(" · ".join(sub), class_="gias-species-sub") if sub else None]
+    note = None
+    if name_match and name_match.get("level") in ("info", "check"):
+        gbif = name_match.get("gbif") or {}
+        note = ui.p(("⚠ " if name_match["level"] == "check" else "") + name_match["message"],
+                    class_=f"gias-name-match is-{name_match['level']}",
+                    title=f"GBIF: {gbif.get('matchType')}, confidence {gbif.get('confidence')}, {gbif.get('status')}")
+    name = [ui.div(species, class_="gias-species"), ui.p(" · ".join(sub), class_="gias-species-sub") if sub else None,
+            note]
     identity = ui.div(
         ui.img(src=silhouette, alt="") if silhouette else None,
         ui.div(*name),
