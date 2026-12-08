@@ -17,6 +17,8 @@ Run from the repo root:  PYTHONPATH=. shiny run shiny_app/app.py
 """
 
 import asyncio
+import copy
+import dataclasses
 import os
 import base64
 import itertools
@@ -45,6 +47,7 @@ from core.utils.session_context import (
     get_session_id,
     run_in_workspace,
 )
+from functionalities.data_aggregation.pipeline import DATABASE_NAMES
 from functionalities.report_generation.map_renderer import render_distribution_map_png
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
 from core.fact_memory import load_memory, views
@@ -58,6 +61,24 @@ from shiny_app.workspace_state import WorkspaceState
 
 SEARCH = "species_search"
 REPORT = "report"
+
+
+def _set_changed(value: reactive.Value, new) -> None:
+    """Set a reactive value only when its content changed.
+
+    Shiny's Value.set skips only the identical object, so setting a fresh copy
+    of equal data still redraws every output that reads it, on every job
+    progress tick in the workspace (#167)."""
+    with reactive.isolate():
+        if value() == new:
+            return
+    value.set(new)
+
+
+def _job_snapshot(job):
+    """A job as it is now: its progress dict changes in place, so a view that
+    holds the job itself would compare equal to the next one and never redraw."""
+    return None if job is None else dataclasses.replace(job, progress=copy.deepcopy(job.progress))
 RESEARCH_ROUND = "research_round"
 REPORT_HELP = """**Build Report** assembles a citable PDF from the facts already in your knowledge base.
 
@@ -299,7 +320,7 @@ app_ui = ui.page_sidebar(
                                 ui.input_switch("research_show_low", shell.with_help(
                                     "Show low relevance",
                                     "GIAS's relevance check found these papers mostly unrelated to the species or topic.")),
-                                ui.output_ui("research_sources_ui"),
+                                ui.div(ui.output_ui("research_sources_ui"), class_="gias-source-scroll"),
                                 ui.tooltip(
                                     ui.input_action_button("find_more", "Find more sources", icon=shell.icon("search"),
                                                            class_="btn-outline-primary btn-sm w-100 mt-2"),
@@ -491,14 +512,21 @@ def _search_progress_ui(job):
     pipeline = ui.div(
         ui.strong("Pipeline"),
         *[
-            ui.div(ui.span(class_="gias-stage-dot"), ui.div(ui.div(label), ui.div(detail, class_="gias-stage-detail") if detail else None),
+            # The detail line is always there and one line high, so the card never changes height (#167).
+            ui.div(ui.span(class_="gias-stage-dot"),
+                   ui.div(ui.div(label), ui.div(detail or "\u00a0", class_="gias-stage-detail", title=detail or None),
+                          style="min-width:0;"),
                    class_=f"gias-stage is-{st}")
             for label, st, detail in stages
         ],
     )
 
-    def db_tile(name: str, row: dict):
-        """One stat tile per database: its outcome so far across the name variants."""
+    def db_tile(name: str, row: dict | None):
+        """One stat tile per database: its outcome so far across the name variants.
+        Plain fixed-size markup: a bslib value box re-laid itself out on every
+        redraw, which the page showed as a jump (#167)."""
+        if row is None:
+            return tile(name, "waiting…", "waiting", 0)
         final = row["queried"] >= total
         if row["found"]:
             value, state = f"found in {row['found']}/{total}", "found"
@@ -508,12 +536,17 @@ def _search_progress_ui(job):
             value, state = "no data", "nodata"
         else:
             value, state = f"querying {row['queried'] + 1}/{total}…", "querying"
-        return ui.value_box(name, value, ui.div(ui.div(class_="progress-bar", style=f"width:{min(row['queried'] / total, 1.0) * 100:.0f}%"),
-                                                class_="progress gias-thin-progress"),
-                            theme="light", class_=f"gias-db-tile is-{state}")
+        return tile(name, value, state, min(row["queried"] / total, 1.0))
 
-    sources = ui.layout_column_wrap(*[db_tile(n, r) for n, r in databases.items()], width="180px", fill=False) if databases else \
-        ui.p("Database results appear here as each one answers.", class_="gias-muted")
+    def tile(name: str, value: str, state: str, done: float):
+        return ui.div(ui.div(name, class_="gias-db-tile-name"), ui.div(value, class_="gias-db-tile-value"),
+                      ui.div(ui.div(class_="progress-bar", style=f"width:{done * 100:.0f}%"), class_="progress gias-thin-progress"),
+                      class_=f"gias-db-tile is-{state}")
+
+    # Every database has its tile from the start, in a fixed order: tiles that
+    # appeared as each database answered reflowed the grid (#101, #167).
+    names = list(DATABASE_NAMES) + [n for n in databases if n not in DATABASE_NAMES]
+    sources = ui.div(*[db_tile(n, databases.get(n)) for n in names], class_="gias-db-grid")
     header = ui.div(
         ui.div(ui.span(f"“{progress.get('query', '')}”", class_="gias-query"),
                *([ui.span(shell.icon("arrow-right", 22), class_="gias-arrow"), ui.em(progress["corrected_name"], class_="gias-resolved")]
@@ -521,7 +554,10 @@ def _search_progress_ui(job):
                class_="gias-resolve-line"),
         ui.p(status, class_="gias-muted small mb-2"),
     )
-    return ui.div(header, ui.layout_columns(ui.card(pipeline), sources, col_widths={"sm": (12, 12), "lg": (4, 8)}))
+    # Plain grid, not bslib columns and card: those re-laid themselves out on every
+    # redraw, which showed as a jump (#167).
+    return ui.div(header, ui.div(ui.div(pipeline, class_="gias-search-pipeline"), sources, class_="gias-search-layout"),
+                  class_="gias-search-progress")
 
 
 # Help dialogs opened by shell.help_button(key): (title, markdown).
@@ -601,6 +637,15 @@ def server(input, output, session):
         req(ws)
         return RUNNER.latest(ws, SEARCH)
 
+    # The search job's status alone: outputs that only ask whether a search exists
+    # or runs do not redraw on each of its progress ticks (#167).
+    search_status = reactive.value(None)
+
+    @reactive.effect
+    def _follow_search_status():
+        job = search_job()
+        _set_changed(search_status, job.status if job is not None else None)
+
     # Search job this tab saw running, so only a search finishing while the tab
     # watched it moves the tab to the knowledge base.
     watched_search = {"id": None}
@@ -624,9 +669,9 @@ def server(input, output, session):
         req(ws)
         return STATE.get(ws)
 
-    # (universal_id, species name, failed synonym sources). A reactive.value
-    # ignores an equal set, so job progress bumps do not reload or redraw the
-    # knowledge base; only a new selection does.
+    # (universal_id, species name, failed synonym sources). Set only when it
+    # changes, so job progress bumps do not reload or redraw the knowledge base;
+    # only a new selection does.
     selection = reactive.value((None, None, ()))
 
     # Changes when a merge rewrites the knowledge base ("base" before any merge).
@@ -637,8 +682,8 @@ def server(input, output, session):
         state = workspace_state()
         # A state written before ids were checked may hold a path: no selection then.
         uid = state.get("universal_id") if searches.is_plain_id(state.get("universal_id")) else None
-        selection.set((uid, state.get("selected_species"), tuple(state.get("synonym_sources_failed") or ())))
-        kb_revision.set(state.get("kb_revision") or "base")
+        _set_changed(selection, (uid, state.get("selected_species"), tuple(state.get("synonym_sources_failed") or ())))
+        _set_changed(kb_revision, state.get("kb_revision") or "base")
 
     @reactive.calc
     async def kb_data():
@@ -687,7 +732,7 @@ def server(input, output, session):
                 RUNNER.start(ws, kind, partial(_render_map, universal_id, rev))
             except RuntimeError:
                 pass  # another tab started it, or the workspace is at its cap; retried on the next change
-        map_view.set((job.status if job else None, job.error if job else "", files))
+        _set_changed(map_view, (job.status if job else None, job.error if job else "", files))
 
     @render.ui
     async def distribution_map():
@@ -771,7 +816,7 @@ def server(input, output, session):
         found = await asyncio.gather(*[asyncio.to_thread(fetch_silhouette, name) for name in species])
         silhouettes = {name: "data:image/png;base64," + base64.b64encode(Path(f["path"]).read_bytes()).decode()
                        for name, f in zip(species, found) if f}
-        session.run_once_when_idle(lambda: searches_view.set((rows, silhouettes)))
+        session.run_once_when_idle(lambda: _set_changed(searches_view, (rows, silhouettes)))
 
     @reactive.effect
     def _refresh_searches():
@@ -833,7 +878,7 @@ def server(input, output, session):
         workspace_version()
         ws = workspace_id()
         req(ws)
-        research_view.set(RESEARCH.get(ws))
+        _set_changed(research_view, RESEARCH.get(ws))
 
     @reactive.effect
     @reactive.event(input.open_source)
@@ -1095,7 +1140,7 @@ def server(input, output, session):
         key = active_source()
         source = research.research_sources(research_view()).get(key) if key else None
         if source is None:
-            study_view.set(None)
+            _set_changed(study_view, None)
             return
         ws = workspace_id()
         has_file = research_service.source_pdf_path(run_in_workspace(ws, get_session_cache_base), source) is not None
@@ -1108,12 +1153,14 @@ def server(input, output, session):
         source = dict(source)  # a copy: research_view's value must stay untouched
         rejected = source.pop("rejected_facts", None)
         figures_approved = source.pop("figure_values_approved", None)
-        study_view.set(research.StudyView(
+        _set_changed(study_view, research.StudyView(
             key=key, source=source,
             pdf_src=f"{route}&file={quote(source['_uploaded_pdf_file'])}" if has_file and route else None,
-            fetch_job=_source_job("fetch_pdf", source), analyze_job=_source_job("analyze", source),
-            extract_job=_source_job("extract", source), figures_job=_source_job("read_figures", source),
-            merge_job=merge if merge is not None and merge.progress.get("key") == key else None,
+            fetch_job=_job_snapshot(_source_job("fetch_pdf", source)),
+            analyze_job=_job_snapshot(_source_job("analyze", source)),
+            extract_job=_job_snapshot(_source_job("extract", source)),
+            figures_job=_job_snapshot(_source_job("read_figures", source)),
+            merge_job=_job_snapshot(merge if merge is not None and merge.progress.get("key") == key else None),
             file_route=route,
             ticked=ticked, rejected=rejected if isinstance(rejected, dict) else {}, tab=tab,
             figures_approved=figures_approved if isinstance(figures_approved, list) else [],
@@ -1122,6 +1169,14 @@ def server(input, output, session):
     @render.ui
     def study_panel():
         return research.study_panel_ui(study_view())
+
+    @render.ui
+    def study_extract_button():
+        view = study_view()
+        req(view)
+        input_id = research.extract_topics_id(view.source)
+        ticked = list(input[input_id]() or ()) if input_id in input else None
+        return research.extract_button_ui(view, ticked)
 
     def _source_job(kind: str, source: dict):
         """Latest job of this kind for this source (kinds are per source id)."""
@@ -1239,7 +1294,7 @@ def server(input, output, session):
 
     @render.ui
     def search_tip():
-        if selection()[0] or search_job() is not None:
+        if selection()[0] or search_status() is not None:
             return None
         return ui.p("Tip: Latin names give the most reliable results. Common names and misspellings are accepted "
                     "but always verify that the resolved binomial matches the species you intended.",
@@ -1247,7 +1302,7 @@ def server(input, output, session):
 
     @reactive.effect
     def _enable_fetch():
-        running = (job := search_job()) is not None and job.status in ACTIVE
+        running = search_status() in ACTIVE
         ui.update_action_button("search", disabled=running or not (input.species() or "").strip())
 
     @render.ui
@@ -1295,8 +1350,10 @@ def server(input, output, session):
         legacy = state.get("report") or {}  # before reports were kept per search
         if legacy.get("universal_id"):
             reports.setdefault(legacy["universal_id"], legacy)
-        reports_view.set(reports)
-        last_report.set(reports.get(uid))
+        _set_changed(reports_view, reports)
+        _set_changed(last_report, reports.get(uid))
+
+    report_offered = {"keys": set()}  # topics the report form last offered
 
     @render.ui
     async def report_topics():
@@ -1317,8 +1374,14 @@ def server(input, output, session):
                 ui.div(counts, class_="gias-muted small"),
             )
         # Controls stay usable during a build: the job got its inputs when it
-        # started, so changing them cannot restart or break it (#102).
-        return ui.input_checkbox_group("report_categories", None, choices=choices, selected=list(choices))
+        # started, so changing them cannot restart or break it (#102). A redraw
+        # (a merge adds facts) keeps the user's ticks; a topic new to the list
+        # starts ticked (#167).
+        with reactive.isolate():
+            ticked = set(input.report_categories() or ()) if "report_categories" in input else set(choices)
+        offered, report_offered["keys"] = report_offered["keys"], set(choices)
+        selected = [k for k in choices if k in ticked or k not in offered]
+        return ui.input_checkbox_group("report_categories", None, choices=choices, selected=selected)
 
     @reactive.effect
     def _sync_report_buttons():
