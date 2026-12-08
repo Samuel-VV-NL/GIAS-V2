@@ -27,6 +27,8 @@ class TopicDefinition:
         short_description: str,
         detailed_description: str,
         key_concepts: List[str],
+        strict_criteria: str,
+        exclusion_rules: str,
         prompt_file: str,
         search_terms: List[str],
         priority_tier: str = "ecology_support"
@@ -40,6 +42,8 @@ class TopicDefinition:
             short_description: Brief comma-separated description for tooltips and categorization
             detailed_description: Full explanation of what this topic covers
             key_concepts: List of main concepts/keywords for this topic
+            strict_criteria: ONLY information meeting ALL these criteria belongs here
+            exclusion_rules: Absolute exclusions with priority rules for edge cases
             prompt_file: Filename of extraction prompt (e.g., 'habitat_ecology_prompt.md')
             search_terms: List of generic search terms (will be combined with species name by Tavily)
             priority_tier: 'management_core' for topics directly answering management questions;
@@ -50,6 +54,8 @@ class TopicDefinition:
         self.short_description = short_description
         self.detailed_description = detailed_description
         self.key_concepts = key_concepts
+        self.strict_criteria = strict_criteria
+        self.exclusion_rules = exclusion_rules
         self.prompt_file = prompt_file
         self.search_terms = search_terms
         self.priority_tier = priority_tier
@@ -62,6 +68,8 @@ class TopicDefinition:
             'short_description': self.short_description,
             'detailed_description': self.detailed_description,
             'key_concepts': self.key_concepts,
+            'strict_criteria': self.strict_criteria,
+            'exclusion_rules': self.exclusion_rules,
             'prompt_file': self.prompt_file,
             'search_terms': self.search_terms,
             'priority_tier': self.priority_tier
@@ -97,6 +105,8 @@ class StandardTopicRegistry:
                 'Common and vernacular names by language/region',
                 'Taxonomic rank and hierarchical classification'
             ],
+            strict_criteria='Information about what the organism is called or how it is formally classified in the taxonomic tree. MUST relate to naming, classification hierarchy, or nomenclatural synonymy.',
+            exclusion_rules='Exclude: physical descriptions, evolutionary relationships used for ecological inference, habitat where type specimen was collected, morphological features, phylogenetic analysis used to infer ecology or behaviour.',
             prompt_file='taxonomic_identity_prompt.md',
             search_terms=[
                 '"invasive" "diagnostic key" species identification field',
@@ -124,6 +134,8 @@ class StandardTopicRegistry:
                 'Life history strategy (r/K selection traits)',
                 'Asexual or parthenogenetic reproduction capacity'
             ],
+            strict_criteria='Information about the organism itself at the individual level: what it looks like, how it grows, how it reproduces, what it eats, and how it behaves. MUST describe characteristics of the organism, not its interactions with other species or its effects on ecosystems.',
+            exclusion_rules='Exclude: environmental tolerances (temperature, salinity, pH, dissolved oxygen) — those belong in habitat_ecology. Exclude: named interactions with specific other species (species_interactions), documented ecosystem-level consequences (impacts), geographic locations where the organism occurs (distribution_and_status), methods used to detect it (detection_monitoring).',
             prompt_file='biological_traits_prompt.md',
             search_terms=[
                 '"invasive" "growth rate" reproduction life history establishment',
@@ -153,6 +165,8 @@ class StandardTopicRegistry:
                 'Regulatory listing status (EU IAS Regulation, national lists)',
                 'Population trends in native vs invaded range'
             ],
+            strict_criteria='Information about WHERE the organism occurs geographically, WHEN it was detected or established there, and its conservation status (e.g. IUCN Red List). MUST include place names, regions, coordinates, dates of detection, or a conservation status. Regulatory listings (EU Regulation 1143/2014, national lists) belong to management_biosecurity.',
+            exclusion_rules='Exclude: HOW it arrived (introduction_pathways), WHAT habitat conditions it requires (habitat_ecology), WHAT ecological damage it causes (impacts), HOW to find it (detection_monitoring). Introduction vectors and mechanisms go to introduction_pathways, not here. Only WHERE, WHEN, and formal STATUS belong here.',
             prompt_file='distribution_and_status_prompt.md',
             search_terms=[
                 '"invasive" "spread rate" range expansion management intervention',
@@ -183,6 +197,8 @@ class StandardTopicRegistry:
                 'Ecological niche and habitat generalism vs specialism',
                 'Habitat modification caused by species presence'
             ],
+            strict_criteria='Information about the types of environments or ecosystem conditions where the organism is found or documented to occur. MUST describe the external environment, not the organism\'s internal biology. Habitat descriptions from field studies and occurrence records belong here.',
+            exclusion_rules='Exclude: the organism\'s internal physiological tolerances (biological_traits), named interactions with specific other species (species_interactions), geographic locations and coordinates (distribution_and_status), ecosystem-level impacts of the invasion (impacts). "Found in shallow littoral zones" = habitat_ecology. "Tolerates 5-35°C" = biological_traits.',
             prompt_file='habitat_ecology_prompt.md',
             search_terms=[
                 '"invasive" "habitat suitability" species distribution model risk',
@@ -215,6 +231,8 @@ class StandardTopicRegistry:
                 'Biotic resistance from native community',
                 'Hybridisation with native species'
             ],
+            strict_criteria='Information about direct, named organism-to-organism interactions. MUST name the interacting species or taxonomic group. Generic statements like "preys on native fish" without naming species belong in impacts. Named interactions like "preys on Salmo trutta" belong here.',
+            exclusion_rules='Exclude: ecosystem-level consequences that emerge from interactions (impacts), the organism\'s diet at a general trophic level (biological_traits), habitat modification (habitat_ecology). The line is: named species interaction = species_interactions; documented population or ecosystem consequence = impacts.',
             prompt_file='species_interactions_prompt.md',
             search_terms=[
                 '"invasive" "biological control" predator natural enemy effectiveness',
@@ -247,6 +265,8 @@ class StandardTopicRegistry:
                 'Ecosystem service disruption or provision',
                 'Quantified economic costs where available'
             ],
+            strict_criteria='Documented consequences of the invasion at the population, community, ecosystem, or socioeconomic level. MUST describe an effect or outcome attributable to the species\' presence. Predictions and modelled future impacts are included if clearly labelled.',
+            exclusion_rules='Exclude: direct organism-to-organism interactions (species_interactions), the introduction route (introduction_pathways), control measures (management_biosecurity), methods used to detect population effects (detection_monitoring). The distinction: named species interaction = species_interactions; population-level or ecosystem-level consequence = impacts.',
             prompt_file='impacts_prompt.md',
             search_terms=[
                 '"invasive" "economic cost" aquatic species quantified',
@@ -281,6 +301,8 @@ class StandardTopicRegistry:
                 'Food trade and live seafood markets',
                 'Propagule pressure and introduction frequency'
             ],
+            strict_criteria='Information about the MECHANISM or VECTOR of movement, not the destination or timing of arrival. MUST describe how the organism moved, not where it ended up. Pathway = the route and means of transport.',
+            exclusion_rules='Exclude: where the species spread to (distribution_and_status), when it arrived at a location (distribution_and_status), the ecological consequences of its arrival (impacts), efforts to prevent spread (management_biosecurity). Pathway/vector YES, destination and timing NO.',
             prompt_file='introduction_pathways_prompt.md',
             search_terms=[
                 '"ballast water management" convention compliance effectiveness',
@@ -314,6 +336,8 @@ class StandardTopicRegistry:
                 'Management effectiveness evidence and cost data',
                 'Stakeholder engagement and public reporting schemes'
             ],
+            strict_criteria='Information about deliberate interventions or regulatory actions to prevent, detect, control, or eradicate the species. MUST describe an action taken or a regulation/protocol in place. Evidence of management success or failure belongs here.',
+            exclusion_rules='Exclude: how the species spreads naturally (introduction_pathways), the ecological impacts being managed (impacts), natural biological control factors not deliberately applied (species_interactions), conservation of native species populations (not the invasive). Management of invasive populations YES; natural regulation of invasive populations NO.',
             prompt_file='management_biosecurity_prompt.md',
             search_terms=[
                 '"management effectiveness" aquatic invasive control eradication',
@@ -348,6 +372,8 @@ class StandardTopicRegistry:
                 'Surveillance design and site prioritisation',
                 'Early warning and alert systems'
             ],
+            strict_criteria='Information about HOW to find, identify, or monitor the species. MUST describe a method, tool, protocol, or system for detection or surveillance. Includes both field methods and laboratory techniques.',
+            exclusion_rules='Exclude: geographic occurrence records generated by monitoring (distribution_and_status), ecological consequences detected through monitoring (impacts), management actions triggered by detection (management_biosecurity). The monitoring method itself belongs here; what the monitoring found goes elsewhere.',
             prompt_file='detection_monitoring_prompt.md',
             search_terms=[
                 '"eDNA" aquatic invasive detection protocol sensitivity',
@@ -430,6 +456,25 @@ class StandardTopicRegistry:
         """
         return {key: topic.short_description for key, topic in cls.TOPICS.items()}
 
+    @classmethod
+    def get_strict_criteria(cls) -> Dict[str, str]:
+        """
+        Get strict classification criteria for all topics (for AI categorisation).
+
+        Returns:
+            Dict mapping topic key to strict criteria
+        """
+        return {key: topic.strict_criteria for key, topic in cls.TOPICS.items()}
+
+    @classmethod
+    def get_exclusion_rules(cls) -> Dict[str, str]:
+        """
+        Get exclusion rules for all topics (for AI categorisation).
+
+        Returns:
+            Dict mapping topic key to exclusion rules
+        """
+        return {key: topic.exclusion_rules for key, topic in cls.TOPICS.items()}
 
     @classmethod
     def get_prompt_file_mapping(cls) -> Dict[str, str]:
@@ -477,6 +522,17 @@ class StandardTopicRegistry:
 
         return None
 
+    @classmethod
+    def get_full_schema(cls) -> Dict[str, Any]:
+        """
+        Get complete schema including all topics and system categories.
+
+        Returns:
+            Dict with all categories and their descriptions
+        """
+        schema = cls.get_short_descriptions()
+        schema.update(cls.SYSTEM_CATEGORIES)
+        return schema
 
     @classmethod
     def get_search_terms(cls, topic_key: str) -> Optional[List[str]]:
@@ -492,3 +548,57 @@ class StandardTopicRegistry:
         topic = cls.get_topic(topic_key)
         return topic.search_terms if topic else None
 
+    @classmethod
+    def get_categorisation_guide(cls) -> str:
+        """
+        Get a formatted guide for AI categorisation with priority rules.
+
+        Returns:
+            String containing categorisation rules and examples
+        """
+        guide = """CATEGORISATION RULES - STRICT MUTUAL EXCLUSIVITY
+
+Each piece of information goes to EXACTLY ONE category.
+Apply the FIRST category that matches based on priority order.
+
+PRIORITY ORDER:
+1. Taxonomic Identity - scientific names/classification ONLY
+2. Biological Traits - organism-level biology, morphology, physiology, behaviour ONLY
+3. Distribution & Status - geographic occurrence, establishment status, conservation status ONLY
+4. Habitat & Ecology - ecosystem-level habitat conditions and niche ONLY
+5. Species Interactions - named organism-to-organism interactions ONLY
+6. Impacts - population/ecosystem/socioeconomic consequences ONLY
+7. Introduction & Spread Pathways - vectors and mechanisms of movement ONLY
+8. Management & Biosecurity - deliberate control/prevention interventions ONLY
+9. Detection & Monitoring - identification and surveillance methods ONLY
+
+EXAMPLES OF CORRECT CATEGORISATION:
+
+"Found in New Zealand since 2015" → Distribution & Status (location + when)
+"IUCN: Least Concern" → Distribution & Status (formal conservation listing)
+"EU IAS Regulation concern species" → Management & Biosecurity (regulatory listing)
+"Has red and white stripes" → Biological Traits (morphology)
+"Grows 2cm per year" → Biological Traits (growth rate)
+"Egg production: 10,000 per female" → Biological Traits (reproductive rate/fecundity)
+"Tolerates temperatures 5-25°C" → Habitat & Ecology (abiotic environmental condition)
+"Found in shallow littoral zones with sandy substrate" → Habitat & Ecology (ecosystem habitat description)
+"Competes with Mytilus galloprovincialis" → Species Interactions (named organism interaction)
+"Preys on Salmo trutta" → Species Interactions (named prey species)
+"Reduced mussel populations by 40%" → Impacts (documented population consequence)
+"Causes €2M annual fishery losses" → Impacts (quantified socioeconomic consequence)
+"Spread via ballast water" → Introduction & Spread Pathways (introduction mechanism)
+"Introduced through aquarium trade" → Introduction & Spread Pathways (introduction vector)
+"Controlled using copper-based biocides" → Management & Biosecurity (control method)
+"Banned for import under EU regulations" → Management & Biosecurity (regulation)
+"Can be identified using COI gene primers" → Detection & Monitoring (identification method)
+
+EDGE CASES:
+
+"Temperature tolerance: -2 to 30°C" → Habitat & Ecology (abiotic environmental condition)
+"Recorded in rivers with temperature 15-20°C" → Habitat & Ecology (environmental conditions of occupied habitat)
+"Displaces native barnacles through competition" → Impacts (population consequence), NOT Species Interactions
+"Listed as Prohibited Organism" → Management & Biosecurity (regulation)
+"Hitchhikes on ship hulls" → Introduction & Spread Pathways (transport mechanism)
+"Population declining in native range" → Distribution & Status (population trend + native range context)
+"""
+        return guide

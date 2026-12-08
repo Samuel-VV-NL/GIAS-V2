@@ -144,6 +144,7 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
     1. Resolves the species name and its synonyms from taxonomic databases
     2. Creates a universal ID for grouping all variant data
     3. Queries every name, once, in all six databases
+    4. Files the fields the mapping table does not know with the AI fallback
 
     Args:
         user_input: User's species name query (can be common name, misspelled, etc.)
@@ -200,6 +201,12 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
                 progress_callback(current=i, total=len(synonym_list), current_name=name)
             databases.run(species_name=name)
         raw_store.mark_search_done()
+
+        # Step 3: the AI fallback files the facts the mapping table does not know (#148).
+        from core.services.topic_judge import judge_unplaced_facts
+        from core.utils.session_context import get_session_cache_base
+        print("\nStep 3: Filing fields the mapping table does not know (AI fallback)...")
+        judge_unplaced_facts(get_session_cache_base(create=False), cache_id)
 
         print(f"\n{'='*70}")
         print(f"PIPELINE COMPLETE")

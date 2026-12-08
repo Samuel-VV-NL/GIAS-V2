@@ -23,6 +23,7 @@ from core.fact_memory.ids import database_source_id, fact_id, observation_id
 from core.registries.vocab import lookup
 from core.services.gazetteer import country_iso2, find_places, place_code, water_type
 from core.services.place_judge import judgement_key
+from core.services.topic_judge import item_key
 
 MAPPING_FILE = (Path(__file__).resolve().parents[2] / "functionalities" / "data_aggregation"
                  / "tools" / "database_field_mapping.json")
@@ -448,6 +449,27 @@ def database_observations(evidence: List[dict]) -> List[dict]:
             observations.append(_obs(rec, "listing", {"list": _LISTING_NAMES.get(field, field),
                                                       "list_type": "regulatory", "value": value}))
     return observations
+
+
+def apply_topic_judgements(evidence: List[dict], judgements: Dict[str, dict]) -> int:
+    """Topic for database facts the mapping table does not know: the AI fallback (#148).
+
+    Only accepted answers are used (a topic from the closed list, checked by
+    code). The table always wins: only facts it left at needs_review take the
+    AI's topic, with `method: ai_fallback`, the AI's reasoning and its tags,
+    so every AI-made placement is visible. Returns how many.
+    """
+    n = 0
+    for rec in evidence:
+        if rec["source_type"] != "database" or rec["topic"] != _DEFAULT_TOPIC:
+            continue
+        answer = judgements.get(item_key(rec)) or {}
+        if answer.get("verdict") != "accepted":
+            continue
+        rec["topic"], rec["method"], rec["reasoning"] = answer["topic"], "ai_fallback", answer.get("reasoning")
+        rec["tags"] = list(answer.get("tags") or [])
+        n += 1
+    return n
 
 
 def apply_place_judgements(observations: List[dict], judgements: Dict[str, dict]) -> int:
