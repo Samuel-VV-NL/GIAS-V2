@@ -36,6 +36,9 @@ from core.utils.subrequest_failures import collect
 
 # Map each component's cache_status vocabulary to a frontend bar state.
 # All 6 API components return exactly these three values.
+# The six databases every name is queried in, in the order the search page shows them.
+DATABASE_NAMES = ("GBIF", "WRiMS", "IUCN", "EASIN", "AquaNIS", "CABI")
+
 _DB_STATUS_MAP = {
     "raw_saved": "found",
     "no_data": "no_data",
@@ -60,14 +63,8 @@ class ParallelDatabaseQuery:
         """Instantiate one API component per source database, reusing their fetch/store logic."""
         # Reuse the existing component bodies — no fetch/store reimplementation.
         self._gbif = GBIFComponent()
-        self._sources = [
-            ("GBIF", self._gbif),
-            ("WRiMS", WRiMSComponent()),
-            ("IUCN", IUCNComponent()),
-            ("EASIN", EASINComponent()),
-            ("AquaNIS", AquaNISComponent()),
-            ("CABI", CABIComponent()),
-        ]
+        self._sources = list(zip(DATABASE_NAMES, (self._gbif, WRiMSComponent(), IUCNComponent(), EASINComponent(),
+                                                  AquaNISComponent(), CABIComponent())))
         # Set by the caller before run()
         self.raw_store = None
         # Optional callback(db_name, status, done, total) — fired as each DB returns

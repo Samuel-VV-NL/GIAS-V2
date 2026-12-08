@@ -243,6 +243,7 @@ def sources_list_ui(sources: dict, active_key: str | None, show_low: bool, lates
     hidden = sum(1 for v in sources.values() if is_low_relevance(v))
     rows = [source_row_ui(k, v, k == active_key, latest_round) for k, v in sources.items() if show_low or not is_low_relevance(v)]
     note = ui.p(f"{hidden} low-relevance source(s) hidden.", class_="gias-muted small mb-1") if hidden and not show_low else None
+    # The scroll box is the output's wrapper (app.py), so a redraw keeps its position (#167).
     return ui.div(note, ui.div(*rows, class_="gias-source-list"))
 
 
@@ -541,14 +542,21 @@ def _extract_section(view: StudyView):
         return ui.div(_busy(f"{p.get('stage') or 'Extracting…'} ({p.get('done', 0)}/{p.get('total', '?')} topics done)"),
                       ui.tags.progress(value=str(p.get("done", 0)), max=str(p.get("total") or 1), style="width:100%;"))
     failed = ui.p(f"Extraction failed: {job.error}", class_="text-danger small") if job is not None and job.status == "failed" else None
+    # The button is its own output: its count follows the ticks without redrawing the panel (#103, #167).
+    return ui.div(failed, ui.output_ui("study_extract_button"), class_="my-2")
+
+
+def extract_button_ui(view: StudyView, ticked: list[str] | None):
+    """'Extract data for N topics' for the ticks as they are now (None: not drawn yet)."""
+    source, key = view.source, view.key
     pending = research_service.topics_to_extract(source)
-    ticked = view.ticked if view.ticked is not None else default_ticks(source)
+    ticked = ticked if ticked is not None else (view.ticked if view.ticked is not None else default_ticks(source))
     # Ticked topics already assigned to the source are counted once, as pending.
     n = len(set(pending) | {t for t in ticked if t not in source.get("topics", [])})
     if n == 0:
-        return failed
-    return ui.div(failed, _button(f"Extract data for {n} topic{'s' if n != 1 else ''}", "extract", key, primary=True,
-                                  tip="Run AI extraction for these topics using this source's PDF"), class_="my-2")
+        return None
+    return _button(f"Extract data for {n} topic{'s' if n != 1 else ''}", "extract", key, primary=True,
+                   tip="Run AI extraction for these topics using this source's PDF")
 
 
 def _merge_section(view: StudyView):
