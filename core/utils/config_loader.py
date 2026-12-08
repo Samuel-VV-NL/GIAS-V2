@@ -4,8 +4,7 @@
 """
 Centralized configuration loader for GIAS project.
 
-Resolves secrets.toml from the project root, found by walking up from this file.
-This makes all modules resilient to directory moves and refactoring.
+Reads API keys from .streamlit/secrets.toml in the project root (see #154).
 
 Usage:
     from core.utils.config_loader import get_api_key, get_project_root
@@ -19,52 +18,23 @@ from typing import Optional
 from functools import lru_cache
 
 
-@lru_cache(maxsize=1)
 def get_project_root() -> Path:
+    """The GIAS project root: two folders up from this file (core/utils/).
+
+    Anchored on __file__, not the working directory, so a Shiny app started
+    from another folder still finds its cache and secrets.
     """
-    Find the GIAS project root directory by walking up from this file.
-
-    Anchored on __file__, not the working directory: the result is cached for the
-    process, so a CWD-based answer would freeze whatever directory the first caller
-    happened to run from (e.g. a Shiny app started elsewhere).
-
-    Returns:
-        Path to the project root directory
-
-    Raises:
-        FileNotFoundError: If project root cannot be determined
-    """
-    current = Path(__file__).resolve().parent
-    for _ in range(10):
-        if (current / '.streamlit' / 'secrets.toml').exists():
-            return current
-        if (current / 'app.py').exists() and (current / 'core').is_dir():
-            return current
-        current = current.parent
-
-    raise FileNotFoundError(
-        "Cannot find GIAS project root. "
-        "Expected to find .streamlit/secrets.toml or app.py + core/ directory."
-    )
+    return Path(__file__).resolve().parents[2]
 
 
 @lru_cache(maxsize=1)
 def _load_secrets() -> dict:
-    """Load secrets, trying Streamlit first, then file fallback."""
-    # Tier 1: Try Streamlit secrets (production / running app)
-    try:
-        import streamlit as st
-        if hasattr(st, 'secrets') and len(st.secrets) > 0:
-            return dict(st.secrets)
-    except (ImportError, FileNotFoundError):
-        # No Streamlit, or no secrets file (Streamlit raises StreamlitSecretNotFoundError,
-        # a FileNotFoundError subclass). Anything else is a real misconfiguration: let it raise.
-        pass
+    """API keys from .streamlit/secrets.toml in the project root.
 
-    # Tier 2: Load from file (development / CLI / testing)
+    The file keeps its Streamlit-era path until #154 decides where keys live.
+    """
     import toml
-    secrets_path = get_project_root() / '.streamlit' / 'secrets.toml'
-    return toml.load(str(secrets_path))
+    return toml.load(str(get_project_root() / ".streamlit" / "secrets.toml"))
 
 
 def get_secret(key: str) -> Optional[str]:
