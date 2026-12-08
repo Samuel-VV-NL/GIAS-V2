@@ -91,36 +91,3 @@ class SynonymCleanerAgent:
         if subgenus:
             return f"{genus} ({subgenus}) {species}"
         return f"{genus} {species}"
-
-
-# ============================================================================
-# TEST EXECUTION BLOCK
-# ============================================================================
-
-if __name__ == "__main__":
-    test_input = [
-        "Cambarus clarkii",
-        "Cambarus clarkii Girard, 1852",
-        "Procambarus (Scapulicambarus) clarkii",
-        "Procambarus clarkii (Girard, 1852)",
-        "Astacus clarkii",
-        "BOLD:8502345",
-        "urn:lsid:marinespecies.org:taxname:12345",
-        # Botanical authorship — a tricky case for LLM-based cleaning
-        "Enydria aquatica Vell.",
-        "Myriophyllum brasiliense Cambess.",
-        "Myriophyllum mattogrossense Hoehne",
-        "Myriophyllum proserpinacoides Gillies",
-        "Myriophyllum proserpinacoides Gillies ex Hook. & Arn.",
-    ]
-
-    print("Input:")
-    for name in test_input:
-        print(f"  {name}")
-
-    agent = SynonymCleanerAgent()
-    result = agent.run(raw_synonyms=test_input)["cleaned_synonyms"]
-
-    print("\nCleaned output:")
-    for name in result:
-        print(f"  {name}")

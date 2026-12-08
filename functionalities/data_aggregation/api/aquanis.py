@@ -27,7 +27,6 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from typing import Dict, List, Any, Optional
-from haystack.tools import Tool
 
 from core.utils.config_loader import get_secret, get_contact_email
 
@@ -495,17 +494,3 @@ class AquaNISComponent:
                 "aquanis_data": {},
                 "cache_status": "error"
             }
-
-
-# ============================================================================
-# HAYSTACK TOOL WRAPPER (Legacy Support)
-# ============================================================================
-
-aquanis_tool = Tool(
-    name="get_aquanis_species_data",
-    description="Get aquatic invasive species information from AquaNIS (Aquatic Neobiota Information System) including taxonomy, native range, introduction records with geographic and temporal data, invasion status, risk assessment, and establishment data. Returns structured data ready for database integration.",
-    parameters={
-        "species_name": {"type": "string", "description": "Scientific name of the aquatic species (e.g., 'Procambarus clarkii', 'Dreissena polymorpha')"}
-    },
-    function=get_comprehensive_aquanis_data
-)

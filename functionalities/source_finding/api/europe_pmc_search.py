@@ -307,7 +307,3 @@ def _parse_year(value: Any) -> Optional[int]:
         return int(value) if value else None
     except (ValueError, TypeError):
         return None
-
-
-if __name__ == "__main__":
-    print("Europe PMC Search API Module")

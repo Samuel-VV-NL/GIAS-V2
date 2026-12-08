@@ -9,7 +9,7 @@ Generates a static Europe-focused choropleth PNG for embedding in PDF reports.
 
 Country statuses come from the fact memory (`views.country_statuses`, #108,
 #111), the same answer the Knowledge base and Insights show. The drawing code
-(choropleth, labels, colours) is still borrowed from the Streamlit map module.
+(choropleth, labels, colours) is in distribution_map.py.
 
 Requires kaleido for Plotly static image export:
     pip install kaleido

@@ -108,8 +108,6 @@ def build_web_search_query(species_name: str, research_topic: str) -> str:
     return f'"{species_name}" {signal}'
 
 
-# Keep legacy alias so any existing callers don't break
-build_grey_lit_query = build_web_search_query
 
 # ============================================================================
 # CORE TAVILY FUNCTION
@@ -224,7 +222,3 @@ tavily_search_json_tool = Tool(
     },
     function=tavily_search_json,
 )
-
-if __name__ == "__main__":
-    print("Tavily Search API Module")
-    print("Run 'python test_tools.py' for comprehensive testing")

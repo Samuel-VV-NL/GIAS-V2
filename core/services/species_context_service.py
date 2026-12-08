@@ -45,7 +45,7 @@ def get_wrong_species(species_name: str, universal_id: str, session_id: Optional
         species_name: The target species being researched (e.g. "Procambarus clarkii")
         universal_id: Universal species ID used for cache file naming
         session_id: Explicit session ID to use for cache path. Pass this when calling
-                    from Haystack component threads where Streamlit context is unavailable.
+                    from Haystack component threads, which do not inherit the workspace id.
 
     Returns:
         Dict with:

@@ -5,7 +5,7 @@
 Per-workspace state store (#105). Framework-neutral: no Shiny imports.
 
 Holds the workspace's routing state (selected species, its universal id,
-synonyms searched, ...) under the same key names the Streamlit session used.
+synonyms searched, ...).
 It is saved in the workspace's cache folder, so a refresh, a second tab, a
 server restart or (later) a login sees the same state.
 
@@ -31,8 +31,8 @@ class WorkspaceState:
     """One JSON file per workspace, or one `section` of it.
 
     With `section`, the store owns only data[section] and keeps the file's
-    other sections as they are on disk; that is how the Shiny app shares the
-    Streamlit workspace_snapshot.json ("routing", "research_state")."""
+    other sections as they are on disk (workspace_snapshot.json keeps
+    "research_state" next to sections older snapshots may hold)."""
 
     def __init__(self, on_change: Callable[[str], None], filename: str = FILENAME, section: str | None = None,
                  serialize: Callable[[dict[str, Any], Path], dict[str, Any]] | None = None):

@@ -48,7 +48,6 @@ Helper Function Types:
 """
 
 import json
-import os
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Union
 from core.utils.json_io import write_json_atomic
@@ -73,7 +72,7 @@ def get_default_cache_dir() -> Path:
 
 
 # NOTE: DO NOT create a DEFAULT_CACHE_DIR constant here!
-# Constants are evaluated at module import time, before Streamlit session exists
+# Constants are evaluated at module import time, before any workspace is set
 # Always call get_default_cache_dir() dynamically instead
 
 # Manifest and category filenames for folder structure

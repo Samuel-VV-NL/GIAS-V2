@@ -80,7 +80,7 @@ def get_source_folder(
         source_id: Source UUID
         source_title: Human-readable source title
         extracted_data_dir: Pre-resolved extracted data directory. If None,
-            resolves via get_extracted_data_dir() (requires Streamlit context).
+            resolves via get_extracted_data_dir() (the current workspace).
 
     Returns:
         Path to the source folder
@@ -227,7 +227,7 @@ def update_sources_metadata(
         source_id: Source UUID — used as the key in the store
         citation_data: Dict with citation fields (title, url, doi, authors, etc.)
         extracted_data_dir: Pre-resolved extracted data directory. If None,
-            resolves via get_extracted_data_dir() (requires Streamlit context).
+            resolves via get_extracted_data_dir() (the current workspace).
     """
     extracted_dir = extracted_data_dir if extracted_data_dir is not None else get_extracted_data_dir()
     species_dir = extracted_dir / universal_id

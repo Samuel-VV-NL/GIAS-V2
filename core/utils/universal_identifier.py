@@ -16,7 +16,7 @@ between species searches, so no synonym grouping is needed.
 
 import re
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Dict
 
 
 def sanitize_for_id(name: str) -> str:
@@ -192,39 +192,3 @@ def is_valid_cache_id(cache_id: str) -> bool:
         return True
     except ValueError:
         return False
-
-
-if __name__ == "__main__":
-    # Manual smoke test: exercise cache-ID generation and parsing from the CLI.
-    print("=== Cache Identifier Examples ===\n")
-
-    # Example 1: Scientific name
-    query1 = "Procambarus clarkii"
-    cache_id1 = generate_cache_id(query1)
-    print(f"Input: {query1}")
-    print(f"Cache ID: {cache_id1}")
-    print(f"Parsed: {parse_cache_id(cache_id1)}")
-    print(f"Display Name: {get_display_name_from_id(cache_id1)}")
-    print()
-
-    # Example 2: Common name
-    query2 = "Red Swamp Crayfish"
-    cache_id2 = generate_cache_id(query2)
-    print(f"Input: {query2}")
-    print(f"Cache ID: {cache_id2}")
-    print(f"Parsed: {parse_cache_id(cache_id2)}")
-    print(f"Display Name: {get_display_name_from_id(cache_id2)}")
-    print()
-
-    # Example 3: Another species
-    query3 = "Ciona intestinalis"
-    cache_id3 = generate_cache_id(query3)
-    print(f"Input: {query3}")
-    print(f"Cache ID: {cache_id3}")
-    print(f"Parsed: {parse_cache_id(cache_id3)}")
-    print()
-
-    # Validation
-    print("=== Validation Tests ===")
-    print(f"Valid ID: {is_valid_cache_id('20241201_143022_procambarus_clarkii')}")
-    print(f"Invalid ID: {is_valid_cache_id('invalid_format')}")

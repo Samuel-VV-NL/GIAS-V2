@@ -12,7 +12,7 @@ Candidates, tried in order until one returns a PDF (#121):
 
 Uses the shared HTTP client (core/utils/http_client.py), so each request is
 recorded for the admin view, and identifies as GuardIAS like the other API
-clients. Safe to call from background threads — no Streamlit or session state access.
+clients. Safe to call from background threads — no session state access.
 """
 
 import logging

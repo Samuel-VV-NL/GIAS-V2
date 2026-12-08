@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The GIAS Authors
 """
-Home page copy shared by the Streamlit and Shiny apps (Streamlit-free).
+Home page copy for the Shiny app.
 
 Pure data: step explainers, principle cards, flow strip and screen cards.
 """

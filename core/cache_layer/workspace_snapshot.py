@@ -2,13 +2,11 @@
 # Copyright 2026 The GIAS Authors
 
 """
-Workspace snapshot format (Streamlit-free), shared by the Streamlit and Shiny apps.
+Workspace snapshot format.
 
-cache/<workspace>/workspace_snapshot.json holds {"routing": {...}, "research_state": {...}}.
+cache/<workspace>/workspace_snapshot.json holds {"research_state": {...}}.
 PDF bytes and OCR figure images are offloaded to research_pdfs/ next to it, and each
-source's prepared text to documents/ (#125), all referenced by file name. Moved from
-frontend/pages/research/research_state_store.py so a non-Streamlit UI can read and
-write the same files.
+source's prepared text to documents/ (#125), all referenced by file name.
 """
 
 import base64
@@ -172,20 +170,3 @@ def remove_document_files(document: Optional[Dict[str, Any]], doc_dir: Path) -> 
             (doc_dir / document[ref]).unlink(missing_ok=True)
 
 
-def deserialize_research_state(data: Dict[str, Any], pdf_dir: Path) -> Dict[str, Any]:
-    """Rehydrate a serialized research_state, loading offloaded PDF bytes and document
-    texts back into memory so every existing consumer sees the same contract."""
-    doc_dir = pdf_dir.parent / DOC_SUBDIR
-    for source in data.get("all_sources", {}).values():
-        fname = source.pop("_uploaded_pdf_file", None)
-        if fname:
-            pdf_path = pdf_dir / fname
-            if pdf_path.exists():
-                source["uploaded_pdf"] = pdf_path.read_bytes()
-        if "document" in source:
-            document = load_document(source["document"], doc_dir)
-            if document is None:
-                source.pop("document")
-            else:
-                source["document"] = document
-    return data

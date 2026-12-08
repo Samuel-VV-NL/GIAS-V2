@@ -148,18 +148,6 @@ def country_code_to_name(alpha2: Optional[str]) -> str:
         return code
 
 
-def get_country_flag(country_name_or_code: Optional[str]) -> str:
-    """Flag emoji for a country name or ISO code; globe if unresolved."""
-    key = (country_name_or_code or "").strip().lower()
-    if not key:
-        return GLOBE
-    if key in _COUNTRY_ALIASES:
-        return country_code_to_flag(_COUNTRY_ALIASES[key])
-    if len(key) == 2 and key.isascii() and key.isalpha():
-        return country_code_to_flag(key)
-    return GLOBE
-
-
 def language_to_region(language_code: Optional[str]) -> Optional[str]:
     """ISO 3166-1 alpha-2 region for a language code/name (e.g. 'spa'->'ES',
     'en'->'GB'), or None when the language maps to no single country."""
@@ -190,6 +178,3 @@ def normalize_language_name(language: Optional[str]) -> Optional[str]:
     return lang.display_name("en") if lang is not None else None
 
 
-def is_supported_language(language_code: Optional[str]) -> bool:
-    """True if the value resolves to a known ISO 639 language."""
-    return _resolve_language(language_code or "") is not None

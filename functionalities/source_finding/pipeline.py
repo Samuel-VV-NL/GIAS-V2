@@ -17,7 +17,6 @@ APIs run per search term:
 import logging
 import threading
 import time
-import warnings
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextvars import copy_context
 from datetime import datetime
@@ -29,7 +28,7 @@ from haystack import component, Pipeline
 # Import all search functions
 from functionalities.source_finding.api.tavily_search import (
     tavily_search_json,
-    build_grey_lit_query,
+    build_web_search_query,
     _GREY_LIT_DOMAINS,
     _DOMAIN_TO_INSTITUTION,
     _EXCLUDE_FROM_TAVILY,
@@ -333,7 +332,7 @@ class SearchExecutorComponent:
         """Tavily: one grey-literature call per topic run (1 credit), never per search term."""
         tv_results: List[Dict[str, Any]] = []
         try:
-            grey_query = build_grey_lit_query(species_name, research_topic)
+            grey_query = build_web_search_query(species_name, research_topic)
             domains = _GREY_LIT_DOMAINS.get(research_topic, [])
             data = tavily_search_json(
                 query=grey_query,

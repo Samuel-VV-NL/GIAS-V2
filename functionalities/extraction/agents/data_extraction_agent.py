@@ -148,7 +148,7 @@ class DataExtractionAgent:
             search_terms: List of search terms used to find this source
             universal_id: Universal species ID for species context cache lookup
             session_id: Explicit session ID for species context cache path (pass from
-                        pipeline caller to avoid Streamlit thread-context loss)
+                        pipeline caller, since worker threads lose the workspace id)
             synonym_list: All valid name variants for this species (from species_resolver)
 
         Returns:

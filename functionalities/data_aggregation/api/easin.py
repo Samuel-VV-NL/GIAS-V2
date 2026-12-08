@@ -10,10 +10,8 @@ Provides EU-specific invasion data including pathways, impacts, distribution, an
 from core.utils.http_client import http_get
 import requests
 import json
-import time
-from typing import Dict, List, Any, Optional
+from typing import Dict, Any, Optional
 from urllib.parse import quote
-from haystack.tools import Tool
 
 from core.utils.config_loader import get_contact_email
 
@@ -282,44 +280,3 @@ class EASINComponent:
                 "easin_data": {},
                 "cache_status": "error"
             }
-
-
-# ============================================================================
-# HAYSTACK TOOL WRAPPER (Legacy Support)
-# ============================================================================
-
-easin_tool = Tool(
-    name="get_easin_species_data",
-    description="Get invasive species information from EASIN (European Alien Species Information Network) including EU regulatory status, invasion pathways (CBD classification), impact assessments by sector, distribution in Europe, first introduction dates, and native range information",
-    parameters={
-        "species_name": {"type": "string", "description": "Scientific name of the species (e.g., 'Procambarus clarkii')"}
-    },
-    function=get_core_easin_data
-)
-
-
-# ============================================================================
-# TEST EXECUTION BLOCK
-# ============================================================================
-
-if __name__ == "__main__":
-    import sys
-
-    # Check if a species name was provided
-    if len(sys.argv) > 1:
-        species_to_test = sys.argv[1]
-    else:
-        # Default: red swamp crayfish (known to be in EASIN)
-        species_to_test = "Procambarus clarkii"
-
-    print(f"--- Running EASIN Data test for: '{species_to_test}' ---\n")
-
-    # Call the main function
-    species_data = get_core_easin_data(species_to_test)
-
-    # Print results
-    if species_data:
-        print("\n--- Successfully retrieved data from EASIN: ---")
-        print(json.dumps(species_data, indent=4))
-    else:
-        print(f"\n--- No data found for: '{species_to_test}' ---")

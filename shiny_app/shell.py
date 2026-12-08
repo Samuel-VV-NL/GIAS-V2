@@ -5,7 +5,6 @@
 GIAS Shiny shell (#105): theme, sidebar rail, journey spine, species context
 bar and Home. UI builders only; the server logic stays in app.py.
 
-Layout and copy follow the Streamlit app (see the wiki's Shiny Flow Map).
 """
 
 import json
@@ -17,7 +16,7 @@ from shiny import ui
 from shiny_app.home_content import PRINCIPLES, SCREENS, STEP_CONTENT
 from shiny_app.icons import GLYPH_ICONS, STEP_ICONS, _svg_wrap
 
-# Tokens from .streamlit/config.toml, so both apps share one palette.
+# The GIAS palette (ocean, paper, ink) and Hanken Grotesk.
 THEME = ui.Theme("shiny").add_defaults(
     primary="#136BAE",
     body_bg="#F2F7F8",
@@ -113,7 +112,7 @@ def icon(key: str, size: int = 16):
 
 
 def help_icon(text: str, placement: str = "auto"):
-    """A small ⓘ with the explanation in a tooltip (Streamlit's help= texts)."""
+    """A small ⓘ with the explanation in a tooltip."""
     return ui.tooltip(ui.span(icon("info", 14), class_="gias-help", tabindex="0", aria_label="Help"), text, placement=placement)
 
 

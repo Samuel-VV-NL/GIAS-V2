@@ -11,7 +11,6 @@ Handles:
 - Name validation against taxonomic databases
 """
 
-import json
 from typing import Dict, Any
 from haystack import component
 from haystack.dataclasses import ChatMessage
@@ -180,36 +179,3 @@ IMPORTANT: Return ONLY the JSON object. No markdown code blocks. No triple backt
             print(f"ERROR SpeciesNameValidatorAgent: Response processing failed: {e}")
             print(f"  Raw response (first 500 chars): {ai_response[:500]}")
             raise ValueError(f"Failed to process AI response: {e}\nResponse: {ai_response}")
-
-
-# ============================================================================
-# TEST EXECUTION BLOCK
-# ============================================================================
-
-if __name__ == "__main__":
-    print("=== Testing SpeciesNameValidatorAgent ===\n")
-
-    agent = SpeciesNameValidatorAgent()
-
-    test_cases = [
-        "Red Swamp Crayfish",   # Common name
-        "Procamabrus clarkii",  # Misspelled
-        "Procambarus clarkii",  # Correct
-        "Vespa velutina",       # Correct, different species
-        "Asian Hornet",         # Common name
-    ]
-
-    for test_input in test_cases:
-        print(f"\n{'='*60}")
-        print(f"Testing: '{test_input}'")
-        print('='*60)
-
-        result = agent.run(user_input=test_input)
-
-        print("\nResult:")
-        print(f"  Corrected Name: {result['corrected_name']}")
-        print(f"  Translation Applied: {result['translation_applied']}")
-        print(f"  Confidence: {result['confidence']}")
-        print(f"  Explanation: {result['explanation']}")
-
-    print("\n=== Tests Complete ===")

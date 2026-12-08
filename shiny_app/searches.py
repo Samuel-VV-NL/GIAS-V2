@@ -6,7 +6,7 @@
 newest first, each reopenable with its knowledge base, research and report.
 
 Read from what every search already leaves on disk, so it also lists searches
-made before this list existed and in the Streamlit app:
+made before this list existed:
   categorized_data/<universal_id>/manifest.json            species, time
   species_context/<universal_id>_species_resolution.json   input, name variants
   research_archive/<universal_id>.json                     that search's research

@@ -45,10 +45,7 @@ _MISTRAL_EMBED_MODEL = "mistral-embed"
 _EMBED_TOKEN_BUDGET = 15000   # stay under Mistral's ~16k per-request cap
 _EMBED_MAX_BATCH    = 128     # element-count safety valve per batch
 
-# Read the API key at import time (on the main thread) so _embed_texts() never
-# calls get_api_key() from a background thread.  Calling st.secrets from a
-# background thread in Streamlit 1.46 corrupts the layout delta and causes
-# frontend JS errors ("Bad 'setIn' index N").
+# Read the API key once at import time.
 try:
     from core.utils.config_loader import get_api_key as _get_api_key
     _MISTRAL_API_KEY: Optional[str] = _get_api_key("MISTRAL_API_KEY")

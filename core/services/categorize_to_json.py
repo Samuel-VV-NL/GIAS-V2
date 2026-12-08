@@ -627,7 +627,3 @@ def main():
 
     print(f"\n✓ Done! Categorized {len(species_set)} species")
     print(f"📂 View results in: {service.cache_manager.categorized_data_dir()}")
-
-
-if __name__ == "__main__":
-    main()

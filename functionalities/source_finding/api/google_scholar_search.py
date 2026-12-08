@@ -227,7 +227,3 @@ def _parse_journal_from_summary(summary: str) -> Optional[str]:
         journal_name = re.sub(r",?\s*(19|20)\d{2}.*$", "", journal_segment).strip()
         return journal_name if journal_name else None
     return None
-
-
-if __name__ == "__main__":
-    print("Google Scholar Search API Module (SerpAPI)")

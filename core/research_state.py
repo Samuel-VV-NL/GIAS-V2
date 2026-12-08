@@ -2,7 +2,7 @@
 # Copyright 2026 The GIAS Authors
 
 """
-Research state setup (Streamlit-free), shared by the Streamlit and Shiny apps.
+Research state setup for the Shiny app.
 
 Anchor topics, topic/dashboard mappings, and the initial research_state with the
 six databases (DCP) as pre-approved sources. Moved from
@@ -10,7 +10,7 @@ frontend/pages/research/research_state.py.
 """
 
 import uuid
-from core.dashboard.dashboard_tools import (
+from core.dashboard.species_data import (
     get_species_interactions_data,
     get_impacts_data,
     get_management_data,

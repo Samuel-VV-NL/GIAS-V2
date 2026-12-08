@@ -14,7 +14,7 @@ and reasoning for each suggestion.
 """
 
 import logging
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
 from pathlib import Path
 from haystack import component
 from haystack.dataclasses import ChatMessage
@@ -222,27 +222,3 @@ For each topic listed above, determine relevance based ONLY on the TOC.
         return parsed
 
 
-def analyze_document_topics(
-    toc_text: str,
-    generator: Any,
-    custom_topics: Optional[List[Dict[str, Any]]] = None
-) -> Tuple[Dict[str, Any], str]:
-    """
-    Convenience function to analyze document topics.
-
-    Args:
-        toc_text: Formatted TOC or section headings
-        generator: Haystack ChatGenerator
-        custom_topics: Optional list of custom topic dicts
-
-    Returns:
-        Tuple of (topic_suggestions_dict, status)
-    """
-    analyzer = DocumentTopicAnalyzer(generator=generator)
-
-    result = analyzer.run(
-        toc_text=toc_text,
-        custom_topics=custom_topics
-    )
-
-    return result['topic_suggestions'], result['analysis_status']

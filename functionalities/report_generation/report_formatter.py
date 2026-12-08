@@ -850,7 +850,7 @@ class ReportDataBuilder:
         order of appearance; "apa" sorts alphabetically. The template numbers
         the list itself, so no [N] prefix is emitted here.
         """
-        from core.dashboard.dashboard_tools import get_all_database_links_with_species
+        from core.dashboard.species_data import get_all_database_links_with_species
 
         if not sources:
             return []

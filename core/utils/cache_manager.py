@@ -33,7 +33,7 @@ class CacheManager:
         Initialize cache manager.
 
         Args:
-            session_id: Optional session ID. If None, uses current Streamlit session.
+            session_id: Optional session ID. If None, uses the current workspace.
         """
         self._session_id = session_id
         self._cache_base = None
@@ -53,7 +53,7 @@ class CacheManager:
                 # Session ID was explicitly provided (e.g. captured on main thread before
                 # dispatching to a background worker). Build the path directly so we never
                 # call get_session_cache_base() — which would lose the ID by calling
-                # get_session_id() from a thread without Streamlit context.
+                # get_session_id() from a thread that did not inherit the workspace id.
                 from core.utils.config_loader import get_project_root
                 base = get_project_root() / 'cache'
                 session_cache = base / self._session_id
@@ -87,23 +87,6 @@ class CacheManager:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-    def species_raw_data_dir(self, universal_id: str) -> Path:
-        """Get session-specific directory for species raw data."""
-        path = self.raw_api_data_dir() / universal_id
-        path.mkdir(parents=True, exist_ok=True)
-        return path
-
-    def species_categorized_dir(self, universal_id: str) -> Path:
-        """Get session-specific directory for species categorized data."""
-        path = self.categorized_data_dir() / universal_id
-        path.mkdir(parents=True, exist_ok=True)
-        return path
-
-    def species_extracted_dir(self, universal_id: str) -> Path:
-        """Get session-specific directory for species extracted data."""
-        path = self.extracted_data_dir() / universal_id
-        path.mkdir(parents=True, exist_ok=True)
-        return path
 
     def species_context_dir(self) -> Path:
         """Get session-specific directory for species context data (contextual species examples used in extraction prompts)."""
@@ -122,7 +105,7 @@ def get_cache_manager(session_id: Optional[str] = None) -> CacheManager:
     Returns:
         CacheManager instance
     """
-    # New instance per call: the session can change between calls in Streamlit,
+    # New instance per call: the workspace can change between calls,
     # so a shared instance would hand one user another user's paths.
     return CacheManager(session_id)
 
@@ -146,30 +129,3 @@ def get_extracted_data_dir() -> Path:
 def get_search_results_dir() -> Path:
     """Get session-specific search results directory."""
     return get_cache_manager().search_results_dir()
-
-
-# ============================================================================
-# TEST EXECUTION BLOCK
-# ============================================================================
-
-if __name__ == "__main__":
-    """Test the cache manager."""
-
-    print("=== Testing Cache Manager ===\n")
-
-    cache = get_cache_manager()
-
-    print(f"Session ID: {cache.session_id}")
-    print(f"Cache base: {cache.cache_base}")
-    print(f"Raw API data: {cache.raw_api_data_dir()}")
-    print(f"Categorized data: {cache.categorized_data_dir()}")
-    print(f"Extracted data: {cache.extracted_data_dir()}")
-    print(f"Search results: {cache.search_results_dir()}")
-
-    print("\n=== Testing species-specific paths ===\n")
-    test_id = "2227300_procambarus_clarkii"
-    print(f"Species raw data: {cache.species_raw_data_dir(test_id)}")
-    print(f"Species categorized: {cache.species_categorized_dir(test_id)}")
-    print(f"Species extracted: {cache.species_extracted_dir(test_id)}")
-
-    print("\n=== Tests Complete ===")

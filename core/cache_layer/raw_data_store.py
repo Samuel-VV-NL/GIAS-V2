@@ -31,7 +31,7 @@ class RawDataStore:
             universal_id: Optional universal species identifier (format: {gbif_key}_{name}).
                          If provided, files will be organized in universal_id subdirectories.
             session_id: Optional session ID for multi-user cache isolation.
-                       If None, uses current session from Streamlit context.
+                       If None, uses the current workspace.
         """
         if cache_dir is None:
             # Use session-aware cache directory
@@ -163,32 +163,6 @@ class RawDataStore:
         except Exception as e:
             raise Exception(f"Failed to load raw data for '{species_name}' from {source}: {str(e)}") from e
 
-    def delete_raw_data(self, species_name: str, source: str) -> None:
-        """
-        Delete cached raw data file.
-
-        Args:
-            species_name: Scientific name of the species
-            source: Data source name (e.g., 'GBIF', 'WRiMS', 'IUCN')
-
-        Raises:
-            FileNotFoundError: If file doesn't exist
-            Exception: On deletion errors
-        """
-        try:
-            file_path = self._get_file_path(species_name, source)
-
-            # Raise exception if file doesn't exist
-            if not os.path.exists(file_path):
-                raise FileNotFoundError(f"No cached data found for '{species_name}' from {source}")
-
-            # Delete file
-            os.remove(file_path)
-
-        except FileNotFoundError:
-            raise
-        except Exception as e:
-            raise Exception(f"Failed to delete raw data for '{species_name}' from {source}: {str(e)}") from e
 
     def get_available_sources_for_id(self, universal_id: str) -> List[str]:
         """
@@ -321,80 +295,3 @@ class RawDataStore:
             return []
         with open(path, "r", encoding="utf-8") as f:
             return [json.loads(line) for line in f if line.strip()]
-
-
-# ============================================================================
-# TEST EXECUTION BLOCK
-# ============================================================================
-
-if __name__ == "__main__":
-    """Test the RawDataStore functionality."""
-
-    print("=== Testing RawDataStore ===\n")
-
-    # Initialize store
-    store = RawDataStore()
-
-    # Test data
-    test_species = "Procambarus clarkii"
-    test_source = "TEST"
-    test_data = {
-        "species_name": "Procambarus clarkii",
-        "taxonomy": {
-            "kingdom": "Animalia",
-            "phylum": "Arthropoda",
-            "class": "Malacostraca"
-        },
-        "habitat": "Freshwater",
-        "test_field": "This is a test"
-    }
-
-    # Test 1: Save data
-    print("Test 1: Saving data...")
-    try:
-        store.save_raw_data(test_species, test_source, test_data)
-        print("✓ Save successful\n")
-    except Exception as e:
-        print(f"✗ Save failed: {e}\n")
-
-    # Test 2: Load data
-    print("Test 2: Loading data...")
-    try:
-        loaded_data = store.load_raw_data(test_species, test_source)
-        if loaded_data == test_data:
-            print("✓ Load successful, data matches\n")
-        else:
-            print("✗ Load successful but data doesn't match\n")
-    except Exception as e:
-        print(f"✗ Load failed: {e}\n")
-
-    # Test 3: Load non-existent data
-    print("Test 3: Loading non-existent data...")
-    try:
-        result = store.load_raw_data("Nonexistent species", test_source)
-        if result is None:
-            print("✓ Correctly returned None for non-existent data\n")
-        else:
-            print("✗ Should have returned None\n")
-    except Exception as e:
-        print(f"✗ Unexpected exception: {e}\n")
-
-    # Test 4: Delete data
-    print("Test 4: Deleting data...")
-    try:
-        store.delete_raw_data(test_species, test_source)
-        print("✓ Delete successful\n")
-    except Exception as e:
-        print(f"✗ Delete failed: {e}\n")
-
-    # Test 5: Delete non-existent data
-    print("Test 5: Deleting non-existent data...")
-    try:
-        store.delete_raw_data(test_species, test_source)
-        print("✗ Should have raised FileNotFoundError\n")
-    except FileNotFoundError:
-        print("✓ Correctly raised FileNotFoundError\n")
-    except Exception as e:
-        print(f"✗ Unexpected exception: {e}\n")
-
-    print("=== Tests Complete ===")

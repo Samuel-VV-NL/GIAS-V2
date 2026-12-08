@@ -95,25 +95,3 @@ class JSONLoaderComponent:
                 'species_name': species_name,
                 'universal_id': universal_id
             }
-
-
-# ============================================================================
-# TESTING
-# ============================================================================
-
-if __name__ == "__main__":
-    print("Testing JSONLoaderComponent")
-    print("=" * 40)
-
-    loader = JSONLoaderComponent()
-
-    # Test with a known species
-    test_species = "Procambarus clarkii"
-    test_id = "urn:lsid:marinespecies.org:taxname:606418"
-
-    result = loader.run(species_name=test_species, universal_id=test_id)
-
-    print(f"\nLoaded {len(result['all_categories'])} categories")
-    print(f"Categories: {result['all_categories']}")
-    print(f"Sources: {result['sources']}")
-    print("\nJSONLoaderComponent test completed!")

@@ -8,11 +8,9 @@ Reads from AI-categorized data in cache/categorized_data/
 """
 
 import json
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from core.cache_layer.categorized_data_helpers import load_categorized_data_by_id
-from core.utils.cache_manager import get_cache_manager
 
 
 # ============================================================================
@@ -36,35 +34,6 @@ def load_categorized_species_json(species_name: str, universal_id: Optional[str]
 
     # Use session-aware cache helper function
     return load_categorized_data_by_id(universal_id)
-
-
-def list_cached_species() -> List[str]:
-    """
-    List all species in categorized cache from folder structure (session-aware).
-    """
-    from core.utils.session_context import get_session_cache_subdirectory
-
-    species_set = set()
-    categorized_dir = get_session_cache_subdirectory('categorized_data')
-
-    if not categorized_dir.exists():
-        return []
-
-    for item in categorized_dir.iterdir():
-        # Only check folder structure
-        if item.is_dir():
-            manifest_path = item / 'manifest.json'
-            if manifest_path.exists():
-                try:
-                    with open(manifest_path, 'r', encoding='utf-8') as f:
-                        manifest = json.load(f)
-                        species_name = manifest.get('species_name', '')
-                        if species_name:
-                            species_set.add(species_name)
-                except Exception:
-                    pass  # Skip folders without valid manifest
-
-    return sorted(list(species_set))
 
 
 def get_category_data(species_name: str, category: str, universal_id: Optional[str] = None) -> Dict[str, Any]:

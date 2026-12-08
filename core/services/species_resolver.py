@@ -54,7 +54,7 @@ def resolve_species(
     Args:
         user_input: Raw user input (common name, misspelled name, or scientific name)
         universal_id: Universal species ID used for cache file naming
-        session_id: Explicit session ID for cache path (pass from main thread in Streamlit)
+        session_id: Explicit session ID for cache path (pass from the calling thread)
         on_step: Called with a short label as each resolution step starts, so a
             frontend can show where a slow resolution is (#94)
 
