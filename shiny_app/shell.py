@@ -165,6 +165,11 @@ def step_states(has_species: bool, has_merged: bool, has_report: bool) -> dict[s
             else "todo" if key in OPEN_STEPS or has_species else "locked" for key, _, _ in STEPS}
 
 
+# On a phone the rail covers the page: picking a step closes it (#168).
+_CLOSE_RAIL_ON_PHONE = ("if (window.innerWidth < 576) { const t = this.closest('.bslib-sidebar-layout')"
+                        ".querySelector(':scope > .collapse-toggle'); if (t && t.getAttribute('aria-expanded') === 'true') t.click(); }")
+
+
 def spine_ui(states: dict[str, str], view: str):
     """The journey spine: icon colour and a check mark show progress, the row
     highlight shows the open page; later steps are locked until a species is loaded."""
@@ -176,7 +181,7 @@ def spine_ui(states: dict[str, str], view: str):
         if state != "locked":
             classes = "gias-step is-current" if key == view else "gias-step"
             rows.append(ui.tags.a(*content, href="#", class_=classes, aria_current="page" if key == view else None,
-                                  onclick=set_input_js("nav_to", key) + "; return false;"))
+                                  onclick=set_input_js("nav_to", key) + "; " + _CLOSE_RAIL_ON_PHONE + " return false;"))
         else:
             rows.append(ui.div(*content, class_="gias-step is-locked", title="Search for a species first"))
         if i < len(STEPS) - 1:
@@ -200,6 +205,9 @@ def sidebar(served_by: str):
         bg="#136BAE",
         fg="#ffffff",
         width=270,
+        # On a phone the rail opens over the page from a menu button; always open,
+        # it stacked below the page, out of reach (#168).
+        open={"desktop": "open", "mobile": "closed"},
     )
 
 
