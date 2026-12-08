@@ -1,4 +1,4 @@
-# GIAS Shiny spike (#105): two app copies + nginx, routed by workspace.
+# GIAS (Shiny): two app copies + nginx, routed by workspace.
 # Run from this folder:  podman-compose up -d   →  http://localhost:8080
 # Both copies share one cache folder (outside the repo) and read-only secrets.
 # Monitoring records (#125) get their own folder: cache cleanup deletes folders

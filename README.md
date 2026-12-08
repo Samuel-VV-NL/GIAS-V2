@@ -6,14 +6,11 @@
 
 **AI-Powered Aquatic Invasive Species Research Platform**
 
-[![Live demo](https://img.shields.io/badge/live%20demo-gias--tool.streamlit.app-FF4B4B.svg)](https://gias-tool.streamlit.app/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
-[![Streamlit](https://img.shields.io/badge/streamlit-1.50-FF4B4B.svg)](https://streamlit.io)
+[![Shiny](https://img.shields.io/badge/shiny-1.9-447099.svg)](https://shiny.posit.co/py/)
 [![Haystack](https://img.shields.io/badge/haystack-2.18-009688.svg)](https://haystack.deepset.ai/)
 
 *Part of the EU Horizon GuardIAS Project*
-
-**▶ Try it live: [gias-tool.streamlit.app](https://gias-tool.streamlit.app/?gias_cid=96ffa394b7884444b79070f83eb11450/)**
 
 </div>
 
@@ -47,14 +44,14 @@ original source and keeping humans in control of data interpretation.
 
 ## The Five-Screen Journey
 
-The frontend replaces Streamlit's native navigation with a custom "journey spine" (`custom_spine`
-in `frontend/components.py`). The workflow:
+The Shiny app's sidebar is a "journey spine" through five screens (`shiny_app/shell.py`):
 
 1. **Home** — landing page; explains the workflow.
 2. **Search** — type a species; the data-aggregation pipeline queries the six biodiversity
-   databases in parallel across all synonyms, then AI-categorises the results.
-3. **Knowledge Base** — categorised data as topic cards; every field shows its source chips and
-   surfaces conflicts between databases.
+   databases in parallel across all synonyms; every record becomes a fact in the species' fact
+   memory, filed under a topic by a fixed mapping table.
+3. **Knowledge Base** — the fact memory as topic cards; every fact shows its source and
+   conflicts between databases are surfaced. **Insights** charts read the same facts.
 4. **Deep Research** — the source-finding pipeline discovers papers; the extraction pipeline pulls
    verified, verbatim facts from approved PDFs.
 5. **Report** — the report-generation pipeline filters topics, writes narrative prose, builds a
@@ -78,11 +75,11 @@ Automatically searches under all known scientific name variants for comprehensiv
 manual cross-referencing. The system validates species names using AI and iterates through all
 synonyms when querying databases.
 
-### AI-Powered Data Categorisation
-Uses AI to understand contextual relationships between terminology across databases — recognising,
-for example, that "native range" and "geographic origin" describe the same concept **whilst
-preserving both original phrasings** with source attribution. The AI organises information into
-**9 standardised topics** without altering source data.
+### One Traceable Fact Memory
+Every database record and every approved paper passage is one fact with a stable id, its source
+record or passage, a status (kept, removed, dropped) and the reason. Topics come from a fixed
+mapping table, never from an AI label, so the same search always files facts the same way. The
+memory is derived from the files on disk and rebuilt when they change (`core/fact_memory/`).
 
 ### Interactive Dashboard (Knowledge Base)
 Presents aggregated data in an accessible format for stakeholders with varying technical
@@ -91,8 +88,7 @@ backgrounds:
 - The 9 research topics (see below)
 - Source chips on every data point
 - Conflict highlighting when databases disagree
-- Static Plotly choropleth distribution maps (world + Europe)
-- Modular field rendering that handles varied data structures automatically
+- Static Plotly choropleth distribution maps (world + Europe), shared with the report
 
 ### Deep Research Mode
 Discovers and processes academic literature with human oversight:
@@ -107,7 +103,7 @@ Discovers and processes academic literature with human oversight:
 - AI extracts **only explicitly stated facts** from approved sources
 - Strict anti-hallucination protocols prevent adding external knowledge
 - Extracted facts return verbatim quotes and link back to source paper and author(s)
-- Extracted data merges into the dashboard with clear "Research" attribution
+- Merging a paper approves its ticked facts; the knowledge base shows them as paper facts
 
 ### Report Generation
 Synthesises all gathered information into a comprehensive PDF species intelligence report:
@@ -115,7 +111,7 @@ Synthesises all gathered information into a comprehensive PDF species intelligen
 - Narrative prose written under a strict anti-hallucination prompt (formatter, not interpreter)
 - **Four reference styles:** numbered `[1]`, APA 7th, Harvard, Vancouver superscript
 - Includes species image/silhouette, EU distribution map, GuardIAS logo, and citations
-- Inline PDF preview (`st.pdf`) and one-click download from the Report screen
+- Inline PDF preview and one-click download from the Report screen
 - Covers both database and research-extracted data
 
 ---
@@ -123,7 +119,7 @@ Synthesises all gathered information into a comprehensive PDF species intelligen
 ## The 9 Research Topics
 
 Defined once in `core/registries/topic_registry.py` (the single source of truth used by
-aggregation, extraction, dashboard, and report):
+aggregation, extraction, knowledge base, and report):
 
 1. **Taxonomic Identity**
 2. **Biological Traits**
@@ -139,13 +135,14 @@ aggregation, extraction, dashboard, and report):
 
 ## Architecture at a Glance
 
-- **Stack:** Streamlit (UI) + Haystack (pipelines). No database — all state is JSON files under a
-  session-isolated `cache/<session-id>/` tree.
+- **Stack:** Shiny for Python (UI) + plain Python steps; Haystack for the Mistral model calls,
+  chat messages and tool calls. No database server — all state is files under a per-workspace
+  `cache/<workspace-id>/` tree.
 - **LLM:** Mistral (via `mistral-haystack`). Every AI step is a small single-purpose agent built by
   a generator factory from `agents.json`. There is no OpenAI/Anthropic in the runtime.
-- **Data flow:** `species name` → raw API JSON (`raw_api_data/`) → AI categorisation into the
-  9-topic registry (`categorized_data/`) → optional research extraction (`extracted_data/`) →
-  merge → report PDF.
+- **Data flow:** `species name` → raw API JSON (`raw_api_data/`) → optional research extraction
+  (`extracted_data/`) and approval → fact memory (`fact_memory/`) → knowledge base, insights and
+  report PDF.
 
 ---
 
@@ -158,7 +155,7 @@ aggregation, extraction, dashboard, and report):
 - Git
 - System libraries for WeasyPrint and Plotly map export (Linux): `chromium`,
   `libpango-1.0-0`, `libpangocairo-1.0-0`, `libgdk-pixbuf-2.0-0`, `libffi-dev`
-  (see `packages.txt` — installed automatically on Streamlit Community Cloud)
+  (see `packages.txt`; `deploy/Containerfile` installs them)
 
 ### Setup
 
@@ -186,7 +183,8 @@ pip install -r requirements.txt
 
 **4. Configure API keys**
 
-GIAS reads all keys from `.streamlit/secrets.toml`. The repo ships a template —
+GIAS reads all keys from `.streamlit/secrets.toml` (the folder name is historical; #154 decides
+where keys live). The repo ships a template —
 copy it and fill in your own keys to run your own instance:
 
 ```bash
@@ -234,11 +232,11 @@ AQUANIS_API_KEY = ""
 ## Quick Start
 
 ```bash
-streamlit run app.py
+uvicorn shiny_app.app:app --port 8000
 ```
 
-The app opens at `http://localhost:8501`. Or skip setup and use the hosted version:
-**[gias-tool.streamlit.app](https://gias-tool.streamlit.app/)**.
+The app opens at `http://localhost:8000`. `deploy/` holds the container setup (two app copies
+behind nginx, routed by workspace).
 
 ### Basic Workflow
 
@@ -247,7 +245,7 @@ The app opens at `http://localhost:8501`. Or skip setup and use the hosted versi
 2. **Knowledge Base** — explore aggregated data across the 9 topics; check source chips and
    database conflicts.
 3. **Deep Research** *(optional)* — discover additional papers, approve relevant ones, run AI
-   extraction; verified facts merge into the dashboard.
+   extraction; merging a paper adds its ticked facts to the knowledge base.
 4. **Report** — pick topics and a reference style, generate the PDF, preview inline, and download.
 
 ---
@@ -255,61 +253,44 @@ The app opens at `http://localhost:8501`. Or skip setup and use the hosted versi
 ## Project Structure
 
 Code is organised around four functional domains under `functionalities/`, shared infrastructure
-in `core/`, and the Streamlit UI in `frontend/`.
+in `core/`, and the Shiny UI in `shiny_app/`.
 
 ```
 GIAS/
-├── app.py                          # Entry point: session lifecycle, CSS, nav, sidebar chrome
 ├── requirements.txt
-├── packages.txt                    # System libs for Streamlit Cloud (chromium, pango, …)
-├── assets/shell.css                # Single stylesheet (data-testid hooks — pinned to Streamlit 1.50)
+├── packages.txt                    # System libs (chromium for map PNGs, pango for WeasyPrint)
+├── deploy/                         # Containerfile, compose (two app copies + nginx)
 │
-├── functionalities/                # Four self-contained domains, each a Haystack pipeline
-│   ├── data_aggregation/           # Multi-database species data collection
-│   │   ├── pipeline.py             #   synonym-iterating aggregation pipeline
-│   │   ├── api/                    #   6 database connectors (gbif, wrims, IUCN, easin, aquanis, cabi_sparql)
-│   │   ├── agents/                 #   categorisation, name validation, analysis
-│   │   ├── orchestration/          #   synonym iteration control
-│   │   └── tools/                  #   standardisation + field mapping
-│   │
-│   ├── source_finding/             # Literature discovery
-│   │   ├── pipeline.py
-│   │   ├── api/                    #   6 sources (semantic_scholar, europe_pmc, openalex, doaj, google_scholar, tavily)
-│   │   ├── agents/                 #   relevance filtering
-│   │   └── paginated_fetch.py, pdf_fetcher.py
-│   │
-│   ├── extraction/                 # Research data extraction
-│   │   ├── pipelines/              #   standard + custom-topic pipelines
-│   │   ├── agents/                 #   extraction, verification, custom-topic, document analyser
-│   │   ├── prompts/                #   per-topic + context prompt templates
-│   │   ├── converters/             #   PDF → markdown
-│   │   └── merge_engine.py         #   merge extractions into categorised data
-│   │
-│   └── report_generation/          # PDF report assembly
-│       ├── pipeline.py
-│       ├── narrative_generator.py  #   AI prose (anti-hallucination)
-│       ├── category_filter.py, data_cleaner.py, distribution_extractor.py, map_renderer.py
-│       └── report_renderer/        #   Jinja2 templates → WeasyPrint PDF (render_pdf, context_builder, phylopic)
+├── shiny_app/                      # The app: one module per screen
+│   ├── app.py                      #   UI layout + server; run: uvicorn shiny_app.app:app
+│   ├── shell.py, home_content.py   #   sidebar journey spine, home page
+│   ├── species_search.py           #   Search screen job
+│   ├── knowledge_base.py           #   Knowledge base cards, identity, map
+│   ├── insights.py                 #   charts and tables from the fact memory
+│   ├── research.py, research_service.py   # Deep research screen + its jobs
+│   ├── jobs.py, workspace_state.py #   workspace-owned background jobs and state
+│   └── www/                        #   CSS, vendored JS, images
 │
-├── core/                           # Shared infrastructure
-│   ├── registries/                 # topic_registry.py (9 topics — single source of truth) + context_registry
-│   ├── utils/                      # config_loader, session_context, cache_manager, species_name_utils, …
-│   ├── cache_layer/                # raw / categorized / context JSON stores + cleanup
-│   ├── services/                   # categorize_to_json, species_report_service
-│   └── dashboard/                  # data retrieval, aggregation, conflict detection, overview_metrics
+├── functionalities/
+│   ├── data_aggregation/           # Species search: name resolution, 6 database connectors,
+│   │                               #   database_field_mapping.json (field → topic table)
+│   ├── source_finding/             # Literature discovery (6 sources) + PDF fetching
+│   ├── extraction/                 # Prepare PDF once → AI extraction → AI verification → save
+│   └── report_generation/          # Report steps → Jinja2 templates → WeasyPrint PDF
 │
-├── frontend/                       # Streamlit UI
-│   ├── views/                      # The 5 nav screens: home, ingest (Search), dashboard, research, report
-│   ├── components.py               # Sidebar chrome, journey spine, glyphs, credit
-│   ├── pages/                      # Shared screen implementations (species_dashboard_v2, research/, …)
-│   ├── ui_components/              # Reusable renderers (field_renderers, distribution_map, …)
-│   ├── utils/                      # conflict/distribution/vernacular/language/country helpers
-│   └── images/
+├── core/
+│   ├── fact_memory/                # The fact memory: evidence, observations, views
+│   ├── registries/                 # topic_registry.py (9 topics) + context_registry
+│   ├── services/                   # species resolver, gazetteer, place judge, passage tagger
+│   ├── figures/                    # Altair charts for Insights and the report
+│   ├── dashboard/                  # identity card, overview metrics, database links, images
+│   ├── cache_layer/, utils/        # raw data store, workspace snapshot, config, cache paths
+│   ├── accounts/, monitoring/      # sign-in mapping, usage metrics
 │
-├── cache/                          # Runtime, session-isolated
-│   └── {session_id}/               #   raw_api_data / categorized_data / extracted_data / search_results
+├── cache/                          # Runtime, one folder per workspace
+│   └── {workspace_id}/             #   raw_api_data / extracted_data / fact_memory / documents
 │
-└── .streamlit/secrets.toml         # API keys (create this)
+└── .streamlit/secrets.toml         # API keys (create this; the path is kept until #154)
 ```
 
 ---
@@ -352,7 +333,7 @@ extraction.
 
 **Now**
 - Six-database aggregation with synonym-aware iteration
-- 9-topic categorisation with source attribution and conflict detection
+- One traceable fact memory: 9 topics, source attribution and conflict detection
 - Deep-research literature discovery (6 sources) + verified PDF extraction
 - PDF report generation (WeasyPrint) with four reference styles
 
