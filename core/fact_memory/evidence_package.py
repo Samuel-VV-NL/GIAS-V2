@@ -119,6 +119,13 @@ def _citation(src: dict) -> str:
     return ". ".join(p.rstrip(".") for p in parts if p)
 
 
+def _passage_text(p: dict) -> str:
+    """The quoted passage; a value read from a figure (#150) has none, so say where it was read."""
+    if p.get("method") == "figure_reader":
+        return f"[{p.get('locator')}] {p.get('field')}: {p.get('value')} (read from the figure, approved by the user)"
+    return p.get("quote") or ""
+
+
 def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_text: bool):
     """(html, md) for one paper: full text with highlights when allowed, else passages only."""
     include_full = bool(markdown) and (full_text or src.get("user_upload"))
@@ -138,11 +145,11 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
     unplaced = [p for p in passages if not include_full or p.get("char_start") is None]
     for p in unplaced:
         cls = "" if p["status"] == "kept" else ' class="removed"'
-        body += (f'<p id="{html.escape(p["fact_id"])}"><mark{cls}>{html.escape(p.get("quote") or "")}</mark>'
+        body += (f'<p id="{html.escape(p["fact_id"])}"><mark{cls}>{html.escape(_passage_text(p))}</mark>'
                  f' <span class="muted">— page {p.get("page")}, {p["topic"]}, {p["status"]}</span></p>')
     md_lines += ["## Highlights", ""]
     for p in passages:
-        quote = (p.get("quote") or "").replace("\n", " ")
+        quote = _passage_text(p).replace("\n", " ")
         md_lines += [f"> {quote}", f"> — page {p.get('page')}, {p['topic']}, {p['status']} ^{p['fact_id']}", ""]
     return _page(src.get("label") or src["source_id"], body), "\n".join(md_lines)
 

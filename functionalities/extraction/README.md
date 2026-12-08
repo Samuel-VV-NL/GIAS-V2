@@ -174,6 +174,13 @@ and code defaults that look like data (#49). The custom-topic template
 (`prompts/templates/extraction_prompt_template_mistral.md`) still carries the old
 pre-tool wording; rewriting it needs a quality run on custom topics.
 
+**One exception, by design: values read from a figure** (#150). Some data is printed only
+in a figure (a count per month, a place on a map). `agents/figure_reader.py` reads those
+with a vision model, so the value is not copied from the text. Such a value enters the data
+only when the user ticks it next to the image (unticked by default). It is then merged with
+a `figure` record (page, figure id, caption, model, `approved_by_user`) and reaches the fact
+memory as a row with `method: figure_reader` and no quote.
+
 Output shape:
 
 ```json

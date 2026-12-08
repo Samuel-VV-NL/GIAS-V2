@@ -26,6 +26,8 @@ from core.services.passage_tagger import PATHWAY_CATEGORIES, YEAR_ROLES, load_ta
 # "removed_fields_<topic>_<YYYYMMDD>_<HHMMSS>.json"
 _KEPT = re.compile(r"^(?P<topic>.+?)_(?P<ts>\d{8}_\d{6}(?:_\d+)?)_extraction\.json$")
 _REMOVED = re.compile(r"^removed_fields_(?P<topic>.+?)_(?P<ts>\d{8}_\d{6})\.json$")
+# "figures_<YYYYMMDD>_<HHMMSS>_reading.json": figure readings and the values the user approved (#150)
+_FIGURES = re.compile(r"^figures_\d{8}_\d{6}_reading\.json$")
 
 
 def _latest_per_topic(folder: Path, pattern: "re.Pattern") -> Dict[str, Path]:
@@ -50,6 +52,13 @@ def passage_text(item: dict) -> Optional[str]:
 def _read(path: Path) -> dict:
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def _approved_figure_values(folder: Path) -> List[dict]:
+    """The figure values the user approved and merged, from the paper's latest figures file."""
+    files = sorted(p for p in folder.glob("figures_*_reading.json") if _FIGURES.match(p.name))
+    approved = _read(files[-1]).get("approved") if files else None
+    return [a for a in approved or [] if isinstance(a, dict) and a.get("topic")]
 
 
 def quote_offsets(markdown: Optional[str], quote: Optional[str]) -> Optional[Tuple[int, int]]:
@@ -157,6 +166,24 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
             for field, item in (_read(path).get("removed_fields") or {}).items():
                 if isinstance(item, dict):
                     add(topic, field, item, "removed", item.get("removal_reason") or "unverified")
+        # Values read from a figure (#150): no passage in the text, so no quote and no
+        # passage marks. Only values the user approved next to the image get here.
+        for fig in _approved_figure_values(folder):
+            locator = f"page {fig.get('page')}, figure {fig.get('figure_id')}, value {fig.get('id')}"
+            evidence.append({
+                "fact_id": fact_id("literature", src["source_id"], f"{fig['topic']}|{locator}"),
+                "source_id": src["source_id"], "source_type": "literature", "db": None,
+                "found_by_names": [], "also_in_sources": [], "locator": locator,
+                "field": fig.get("refers_to"), "field_kind": "content",
+                "method": "figure_reader", "topic": fig["topic"], "tags": [],
+                "value": fig.get("value"), "quote": None, "page": fig.get("page"),
+                "char_start": None, "char_end": None, "verdict": None,
+                "reasoning": f"Read by {fig.get('read_by')} from figure {fig.get('figure_id')}"
+                             f" ({fig.get('caption') or 'no caption'}); approved by the user.",
+                "status": "kept", "drop_reason": None,
+                "in_knowledge_base": isinstance(fig.get("value"), str) and fig["value"].strip() in in_kb,
+                "ai_marks": None,
+            })
     return evidence, list(sources.values())
 
 
