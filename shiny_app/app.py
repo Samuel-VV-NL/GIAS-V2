@@ -1516,7 +1516,7 @@ app = App(
     server,
     static_assets={
         "/www": _ROOT / "shiny_app" / "www",
-        "/images": _ROOT / "frontend" / "images",
+        "/images": _ROOT / "shiny_app" / "www" / "images",
     },
 )
 app.on_shutdown(RUNNER.shutdown)

@@ -2,7 +2,7 @@
 
 <div align="center">
 
-![GuardIAS](frontend/images/GuardIASleftlogowhite.png)
+![GuardIAS](shiny_app/www/images/GuardIASleftlogowhite.png)
 
 **AI-Powered Aquatic Invasive Species Research Platform**
 
@@ -380,7 +380,7 @@ contributions to this project.
 
 **Funded by the European Union**
 
-![EU Funded](frontend/images/EN_FundedbytheEU_RGB_WHITE%20Outline.png)
+![EU Funded](shiny_app/www/images/EN_FundedbytheEU_RGB_WHITE%20Outline.png)
 
 </div>
 </content>
