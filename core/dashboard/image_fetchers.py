@@ -12,7 +12,8 @@ from typing import Optional
 
 import requests
 
-from core.dashboard.data_loaders import load_categorized_species_json
+from core.fact_memory import load_memory
+from core.utils.session_context import get_session_cache_base
 from core.utils.bounded_cache import BoundedCache
 from core.utils.config_loader import get_contact_email
 
@@ -29,7 +30,7 @@ _WIKIPEDIA_IMAGE_CACHE = BoundedCache(max_items=256)
 
 def get_species_image_url(species_name: str, universal_id: Optional[str] = None) -> Optional[str]:
     """
-    Get species image URL, prioritizing Wikipedia, then cached image_url, then GBIF media.
+    Get species image URL: Wikipedia first, then the GBIF media in the fact memory.
 
     Args:
         species_name: The species name
@@ -46,34 +47,15 @@ def get_species_image_url(species_name: str, universal_id: Optional[str] = None)
     if wikipedia_image:
         return wikipedia_image
 
-    # If Wikipedia fails, try cached data
-    categorized_data = load_categorized_species_json(species_name, universal_id=universal_id)
-
-    if categorized_data and 'categorized_fields' in categorized_data:
-        data_metadata = categorized_data['categorized_fields'].get('data_metadata', {})
-
-        # Priority 2: Cached image_url field (legacy)
-        image_url_data = data_metadata.get('image_url', [])
-        if isinstance(image_url_data, list) and image_url_data:
-            for entry in image_url_data:
-                if isinstance(entry, dict) and 'value' in entry:
-                    cached_image_url = entry['value']
-                    if cached_image_url:
-                        return cached_image_url
-
-        # Priority 3: GBIF media (from metadata.media field) - fallback for species without Wikipedia images
-        media_data = data_metadata.get('media', [])
-        if isinstance(media_data, list) and media_data:
-            for entry in media_data:
-                if isinstance(entry, dict) and 'value' in entry:
-                    media_list = entry['value']
-                    if isinstance(media_list, list) and len(media_list) > 0:
-                        # Get the first media item
-                        first_media = media_list[0]
-                        if isinstance(first_media, dict):
-                            image_url = first_media.get('identifier')
-                            if image_url and isinstance(image_url, str):
-                                return image_url
+    # Wikipedia has none: the first GBIF media image kept in the fact memory.
+    if universal_id:
+        memory = load_memory(get_session_cache_base(create=False), universal_id)
+        for e in memory["evidence"]:
+            value = e.get("value")
+            if e["field"] == "media" and e["status"] == "kept" and isinstance(value, dict):
+                url = value.get("identifier")
+                if url and isinstance(url, str):
+                    return url
 
     # No image found
     return None

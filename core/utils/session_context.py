@@ -84,7 +84,7 @@ def get_session_cache_subdirectory(subdirectory: str, base_cache_dir: Optional[s
     Get a specific subdirectory within the session cache.
 
     Convenience function for accessing common cache subdirectories like
-    'raw_api_data', 'categorized_data', 'extracted_data', 'search_results'.
+    'raw_api_data', 'extracted_data', 'search_results'.
 
     Args:
         subdirectory: Name of subdirectory (e.g., 'raw_api_data')
@@ -101,9 +101,6 @@ def get_session_cache_subdirectory(subdirectory: str, base_cache_dir: Optional[s
         >>> raw_data_dir
         Path('/path/to/project/cache/abc123/raw_api_data')
 
-        >>> categorized_dir = get_session_cache_subdirectory('categorized_data')
-        >>> categorized_dir
-        Path('/path/to/project/cache/abc123/categorized_data')
     """
     session_cache = get_session_cache_base(base_cache_dir, create=create)
     subdir_path = session_cache / subdirectory

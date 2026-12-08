@@ -12,7 +12,6 @@ Usage:
 
     cache = CacheManager()
     raw_data_dir = cache.raw_api_data_dir()
-    categorized_dir = cache.categorized_data_dir()
 """
 
 from pathlib import Path
@@ -69,12 +68,6 @@ class CacheManager:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-    def categorized_data_dir(self) -> Path:
-        """Get session-specific categorized data directory."""
-        path = self.cache_base / 'categorized_data'
-        path.mkdir(parents=True, exist_ok=True)
-        return path
-
     def extracted_data_dir(self) -> Path:
         """Get session-specific extracted data directory."""
         path = self.cache_base / 'extracted_data'
@@ -114,11 +107,6 @@ def get_cache_manager(session_id: Optional[str] = None) -> CacheManager:
 def get_raw_api_data_dir() -> Path:
     """Get session-specific raw API data directory."""
     return get_cache_manager().raw_api_data_dir()
-
-
-def get_categorized_data_dir() -> Path:
-    """Get session-specific categorized data directory."""
-    return get_cache_manager().categorized_data_dir()
 
 
 def get_extracted_data_dir() -> Path:

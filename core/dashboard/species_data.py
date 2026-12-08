@@ -10,21 +10,14 @@ This module contains the actual implementations for all get_*_data() functions.
 import json
 from typing import Any, Dict, List, Optional
 
-from core.dashboard.data_loaders import (
-    load_categorized_species_json,
-    get_category_data,
-    extract_multi_source_field,
-    merge_multi_source_list,
-)
+from core.dashboard.data_loaders import extract_multi_source_field, merge_multi_source_list
 from core.utils.cache_manager import get_cache_manager
 
 
-def get_taxonomic_data(species_name: str, universal_id: Optional[str] = None,
-                       tax_identity: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def get_taxonomic_data(species_name: str, tax_identity: Dict[str, Any]) -> Dict[str, Any]:
     """Get complete structured taxonomic data with multi-source support.
 
-    `tax_identity` is the topic's {field: [entries]}; when not given it is read
-    from the AI-categorized JSON. Shiny passes it from the fact memory (#145).
+    `tax_identity` is the topic's {field: [entries]} from the fact memory (#145).
     """
     default_data = {
         "species_name": species_name,
@@ -45,15 +38,11 @@ def get_taxonomic_data(species_name: str, universal_id: Optional[str] = None,
         "children_count": 0,
         "etymology": None,
         "conflicts": {},
-        "data_sources": []
     }
 
     data = default_data.copy()
-    if tax_identity is None:
-        tax_identity = get_category_data(species_name, 'taxonomic_identity', universal_id=universal_id)
-
     if not tax_identity:
-        data["error"] = f"Species '{species_name}' not found in categorized cache"
+        data["error"] = f"No taxonomic identity facts for '{species_name}'"
         return data
 
     # Process all taxonomic ranks: collect values from BOTH individual fields AND taxonomy dict
@@ -172,11 +161,6 @@ def get_taxonomic_data(species_name: str, universal_id: Optional[str] = None,
     data['synonyms_count'] = len(data['synonyms'])
     data['vernacular_names_count'] = sum(len(v) for v in data['vernacular_names'].values())
     data['children_count'] = len(data['children_taxa'])
-
-    # Add data sources
-    categorized_data = load_categorized_species_json(species_name, universal_id=universal_id)
-    if categorized_data:
-        data['data_sources'] = categorized_data.get('sources', [])
 
 
     return data
@@ -330,226 +314,3 @@ def get_all_database_links_with_species(universal_id: str) -> List[Dict[str, str
     return links
 
 
-# New category data fetchers
-def get_species_interactions_data(species_name: str, universal_id: Optional[str] = None) -> Dict[str, Any]:
-    """Get species interactions data from AI-categorized JSON."""
-    default_data = {
-        "interactions": [],
-        "predators": [],
-        "prey": [],
-        "competitors": [],
-        "parasites": [],
-        "conflicts": {},
-        "data_sources": []
-    }
-
-    data = default_data.copy()
-    interactions = get_category_data(species_name, 'species_interactions', universal_id=universal_id)
-
-    if not interactions:
-        data["error"] = f"Species '{species_name}' not found in categorized cache"
-        return data
-
-    # Extract interactions data (to be implemented when data becomes available)
-    # This will be populated as the AI categorizes relevant fields
-
-    # Add data sources
-    categorized_data = load_categorized_species_json(species_name, universal_id=universal_id)
-    if categorized_data:
-        data['data_sources'] = categorized_data.get('sources', [])
-
-    return data
-
-
-def get_impacts_data(species_name: str, universal_id: Optional[str] = None) -> Dict[str, Any]:
-    """Get ecological and economic impacts data from AI-categorized JSON."""
-    default_data = {
-        "impact_remarks": [],
-        "ecological_impacts": [],
-        "data_sources": []
-    }
-
-    data = default_data.copy()
-    impacts = get_category_data(species_name, 'impacts', universal_id=universal_id)
-
-    if not impacts:
-        data["error"] = f"Species '{species_name}' not found in categorized cache"
-        return data
-
-    # Extract ALL impact remarks (general/mixed impact information)
-    if 'impact_remarks' in impacts:
-        remark_entries = impacts['impact_remarks']
-        if isinstance(remark_entries, list):
-            for entry in remark_entries:
-                if isinstance(entry, dict) and 'value' in entry:
-                    remark_value = entry['value']
-                    if isinstance(remark_value, dict):
-                        description = remark_value.get('description', '')
-                        source = remark_value.get('source', 'Unknown')
-                        remark_type = remark_value.get('type', '')
-                        note = entry.get('note', '')
-
-                        if description:
-                            data['impact_remarks'].append({
-                                'description': description,
-                                'source': source,
-                                'type': remark_type,
-                                'note': note
-                            })
-
-    # Extract ALL ecological impacts
-    if 'ecological_impacts' in impacts:
-        impact_entries = impacts['ecological_impacts']
-        if isinstance(impact_entries, list):
-            for entry in impact_entries:
-                if isinstance(entry, dict) and 'value' in entry:
-                    impact_value = entry['value']
-                    if isinstance(impact_value, dict):
-                        description = impact_value.get('description', '')
-                        source = impact_value.get('source', 'Unknown')
-                        impact_type = impact_value.get('type', '')
-
-                        if description:
-                            data['ecological_impacts'].append({
-                                'description': description,
-                                'source': source,
-                                'type': impact_type
-                            })
-
-    # Add data sources
-    categorized_data = load_categorized_species_json(species_name, universal_id=universal_id)
-    if categorized_data:
-        data['data_sources'] = categorized_data.get('sources', [])
-
-    return data
-
-
-def get_management_data(species_name: str, universal_id: Optional[str] = None) -> Dict[str, Any]:
-    """Get management and biosecurity data from AI-categorized JSON."""
-    default_data = {
-        "prevention_measures": [],
-        "control_methods": [],
-        "eradication_attempts": [],
-        "regulations": [],
-        "legal_status": "Unknown",
-        "is_eu_concern": None,       # EU IAS Regulation Union Concern list (bool or None)
-        "is_ms_concern": None,       # Member State concern list (bool or None)
-        "is_horizon_scanning": None, # EU horizon scanning list (bool or None)
-        "pathways": [],
-        "invasion_stage": "",
-        "dispersal_vectors": [],
-        "establishment_degree": "",
-        "abundance": [],
-        "conflicts": {},
-        "data_sources": []
-    }
-
-    data = default_data.copy()
-    management = get_category_data(species_name, 'management_biosecurity', universal_id=universal_id)
-
-    if not management:
-        data["error"] = f"Species '{species_name}' not found in categorized cache"
-        return data
-
-    # Extract EU regulatory status flags (direct boolean values from EASIN)
-    for flag in ('is_eu_concern', 'is_ms_concern', 'is_horizon_scanning'):
-        if flag in management:
-            field_info = extract_multi_source_field(management[flag])
-            if field_info['primary_value'] is not None:
-                data[flag] = field_info['primary_value']
-
-    # Extract ALL introduction pathways
-    if 'pathways' in management:
-        pathway_entries = management['pathways']
-        if isinstance(pathway_entries, list):
-            for entry in pathway_entries:
-                if isinstance(entry, dict) and 'value' in entry:
-                    pathway_value = entry['value']
-                    if isinstance(pathway_value, dict):
-                        description = pathway_value.get('description', '')
-                        source = pathway_value.get('source', 'Unknown')
-                        if description:
-                            data['pathways'].append({
-                                'description': description,
-                                'source': source
-                            })
-
-    # Extract invasion stage (primary value)
-    if 'invasion_stage' in management:
-        field_info = extract_multi_source_field(management['invasion_stage'])
-        if field_info['primary_value'] and isinstance(field_info['primary_value'], dict):
-            data['invasion_stage'] = field_info['primary_value'].get('description', '')
-
-    # Extract ALL dispersal vectors
-    if 'dispersal_vectors' in management:
-        vector_entries = management['dispersal_vectors']
-        if isinstance(vector_entries, list):
-            for entry in vector_entries:
-                if isinstance(entry, dict) and 'value' in entry:
-                    vector_value = entry['value']
-                    if isinstance(vector_value, dict):
-                        description = vector_value.get('description', '')
-                        source = vector_value.get('source', 'Unknown')
-                        if description:
-                            data['dispersal_vectors'].append({
-                                'description': description,
-                                'source': source
-                            })
-
-    # Extract establishment degree (primary value)
-    if 'establishment_degree' in management:
-        field_info = extract_multi_source_field(management['establishment_degree'])
-        if field_info['primary_value'] and isinstance(field_info['primary_value'], dict):
-            data['establishment_degree'] = field_info['primary_value'].get('description', '')
-
-    # Extract ALL abundance information
-    if 'abundance' in management:
-        abundance_entries = management['abundance']
-        if isinstance(abundance_entries, list):
-            for entry in abundance_entries:
-                if isinstance(entry, dict) and 'value' in entry:
-                    abundance_value = entry['value']
-                    if isinstance(abundance_value, dict):
-                        description = abundance_value.get('description', '')
-                        source = abundance_value.get('source', 'Unknown')
-                        if description:
-                            data['abundance'].append({
-                                'description': description,
-                                'source': source
-                            })
-
-    # Add data sources
-    categorized_data = load_categorized_species_json(species_name, universal_id=universal_id)
-    if categorized_data:
-        data['data_sources'] = categorized_data.get('sources', [])
-
-    return data
-
-
-def get_detection_monitoring_data(species_name: str, universal_id: Optional[str] = None) -> Dict[str, Any]:
-    """Get detection and monitoring data from AI-categorized JSON."""
-    default_data = {
-        "identification_methods": [],
-        "survey_protocols": [],
-        "edna_markers": [],
-        "early_detection_indicators": [],
-        "conflicts": {},
-        "data_sources": []
-    }
-
-    data = default_data.copy()
-    detection = get_category_data(species_name, 'detection_monitoring', universal_id=universal_id)
-
-    if not detection:
-        data["error"] = f"Species '{species_name}' not found in categorized cache"
-        return data
-
-    # Extract detection/monitoring data (to be implemented when data becomes available)
-    # This will be populated as the AI categorizes relevant fields
-
-    # Add data sources
-    categorized_data = load_categorized_species_json(species_name, universal_id=universal_id)
-    if categorized_data:
-        data['data_sources'] = categorized_data.get('sources', [])
-
-    return data

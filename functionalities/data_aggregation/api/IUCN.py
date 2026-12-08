@@ -428,7 +428,7 @@ class IUCNComponent:
     )
     def run(self, species_name: str, raw_store=None) -> Dict[str, Any]:
         """
-        Fetch IUCN data and save as raw JSON for AI categorization.
+        Fetch IUCN data and save it as raw JSON (the fact memory reads it).
 
         Args:
             species_name: Scientific name to query
@@ -447,7 +447,7 @@ class IUCNComponent:
                     "cache_status": "no_data"
                 }
 
-            # Save raw data for AI categorization
+            # Save raw data (the fact memory reads it)
             self.raw_store.save_raw_data(species_name, "IUCN", raw_iucn_data)
 
             return {

@@ -25,7 +25,6 @@ import re
 from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
 
-from core.cache_layer.categorized_data_helpers import MAP_HELPER_FIELDS
 from functionalities.report_generation.display_utils import INTERNAL_SOURCE_LABELS
 
 # Canonical taxonomic ranks, in display order — drives the classification table.
@@ -43,7 +42,7 @@ _COUNTRY_FIELDS = ('normalized_countries', 'present_in_countries')
 # summarised instead of dumped (occurrence_sample → a count tile + the map).
 _OMIT_SECTION_FIELDS = frozenset(
     set(_RANK_ORDER) | {'taxonomy', 'distribution_records', 'occurrence_sample'}
-    | MAP_HELPER_FIELDS
+    | {'normalized_countries', 'extracted_distribution'}  # drawn by the map
 )
 
 # Bracketed artefacts in extracted quotes: the source paper's own [N] reference
@@ -71,6 +70,13 @@ _DB_FULL_NAMES = {
 # data_metadata fields (easin_id) and the keys nested inside the per-source
 # metadata blocks (metadata.value: gbif_key/aphia_id/aquanis_id) and WRiMS
 # external_references (tsn/gisd/ncbi/bold).
+def _memory(universal_id: str) -> dict:
+    """The species' fact memory in the current workspace."""
+    from core.fact_memory import load_memory
+    from core.utils.session_context import get_session_cache_base
+    return load_memory(get_session_cache_base(create=False), universal_id)
+
+
 _EXTERNAL_ID_LABELS = {
     'easin_id': 'EASIN', 'easinid': 'EASIN',
     'gbif_key': 'GBIF', 'taxon_key': 'GBIF',
@@ -729,23 +735,14 @@ class ReportDataBuilder:
     # =====================================================================
     # EXTERNAL IDENTIFIERS  (from raw data_metadata, not the cleaned stream)
     # =====================================================================
-    def build_external_ids(
-        self, universal_id: str, cache_dir: Optional[Any] = None
-    ) -> Optional[Dict[str, Any]]:
+    def build_external_ids(self, universal_id: str) -> Optional[Dict[str, Any]]:
         """Build a mono code-chip cloud of database identifiers (e.g. EASIN
-        R12250) from the species' raw `data_metadata` file. Returns None when no
-        identifiers are present. `cache_dir` is for offline tests; production
-        leaves it None so the session-aware default resolves it."""
+        R12250) from the record metadata in the fact memory. Returns None when
+        no identifiers are present."""
         if not universal_id:
             return None
-        try:
-            from core.cache_layer.categorized_data_helpers import load_category_file
-            meta = load_category_file(universal_id, 'data_metadata', cache_dir)
-        except Exception as e:
-            print(f"WARNING ReportDataBuilder: external IDs load failed: {e}")
-            return None
-        if not isinstance(meta, dict):
-            return None
+        meta = [e for e in _memory(universal_id)["evidence"]
+                if e["status"] == "kept" and e["topic"] == "data_metadata"]
 
         # One identifier per issuing database. When the same ID type appears in
         # several blocks with different values (e.g. an AphiaID in both the
@@ -760,25 +757,18 @@ class ReportDataBuilder:
             if cur is None or (aligned and not cur[1]):
                 by_db[db] = (str(value).strip(), aligned)
 
-        # Top-level scalar identifier fields (e.g. easin_id → "EASIN R12250").
-        for field, entries in meta.items():
-            db = _EXTERNAL_ID_LABELS.get(field.lower())
-            if db and isinstance(entries, list) and entries:
-                _add(db, entries[0].get('value'), entries[0].get('source', ''))
-
-        # Nested identifier dicts: data_metadata aggregates several per-source
-        # metadata blocks whose value dicts carry the real IDs (gbif_key,
-        # aphia_id, tsn, ncbi, …) that the top-level scan never sees.
-        for field in _NESTED_ID_FIELDS:
-            for entry in meta.get(field, []) or []:
-                value = entry.get('value') if isinstance(entry, dict) else None
-                if not isinstance(value, dict):
-                    continue
-                source = entry.get('source', '')
-                for k, v in value.items():
+        for rec in meta:
+            # Scalar identifier fields (e.g. easin_id → "EASIN R12250").
+            db = _EXTERNAL_ID_LABELS.get(rec["field"].lower())
+            if db:
+                _add(db, rec["value"], rec["db"] or '')
+            # Metadata blocks whose value dicts carry the real IDs (gbif_key,
+            # aphia_id, tsn, ncbi, …).
+            elif rec["field"] in _NESTED_ID_FIELDS and isinstance(rec["value"], dict):
+                for k, v in rec["value"].items():
                     db = _EXTERNAL_ID_LABELS.get(str(k).lower())
                     if db:
-                        _add(db, v, source)
+                        _add(db, v, rec["db"] or '')
 
         if not by_db:
             return None
@@ -786,53 +776,39 @@ class ReportDataBuilder:
         return {"label": "External identifiers", "code": True, "items": items}
 
     # =====================================================================
-    # RESEARCH EVIDENCE  (raw is_research_data entries → quoted extracts)
+    # RESEARCH EVIDENCE  (approved paper passages → quoted extracts)
     # =====================================================================
     def build_evidence(
-        self, universal_id: str, category: str, cache_dir: Optional[Any] = None,
-        skip_fields: frozenset = frozenset(),
+        self, universal_id: str, category: str, skip_fields: frozenset = frozenset(),
     ) -> List[Dict[str, Any]]:
         """Return research extracts for one category as
-        [{quote, source, verdict?, confidence?}], read from the raw category file
-        (the cleaned stream discards is_research_data + verification metadata).
-        Deduped by (quote, source); a quote contained in a longer quote of the
-        same source is dropped (fields of one paragraph). `skip_fields` are
-        fields already shown elsewhere (e.g. the regulatory box). `cache_dir`
-        is for offline tests."""
+        [{quote, source, verdict?}]: the approved paper passages filed under it
+        in the fact memory. Deduped by (quote, source); a quote contained in a
+        longer quote of the same source is dropped (fields of one paragraph).
+        `skip_fields` are fields already shown elsewhere (e.g. the regulatory box)."""
         if not universal_id or not category:
             return []
-        try:
-            from core.cache_layer.categorized_data_helpers import load_category_file
-            fields = load_category_file(universal_id, category, cache_dir)
-        except Exception as e:
-            print(f"WARNING ReportDataBuilder: evidence load failed for {category}: {e}")
-            return []
-        if not isinstance(fields, dict):
-            return []
-
+        memory = _memory(universal_id)
+        titles = {s["source_id"]: s.get("label") or s.get("upload_name") for s in memory["sources"]}
         out: List[Dict[str, Any]] = []
         seen: set = set()
-        for field, entries in fields.items():
-            if not isinstance(entries, list) or field in skip_fields:
+        for e in memory["evidence"]:
+            if (e["source_type"] != "literature" or e["status"] != "kept" or not e.get("in_knowledge_base")
+                    or e["topic"] != category or e["field"] in skip_fields):
                 continue
-            for e in entries:
-                if not isinstance(e, dict) or not e.get('is_research_data'):
-                    continue
-                quote = (e.get('source_quote') or e.get('value') or '')
-                quote = ' '.join(_OCR_TAG_RE.sub('', str(quote)).split()).strip()
-                source = (e.get('source') or 'Research Source').strip()
-                if not quote or source in INTERNAL_SOURCE_LABELS:
-                    continue
-                key = (quote.lower(), source.lower())
-                if key in seen:
-                    continue
-                seen.add(key)
-                item: Dict[str, Any] = {"quote": quote, "source": source}
-                if e.get('verification_verdict'):
-                    item["verdict"] = e['verification_verdict']
-                if e.get('verification_confidence'):
-                    item["confidence"] = e['verification_confidence']
-                out.append(item)
+            quote = (e.get('quote') or e.get('value') or '')
+            quote = ' '.join(_OCR_TAG_RE.sub('', str(quote)).split()).strip()
+            source = (titles.get(e["source_id"]) or 'Research Source').strip()
+            if not quote or source in INTERNAL_SOURCE_LABELS:
+                continue
+            key = (quote.lower(), source.lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            item: Dict[str, Any] = {"quote": quote, "source": source}
+            if e.get('verdict'):
+                item["verdict"] = e['verdict']
+            out.append(item)
         lowered = [(o['quote'].lower(), o['source']) for o in out]
         return [o for o, (q, src) in zip(out, lowered)
                 if not any(q != q2 and q in q2 and src == s2 for q2, s2 in lowered)]
