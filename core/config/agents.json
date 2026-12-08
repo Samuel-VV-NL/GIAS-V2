@@ -6,11 +6,6 @@
       "temperature": 0.1,
       "description": "Lightweight species context lookups (wrong-species examples, name variants)"
     },
-    "geo_normalizer": {
-      "model": "mistral-small-latest",
-      "temperature": 0.1,
-      "description": "Normalises geographic place names to standard forms"
-    },
     "topic_suggestion": {
       "model": "mistral-medium-latest",
       "temperature": 0.3,

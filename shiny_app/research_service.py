@@ -487,46 +487,24 @@ def set_fact_included(state: dict, key: str, topic: str, field: str, included: b
 def merge_source_job(store, workspace_state, key: str, universal_id: str, update) -> dict:
     """Job: merge the source's ticked facts into the knowledge base. One merge per workspace at a time.
 
-    What the Shiny views show comes from the fact memory, which reads the
-    approval from `merged` and the unticked facts in the research state (#148).
-    The facts are still copied into the categorized data so a Streamlit tab on
-    the same workspace sees them; the AI country normaliser no longer runs here
-    (no Shiny view reads its countries)."""
-    from core.cache_layer.categorized_data_helpers import load_categorized_data_by_id, save_categorized_data_by_id
-    from functionalities.extraction.merge_engine import merge_extracted_data_dict
-
+    Merging is an approval, not a copy (#148): the fact memory reads `merged`
+    and the unticked facts from the research state, and the approved figure
+    values from the figures file, and rebuilds the knowledge base from them."""
     ws = get_session_id()
     state = store.get(ws)
     source = state["all_sources"][key]
     update(stage="Merging…")
-    categorized = load_categorized_data_by_id(universal_id)
-    if not categorized:
-        raise RuntimeError("Could not load species data for merging.")
-    added_total, skipped_total, by_topic = 0, 0, {}
-    custom = state.get("custom_topics", [])
+    by_topic: dict[str, int] = {}
     for topic, result in (source.get("extraction_results") or {}).items():
         data = result.get("extracted_data") or {}
         if result.get("extraction_status") != "success" or not data:
             continue
-        metadata = {"research_topic": topic, "topic_type": "custom" if topic in custom else "standard",
-                    "source_title": source.get("title", "Research Source"),
-                    "extraction_timestamp": result.get("extraction_timestamp")}
-        added, skipped = merge_extracted_data_dict(extracted_data=data, metadata=metadata, categorized_data=categorized,
-                                                   rejected_fields=rejected_facts(source, topic))
-        added_total += added
-        skipped_total += skipped
-        if added:
-            by_topic[topic] = by_topic.get(topic, 0) + added
-    for topic, data in approved_figure_facts(source).items():
-        metadata = {"research_topic": topic, "topic_type": "custom" if topic in custom else "standard",
-                    "source_title": source.get("title", "Research Source"),
-                    "extraction_timestamp": source.get("figure_read_at")}
-        added, skipped = merge_extracted_data_dict(extracted_data=data, metadata=metadata, categorized_data=categorized)
-        added_total += added
-        skipped_total += skipped
-        if added:
-            by_topic[topic] = by_topic.get(topic, 0) + added
-    save_categorized_data_by_id(universal_id, categorized)
+        n = sum(1 for field in data if field not in rejected_facts(source, topic))
+        if n:
+            by_topic[topic] = by_topic.get(topic, 0) + n
+    for _, value, _ in approved_figure_values(source):
+        by_topic[value["topic"]] = by_topic.get(value["topic"], 0) + 1
+    added_total = sum(by_topic.values())
     record_figure_approvals(source, universal_id)
 
     def mark(s: dict) -> None:
@@ -544,7 +522,7 @@ def merge_source_job(store, workspace_state, key: str, universal_id: str, update
     store.mutate(ws, mark)
     # The knowledge base changed: views reload it, the map renders again.
     workspace_state.update(ws, kb_revision=uuid.uuid4().hex[:8])
-    return {"added": added_total, "skipped": skipped_total}
+    return {"added": added_total}
 
 
 # ── Figures (#150) ──────────────────────────────────────────────────────────
@@ -637,26 +615,6 @@ def approved_figure_values(source: dict) -> list[tuple[dict, dict, str]]:
     return [(r, v, figure_value_id(r, i)) for r in source.get("figure_readings") or []
             for i, v in enumerate(r.get("printed_values") or [])
             if figure_value_id(r, i) in ids and v.get("topic")]
-
-
-def approved_figure_facts(source: dict) -> dict[str, dict]:
-    """{topic: extracted_data} of the ticked figure values, in the shape the merge takes,
-    each with a `figure` record saying where the value was read and that the user approved it."""
-    from core.utils.universal_identifier import sanitize_for_id
-    out: dict[str, dict] = {}
-    for reading, value, value_id in approved_figure_values(source):
-        field = sanitize_for_id(value["refers_to"])[:60] or "figure_value"
-        data = out.setdefault(value["topic"], {})
-        if field in data:
-            field = f"{field}_{value_id}"
-        data[field] = {
-            "value": f"{value['value']} {value['unit']}".strip(),
-            "reasoning": f"Read from figure {reading.get('id')} on page {reading.get('page')}: {value['refers_to']}",
-            "figure": {"page": reading.get("page"), "id": reading.get("id"), "caption": reading.get("caption", ""),
-                       "refers_to": value["refers_to"], "read_by": reading.get("read_by"),
-                       "approved_by_user": True},
-        }
-    return out
 
 
 def record_figure_approvals(source: dict, universal_id: str) -> None:

@@ -7,17 +7,21 @@ newest first, each reopenable with its knowledge base, research and report.
 
 Read from what every search already leaves on disk, so it also lists searches
 made before this list existed:
-  categorized_data/<universal_id>/manifest.json            species, time
-  species_context/<universal_id>_species_resolution.json   input, name variants
+  species_context/<universal_id>_species_resolution.json   species, input, name variants
+  raw_api_data/<universal_id>/_search_done.json            the search finished
+  <universal_id> itself                                    time (it starts with YYYYMMDD_HHMMSS)
   research_archive/<universal_id>.json                     that search's research
 Once accounts exist (#76) the same list shows everything a user searched.
 """
 
 import json
+import re
+from datetime import datetime
 from pathlib import Path
 
 from shiny import ui
 
+from core.cache_layer.raw_data_store import SEARCH_DONE_FILE
 from core.fact_memory import load_memory, views
 from shiny_app.shell import section_title, set_input_js
 
@@ -29,8 +33,22 @@ def _read(path: Path) -> dict:
         return {}
 
 
+_RESOLUTION_SUFFIX = "_species_resolution.json"
+_ID_TIME = re.compile(r"^(\d{8}_\d{6})_")
+
+
+def _resolution_path(folder: Path, universal_id: str) -> Path:
+    return folder / "species_context" / f"{universal_id}{_RESOLUTION_SUFFIX}"
+
+
 def _resolution(folder: Path, universal_id: str) -> dict:
-    return _read(folder / "species_context" / f"{universal_id}_species_resolution.json")
+    return _read(_resolution_path(folder, universal_id))
+
+
+def _searched_at(universal_id: str) -> str:
+    """ISO time the search started, from the id's timestamp prefix ("" when it has none)."""
+    m = _ID_TIME.match(universal_id)
+    return datetime.strptime(m.group(1), "%Y%m%d_%H%M%S").isoformat() if m else ""
 
 
 def is_plain_id(universal_id) -> bool:
@@ -44,16 +62,19 @@ def is_plain_id(universal_id) -> bool:
 
 def is_search(folder: Path, universal_id) -> bool:
     """True if universal_id (sent by the browser) names one of this workspace's searches."""
-    return is_plain_id(universal_id) and (folder / "categorized_data" / universal_id / "manifest.json").is_file()
+    if not (is_plain_id(universal_id) and _resolution_path(folder, universal_id).is_file()):
+        return False
+    return ((folder / "raw_api_data" / universal_id / SEARCH_DONE_FILE).is_file()
+            # Searches finished before #148 left the categoriser's manifest instead.
+            or (folder / "categorized_data" / universal_id / "manifest.json").is_file())
 
 
 def selection_for(folder: Path, universal_id: str) -> dict:
     """The workspace-state fields that make a past search the current one."""
-    manifest = _read(folder / "categorized_data" / universal_id / "manifest.json")
     resolution = _resolution(folder, universal_id)
     return {
         "universal_id": universal_id,
-        "selected_species": resolution.get("corrected_name") or manifest.get("species_name"),
+        "selected_species": resolution.get("corrected_name"),
         "original_query": resolution.get("original_input", ""),
         "gbif_key": resolution.get("gbif_key"),
         "synonyms_searched": resolution.get("synonym_list", []),
@@ -64,17 +85,19 @@ def selection_for(folder: Path, universal_id: str) -> dict:
 def list_searches(folder: Path, current_uid: str | None, research_state: dict, reports: dict) -> list[dict]:
     """One row per search, newest first. Runs inside the workspace (file reads)."""
     rows = []
-    for manifest_path in (folder / "categorized_data").glob("*/manifest.json"):
-        manifest = _read(manifest_path)
-        uid = manifest.get("universal_id") or manifest_path.parent.name
+    for path in (folder / "species_context").glob(f"*{_RESOLUTION_SUFFIX}"):
+        uid = path.name[:-len(_RESOLUTION_SUFFIX)]
+        if not is_search(folder, uid):
+            continue  # still running, or the database search failed
+        resolution = _read(path)
         facts = views.key_numbers(load_memory(folder, uid))["facts"]
         research = research_state if uid == current_uid else _read(folder / "research_archive" / f"{uid}.json")
         merged = sum(1 for s in (research.get("all_sources") or {}).values() if s.get("merged"))
         rows.append({
             "universal_id": uid,
-            "species": _resolution(folder, uid).get("corrected_name") or manifest.get("species_name") or uid,
-            "query": _resolution(folder, uid).get("original_input", ""),
-            "searched_at": manifest.get("timestamp", ""),
+            "species": resolution.get("corrected_name") or uid,
+            "query": resolution.get("original_input", ""),
+            "searched_at": _searched_at(uid),
             "facts": facts,
             "merged": merged,
             "report": uid in reports,

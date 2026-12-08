@@ -221,7 +221,7 @@ class EASINComponent:
     Provides EU-specific information on invasion status, pathways, impacts, and regulations.
     """
 
-    def __init__(self, use_ai_categorization: bool = True):
+    def __init__(self):
         """
         Initialize EASIN component.
 
@@ -229,7 +229,6 @@ class EASINComponent:
         This ensures session-isolated, species-specific cache paths are used.
         """
         self.raw_store = None  # Must be set by pipeline before use
-        self.use_ai_categorization = use_ai_categorization
 
     @component.output_types(
         cached_data=Dict[str, Any],
@@ -238,7 +237,7 @@ class EASINComponent:
     )
     def run(self, species_name: str, raw_store=None) -> Dict[str, Any]:
         """
-        Fetch EASIN data and save as raw JSON for AI categorization.
+        Fetch EASIN data and save it as raw JSON (the fact memory reads it).
 
         Args:
             species_name: Scientific name to query
@@ -262,7 +261,7 @@ class EASINComponent:
                     "cache_status": "no_data"
                 }
 
-            # Save raw data for AI categorization
+            # Save raw data (the fact memory reads it)
             self.raw_store.save_raw_data(species_name, "EASIN", raw_easin_data)
 
             return {

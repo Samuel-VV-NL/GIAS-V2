@@ -15,6 +15,9 @@ from datetime import datetime
 from typing import Dict, Any, Optional, List
 from core.utils.json_io import write_json_atomic
 
+# Marks a finished database search (every name, every database queried).
+SEARCH_DONE_FILE = "_search_done.json"
+
 
 class RawDataStore:
     """
@@ -244,34 +247,6 @@ class RawDataStore:
 
         return files
 
-    def get_files_by_source_for_id(self, universal_id: str) -> Dict[str, List[str]]:
-        """
-        Get all raw data files for a universal ID, grouped by source.
-
-        Args:
-            universal_id: Universal species identifier
-
-        Returns:
-            Dictionary mapping source names to lists of file paths.
-            Example: {"GBIF": ["file1.json", "file2.json"], "WRiMS": ["file3.json"]}
-        """
-        species_dir = os.path.join(self.cache_dir, universal_id)
-
-        if not os.path.exists(species_dir):
-            return {}  # Return empty dict instead of hardcoded keys
-
-        # Dynamically discover all available sources
-        available_sources = self.get_available_sources_for_id(universal_id)
-        files_by_source = {}
-
-        for source in available_sources:
-            source_dir = os.path.join(species_dir, source)
-            if os.path.exists(source_dir):
-                source_files = glob.glob(os.path.join(source_dir, "*.json"))
-                if source_files:  # Only add if files exist
-                    files_by_source[source] = source_files
-
-        return files_by_source
 
     # Parallel _run_one threads append to the same file; the lock keeps lines whole.
     _runlog_lock = threading.Lock()
@@ -287,6 +262,14 @@ class RawDataStore:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with self._runlog_lock, open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    def mark_search_done(self) -> None:
+        """Write raw_api_data/{universal_id}/_search_done.json once every name and
+        database was queried: the searches list shows only finished searches."""
+        path = os.path.join(self.cache_dir, self.universal_id, SEARCH_DONE_FILE)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"finished_at": datetime.now().isoformat(timespec="seconds")}, f)
 
     def load_runlog(self, universal_id: str) -> List[Dict[str, Any]]:
         """Return all run records for a universal ID (oldest first); [] if none were logged."""

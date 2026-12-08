@@ -21,7 +21,7 @@ from typing import Dict, Iterable, List
 
 from core.cache_layer.raw_data_store import RawDataStore
 from core.cache_layer.workspace_snapshot import DOC_SUBDIR, STATE_FILENAME, load_document
-from core.fact_memory.database import (MAPPING_FILE, apply_ai_fallback, apply_place_judgements,
+from core.fact_memory.database import (MAPPING_FILE, apply_place_judgements,
                                        database_evidence, database_observations)
 from core.services.place_judge import judgements_path, load_judgements
 from core.fact_memory.field_kinds import FACT_KINDS
@@ -31,7 +31,7 @@ from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 16
+BUILD_VERSION = 17
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -47,7 +47,7 @@ def memory_dir(workspace: Path, universal_id: str) -> Path:
 
 
 def _inputs(workspace: Path, uid: str) -> Iterable[Path]:
-    for sub in ("raw_api_data", "extracted_data", "categorized_data"):
+    for sub in ("raw_api_data", "extracted_data"):
         folder = workspace / sub / uid
         if folder.is_dir():
             yield from (p for p in folder.rglob("*") if p.is_file())
@@ -163,7 +163,6 @@ def _build(workspace: Path, universal_id: str, markdown: dict, approvals: dict) 
     raw_dir = workspace / "raw_api_data" / universal_id
     db_evidence, db_sources = (database_evidence(raw_dir, resolution.get("corrected_name"))
                                if raw_dir.is_dir() else ([], []))
-    n_ai_fallback = apply_ai_fallback(db_evidence, workspace / "categorized_data" / universal_id)
     lit_evidence, lit_sources = literature_evidence(
         workspace / "extracted_data" / universal_id,
         approvals,
@@ -190,8 +189,6 @@ def _build(workspace: Path, universal_id: str, markdown: dict, approvals: dict) 
         "by_field_kind": dict(Counter(e["field_kind"] for e in evidence)),
         "drop_reasons": dict(Counter(e["drop_reason"] for e in evidence if e["drop_reason"])),
         "observations_by_kind": dict(Counter(o["kind"] for o in observations)),
-        # Facts whose topic came from the categoriser's AI fallback: fields the table should learn.
-        "ai_fallback": n_ai_fallback,
         # Occurrences placed by the place judge's saved answers (#54).
         "places_judged": n_judged,
         # The passage tagger's marks after the code checks (#55): what failed, and why.

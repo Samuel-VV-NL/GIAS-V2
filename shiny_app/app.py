@@ -390,7 +390,7 @@ def _kb_memory_data(species_name: str, universal_id: str) -> dict:
         "tagged": {t: f for t in topics if (f := views.topic_fields(memory, t, tagged=True))},
         "counts": views.topic_counts(memory),
         "sources": sorted({s["db"] for s in memory["sources"] if s["source_type"] == "database"}),
-        "tax_data": get_taxonomic_data(species_name, universal_id, tax_identity=fields["taxonomic_identity"]),
+        "tax_data": get_taxonomic_data(species_name, fields["taxonomic_identity"]),
         # Which name was searched and why, decided by code from GBIF (#112); None for older searches.
         "name_match": (memory.get("resolution") or {}).get("name_match"),
         # EASIN's EU IAS Regulation flag, as the database sent it.

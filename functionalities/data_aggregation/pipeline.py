@@ -24,7 +24,6 @@ from functionalities.data_aggregation.api.easin import EASINComponent
 from functionalities.data_aggregation.api.aquanis import AquaNISComponent
 from functionalities.data_aggregation.api.cabi_sparql import CABIComponent
 from functionalities.data_aggregation.orchestration.synonym_coordinator import SynonymCoordinator
-from core.services.categorize_to_json import CategorizationComponent
 from core.services.species_resolver import resolve_species
 from core.utils.universal_identifier import generate_cache_id
 from core.cache_layer.raw_data_store import RawDataStore
@@ -178,9 +177,6 @@ def create_synonym_aware_pipeline(max_runs: int) -> Pipeline:
     # Add the parallel API component (queries all 6 databases concurrently)
     pipeline.add_component("parallel_api", ParallelAPIComponent())
 
-    # Add categorization
-    pipeline.add_component("categorization", CategorizationComponent())
-
     # ========================================================================
     # FORWARD CONNECTIONS: SynonymCoordinator → ParallelAPIComponent
     # ========================================================================
@@ -191,10 +187,10 @@ def create_synonym_aware_pipeline(max_runs: int) -> Pipeline:
     pipeline.connect("synonym_coordinator.next_synonym", "parallel_api.species_name")
 
     # ========================================================================
-    # CONDITIONAL ROUTING: ConditionalRouter (loop back OR categorize)
+    # CONDITIONAL ROUTING: ConditionalRouter (loop back OR finish)
     # ========================================================================
 
-    # Add ConditionalRouter to decide: continue loop OR run categorization
+    # Add ConditionalRouter to decide: continue loop OR finish
     conditional_router = ConditionalRouter(
         routes=[
             {
@@ -205,10 +201,10 @@ def create_synonym_aware_pipeline(max_runs: int) -> Pipeline:
                 "output_type": bool
             },
             {
-                # Proceed to categorization when complete (and APIs are ready)
+                # Finish when every synonym was queried (and APIs are ready)
                 "condition": "{{is_complete == True and ready == True}}",
                 "output": "{{universal_id}}",
-                "output_name": "categorize",
+                "output_name": "done",
                 "output_type": str
             }
         ]
@@ -226,9 +222,6 @@ def create_synonym_aware_pipeline(max_runs: int) -> Pipeline:
     # ConditionalRouter → Loop back to SynonymCoordinator (only when is_complete=False)
     pipeline.connect("conditional_router.continue_loop", "synonym_coordinator.loop_trigger")
 
-    # ConditionalRouter → Categorization (only when is_complete=True)
-    pipeline.connect("conditional_router.categorize", "categorization.universal_id")
-
     return pipeline
 
 
@@ -242,7 +235,6 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
     2. Gets synonyms from the validation
     3. Creates a universal ID for grouping all variant data
     4. Runs the Haystack loop pipeline to query all synonyms
-    5. Categorizes all collected data into a single JSON
 
     Args:
         user_input: User's species name query (can be common name, misspelled, etc.)
@@ -254,8 +246,6 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
             - original_query: User's input
             - corrected_name: Validated scientific name
             - validation_result: Full Mistral validation response
-            - categorized_path: Path to categorized JSON
-            - categorization_status: "success" or "partial" or "error"
             - status: Overall pipeline status
     """
 
@@ -306,23 +296,18 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
         parallel_api.db_progress_callback = db_progress_callback
 
         # Initialize pipeline with synonym list and cache_id
-        result = pipeline.run({
+        pipeline.run({
             "synonym_coordinator": {
                 "initial_synonyms": synonym_list,
-                "universal_id": cache_id  # Still using 'universal_id' key for backward compatibility
+                "universal_id": cache_id
             }
         })
-
-        # Extract results
-        categorized_path = result.get("categorization", {}).get("categorized_path")
-        categorization_status = result.get("categorization", {}).get("categorization_status")
+        raw_store.mark_search_done()
 
         print(f"\n{'='*70}")
         print(f"PIPELINE COMPLETE")
         print(f"{'='*70}")
         print(f"Cache ID: {cache_id}")
-        print(f"Categorized Data: {categorized_path}")
-        print(f"Status: {categorization_status}")
         print(f"{'='*70}\n")
 
         return {
@@ -330,11 +315,9 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
             "gbif_key": gbif_key,
             "original_query": user_input,
             "corrected_name": corrected_name,
-            "categorized_path": categorized_path,
-            "categorization_status": categorization_status,
             "all_synonyms_searched": synonym_list,
             "synonym_sources_failed": synonym_sources_failed,
-            "status": "success" if categorization_status == "success" else "partial"
+            "status": "success"
         }
 
     except Exception as e:
@@ -346,8 +329,6 @@ def run_species_database_pipeline_with_synonyms(user_input: str, progress_callba
             "gbif_key": 0,
             "original_query": user_input,
             "corrected_name": "",
-            "categorized_path": "",
-            "categorization_status": "error",
             "status": "error",
             "error_message": str(e)
         }

@@ -462,7 +462,7 @@ class GBIFComponent:
     GBIF Component that handles fetching, flattening, and caching of core species data.
     """
     
-    def __init__(self, use_ai_categorization: bool = True):
+    def __init__(self):
         """
         Initialize GBIF component.
 
@@ -470,7 +470,6 @@ class GBIFComponent:
         This ensures session-isolated, species-specific cache paths are used.
         """
         self.raw_store = None  # Must be set by pipeline before use
-        self.use_ai_categorization = use_ai_categorization
         # GBIF key of the resolved species; set by the pipeline so synonyms GBIF
         # files under another taxon bring no data (#112). None = no check.
         self.accepted_key = None
@@ -482,7 +481,7 @@ class GBIFComponent:
     )
     def run(self, species_name: str, raw_store=None) -> Dict[str, Any]:
         """
-        Fetch GBIF data and save as raw JSON for AI categorization.
+        Fetch GBIF data and save it as raw JSON (the fact memory reads it).
 
         Args:
             species_name: Scientific name to query
@@ -502,7 +501,7 @@ class GBIFComponent:
                     "cache_status": "no_data"
                 }
 
-            # Save raw data for AI categorization
+            # Save raw data (the fact memory reads it)
             self.raw_store.save_raw_data(species_name, "GBIF", raw_gbif_data)
 
             return {

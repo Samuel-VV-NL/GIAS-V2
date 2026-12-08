@@ -15,7 +15,6 @@ Architecture:
 - prompts/: All extraction prompts (topics, contexts, templates)
 - pipelines/: Standard and custom extraction pipelines
 - utils/: Shared utilities (prompt loading, validation, file I/O)
-- merge_engine.py: Merges extractions into categorized data
 
 Usage:
     # Standard topic extraction

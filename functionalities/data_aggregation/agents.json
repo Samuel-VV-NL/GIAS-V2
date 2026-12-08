@@ -1,11 +1,6 @@
 {
   "_comment": "AI agent configuration for the data aggregation pipeline. Edit model/temperature here — no code changes needed.",
   "agents": {
-    "data_categorization": {
-      "model": "mistral-medium-latest",
-      "temperature": 0.1,
-      "description": "Maps uncategorized API fields to schema categories"
-    },
     "species_name_validator": {
       "model": "mistral-medium-latest",
       "temperature": 0.3,

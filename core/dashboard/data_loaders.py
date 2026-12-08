@@ -2,57 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The GIAS Authors
 """
-Data Loaders
-JSON loading and cache utilities for dashboard data access.
-Reads from AI-categorized data in cache/categorized_data/
-"""
+Multi-source helpers: one field's entries from several databases, read for display."""
 
 import json
-from typing import Any, Dict, List, Optional
-
-from core.cache_layer.categorized_data_helpers import load_categorized_data_by_id
-
-
-# ============================================================================
-# JSON CACHE UTILITIES
-# ============================================================================
-
-def load_categorized_species_json(species_name: str, universal_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """
-    Load AI-categorized species data from folder structure.
-
-    Args:
-        species_name: Scientific name of the species (not used if universal_id provided)
-        universal_id: Universal species identifier (format: {gbif_key}_{name}) - REQUIRED for folder structure
-
-    Returns:
-        Categorized species data dictionary or None if not found
-    """
-    if not universal_id:
-        print(f"Warning: universal_id required for loading species data. species_name alone is deprecated.")
-        return None
-
-    # Use session-aware cache helper function
-    return load_categorized_data_by_id(universal_id)
-
-
-def get_category_data(species_name: str, category: str, universal_id: Optional[str] = None) -> Dict[str, Any]:
-    """
-    Get data from a specific AI category.
-
-    Args:
-        species_name: Scientific name
-        category: Category name (taxonomic_identity, distribution, etc.)
-        universal_id: Optional universal species identifier
-
-    Returns:
-        Category data dictionary or empty dict if not found
-    """
-    categorized_data = load_categorized_species_json(species_name, universal_id)
-    if not categorized_data:
-        return {}
-
-    return categorized_data.get('categorized_fields', {}).get(category, {})
 
 
 # ============================================================================

@@ -4,36 +4,18 @@
 """
 Research state setup for the Shiny app.
 
-Anchor topics, topic/dashboard mappings, and the initial research_state with the
-six databases (DCP) as pre-approved sources. Moved from
-frontend/pages/research/research_state.py.
+Anchor topics and the initial research_state with the six databases (DCP) as
+pre-approved sources; which topics each database has facts for comes from the
+fact memory.
 """
 
 import uuid
-from core.dashboard.species_data import (
-    get_species_interactions_data,
-    get_impacts_data,
-    get_management_data,
-    get_detection_monitoring_data,
-    get_all_database_links_with_species,
-    get_available_databases,
-)
+from collections import defaultdict
+
+from core.dashboard.species_data import get_all_database_links_with_species, get_available_databases
+from core.fact_memory import load_memory, views
 from core.registries.topic_registry import StandardTopicRegistry
-
-# Topic descriptions for tooltips - loaded from centralized registry
-TOPIC_DESCRIPTIONS = StandardTopicRegistry.get_short_descriptions()
-
-# Topic to dashboard card mapping - loaded from registry
-TOPIC_TO_DASHBOARD_CARD = StandardTopicRegistry.get_dashboard_card_mapping()
-
-# Mapping of data fetch functions to dashboard cards
-# Keys match the dashboard_card values from the topic registry
-FETCHER_MAP = {
-    'species_interactions': get_species_interactions_data,
-    'impacts': get_impacts_data,
-    'management_biosecurity': get_management_data,
-    'detection_monitoring': get_detection_monitoring_data
-}
+from core.utils.session_context import get_session_cache_base
 
 # Comprehensive database info mapping (covers all possible databases)
 DATABASE_INFO_MAP = {
@@ -70,29 +52,23 @@ def initialize_research_state_with_dcp_sources(species_name, universal_id, synon
     each database source); defaults to the species name.
     """
 
+    # Databases with kept facts per topic, from the fact memory.
+    memory = load_memory(get_session_cache_base(create=False), universal_id)
+    dbs_by_topic = defaultdict(set)
+    for e in views.facts(memory):
+        if e["source_type"] == "database":
+            dbs_by_topic[e["topic"]].add(e["db"])
+
     topic_sources = {}
-
-    # Initialize each anchor topic with DCP sources
     for topic in ANCHOR_TOPICS:
-        card_key = TOPIC_TO_DASHBOARD_CARD.get(topic)
-        dcp_sources = []
-
-        if card_key and card_key in FETCHER_MAP:
-            try:
-                # Fetch data for this card
-                data = FETCHER_MAP[card_key](species_name, universal_id=universal_id)
-                dcp_sources = data.get('data_sources', [])
-            except Exception as e:
-                print(f"Error fetching DCP sources for {topic}: {e}")
-                dcp_sources = []
-
+        dcp_sources = sorted(dbs_by_topic[topic])
         topic_sources[topic] = {
             'dcp_sources': dcp_sources,
             'research_source_urls': [],
             'dcp_count': len(dcp_sources),
             'research_count': 0,
             'total_count': len(dcp_sources),
-            'dashboard_card': card_key
+            'dashboard_card': topic,
         }
 
     # Build reverse mapping: which topics does each DCP source have data for?
