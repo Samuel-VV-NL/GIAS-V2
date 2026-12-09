@@ -1,5 +1,5 @@
 {
-  "_about": "Units a measurement in a paper passage may carry (#55) -> standard unit and what it measures. Matched case-insensitively on the unit as written after the number. Written once for all species; a unit not listed rejects the measurement (logged with the reason), so the table grows on purpose.",
+  "_about": "Units a measurement in a paper passage may carry (#55) -> standard unit and what it measures. Matched case-insensitively on the unit as written after the number. Written once for all species; a unit not listed rejects the measurement (logged with the reason), so the table grows on purpose. PSU and ppt are one unit here (‰): equal for the brackish ranges papers report (#143).",
   "unit": {
     "mm": {"unit": "mm", "dimension": "length"},
     "cm": {"unit": "cm", "dimension": "length"},
@@ -18,10 +18,11 @@
     "°c": {"unit": "°C", "dimension": "temperature"}, "ºc": {"unit": "°C", "dimension": "temperature"},
     "°": {"unit": "°C", "dimension": "temperature"},
     "‰": {"unit": "‰", "dimension": "salinity"}, "ppt": {"unit": "‰", "dimension": "salinity"},
-    "psu": {"unit": "psu", "dimension": "salinity"},
+    "psu": {"unit": "‰", "dimension": "salinity"},
     "%": {"unit": "%", "dimension": "fraction"}, "percent": {"unit": "%", "dimension": "fraction"},
     "ph": {"unit": "pH", "dimension": "acidity"},
     "mg/l": {"unit": "mg/L", "dimension": "concentration"},
+    "g/l": {"unit": "g/L", "dimension": "concentration"},
     "ind/m²": {"unit": "ind/m²", "dimension": "density"}, "ind/m2": {"unit": "ind/m²", "dimension": "density"},
     "ind./m²": {"unit": "ind/m²", "dimension": "density"}, "ind./m2": {"unit": "ind/m²", "dimension": "density"},
     "individuals/m²": {"unit": "ind/m²", "dimension": "density"}, "individuals/m2": {"unit": "ind/m²", "dimension": "density"},
