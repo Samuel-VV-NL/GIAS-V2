@@ -19,9 +19,6 @@ Gracefully degrades if kaleido is not installed.
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-# Extent → filename suffix. Drives both the dual-PNG render and the choropleth scope.
-_EXTENTS = ("world", "europe")
-
 
 def render_distribution_map_png(
     universal_id: str, assets_dir: Path
@@ -47,8 +44,13 @@ def render_distribution_map_png(
         from core.fact_memory import load_memory
         from core.fact_memory.views import country_statuses, status_details
         from core.utils.session_context import get_session_cache_base
+        from functionalities.data_aggregation.api.gbif import get_density_image
         from functionalities.report_generation.distribution_map import (
+            EXTENTS,
+            MAP_HEIGHT,
+            MAP_WIDTH,
             build_distribution_dataframe,
+            gbif_legend,
             iso2_to_iso3,
             _iso2_to_name,
             SHORT_LABELS,
@@ -87,17 +89,20 @@ def render_distribution_map_png(
             print(f"INFO map_renderer: No valid ISO-3 codes — skipping map")
             return {}, [], []
 
-        # Precise GBIF occurrence points, and countries approved papers name (dashed outline)
-        points = cs["points"]
+        # GBIF's records (its own map, #175), and countries approved papers name (outline)
+        gbif = cs["gbif_records"]
         literature_iso3 = [iso for iso in (iso2_to_iso3(c) for c in cs["literature"]) if iso]
 
         # --- Render one PNG per extent (world, europe) from the same merged data ---
         written: Dict[str, Path] = {}
-        for extent in _EXTENTS:
-            fig = _build_choropleth(df, COLOR_MAP, LEGEND_LABELS, points, literature_iso3, extent)
+        for extent, (lon, lat, zoom) in EXTENTS.items():
+            png = get_density_image(gbif["taxon_key"], lon, lat, zoom) if gbif.get("taxon_key") else None
+            label, note = gbif_legend(gbif)
+            layer = {"png": png, "label": label, "note": note} if png else None
+            fig = _build_choropleth(df, COLOR_MAP, LEGEND_LABELS, layer, literature_iso3, extent)
             dest = assets_dir / f"distribution_map_{extent}.png"
             try:
-                fig.write_image(str(dest), format='png', width=900, height=480, scale=2)
+                fig.write_image(str(dest), format='png', width=MAP_WIDTH, height=MAP_HEIGHT, scale=2)
                 print(f"INFO map_renderer: {extent} map exported to {dest}")
                 written[extent] = dest
             except Exception as kaleido_err:

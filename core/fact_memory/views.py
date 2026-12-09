@@ -182,7 +182,9 @@ def country_statuses(memory: dict) -> dict:
     - `literature`: {iso2: papers} from approved paper passages, also drawn as
       an outline, so "papers report more countries" stays visible.
     - `unmapped`: places with no country (seas, rivers across borders).
-    - `points`: GBIF occurrence points with coordinates.
+    - `gbif_records`: GBIF's count of every occurrence record (#175): total,
+      per country, top datasets and the taxon key the map's density layer uses;
+      {} for a search made before it, or in GBIF test mode.
     - `is_part_native`: EASIN's flag, for the caption.
     """
     who_of = row_source(memory)
@@ -211,35 +213,29 @@ def country_statuses(memory: dict) -> dict:
     statuses = {iso2: ("CONFLICT" if {"NATIVE", "INTRODUCED"} <= set(per.values())
                        else max(per.values(), key=STATUS_PRIORITY.get))
                 for iso2, per in per_country.items()}
-    points = []
-    for e in memory["evidence"]:
-        if e["field"] == "occurrence_sample" and e["status"] == "kept":
-            value = e.get("value")  # one record per point; older builds kept the list
-            points.extend(_points(value if isinstance(value, list) else [value]))
+    # The accepted name's file is read first (database._ordered_files): its taxon
+    # holds the records filed under every synonym, so the first summary is the one.
+    gbif_records = next((e["value"] for e in memory["evidence"]
+                         if e["field"] == "occurrence_summary" and e["status"] == "kept"), {})
     seen = set()
     unmapped = [u for u in unmapped if (key := (u["locality"], u["source"])) not in seen and not seen.add(key)]
     return {"per_country": dict(per_country), "statuses": statuses,
             "literature": {k: sorted(v) for k, v in literature.items()},
-            "unmapped": sorted(unmapped, key=lambda u: u["locality"]), "points": points,
+            "unmapped": sorted(unmapped, key=lambda u: u["locality"]), "gbif_records": gbif_records,
             "is_part_native": any(e["field"] == "is_part_native" and e.get("value") is True
                                   for e in memory["evidence"])}
 
 
+# GBIF's distribution statuses come from curated checklists it aggregates
+# (DAISIE, GRIIS); its occurrence records are another layer (#175). The source
+# key stays "GBIF": the report links it to its reference by that name.
+_SHOWN_AS = {"GBIF": "GBIF checklists"}
+
+
 def status_details(per_country: Dict[str, Dict[str, str]], short_labels: Dict[str, str]) -> Dict[str, str]:
-    """{iso2: "EASIN: Introduced · GBIF: Uncertain"}: who says what, for hover and tables."""
-    return {iso2: " · ".join(f"{db}: {short_labels.get(st, st)}" for db, st in sorted(per.items()))
+    """{iso2: "EASIN: Introduced · GBIF checklists: Uncertain"}: who says what, for hover and tables."""
+    return {iso2: " · ".join(f"{_SHOWN_AS.get(db, db)}: {short_labels.get(st, st)}" for db, st in sorted(per.items()))
             for iso2, per in per_country.items()}
-
-
-def _points(records: list) -> List[dict]:
-    out = []
-    for r in records:
-        lat, lon = (r.get("decimalLatitude"), r.get("decimalLongitude")) if isinstance(r, dict) else (None, None)
-        if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
-            locality = r.get("locality") or r.get("stateProvince") or r.get("countryCode") or ""
-            out.append({"lat": float(lat), "lon": float(lon), "locality": str(locality)[:120],
-                        "status": _ORIGIN_STATUS.get(str(r.get("establishmentMeans") or "").lower(), "UNCERTAIN")})
-    return out
 
 
 def evidence_map(memory: dict) -> List[dict]:
