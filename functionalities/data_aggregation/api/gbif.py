@@ -15,6 +15,7 @@ import re
 import requests
 from core.utils.http_client import http_get
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import lru_cache
 from typing import Dict, Any, Optional, Tuple
 
 from PIL import Image
@@ -337,12 +338,9 @@ def get_occurrence_summary(usage_key: int, top: int = 5) -> dict:
         response.raise_for_status()
         data = response.json()
         facets = {f["field"]: f["counts"] for f in data.get("facets", [])}
-        datasets = []
-        for count in facets.get("DATASET_KEY", [])[:top]:
-            dataset = http_get(f"{GBIF_API_BASE}/dataset/{count['name']}", headers=HEADERS, timeout=REQUEST_TIMEOUT)
-            dataset.raise_for_status()
-            datasets.append({"title": dataset.json().get("title"), "records": count["count"],
-                             "url": f"https://www.gbif.org/dataset/{count['name']}"})
+        datasets = [{"title": _dataset_title(count["name"]), "records": count["count"],
+                     "url": f"https://www.gbif.org/dataset/{count['name']}"}
+                    for count in facets.get("DATASET_KEY", [])[:top]]
         return {
             "taxon_key": usage_key,  # the density tiles' taxonKey
             "records": data.get("count", 0),
@@ -353,6 +351,16 @@ def get_occurrence_summary(usage_key: int, top: int = 5) -> dict:
     except requests.exceptions.RequestException:
         record_failure("occurrence_summary")
         return {}
+
+
+@lru_cache(maxsize=512)
+def _dataset_title(dataset_key: str) -> Optional[str]:
+    """A dataset's title, asked once per app process: titles do not change, and
+    the big datasets (iNaturalist, Observation.org) come back for many species.
+    A failed request raises, so it is not cached."""
+    response = http_get(f"{GBIF_API_BASE}/dataset/{dataset_key}", headers=HEADERS, timeout=REQUEST_TIMEOUT)
+    response.raise_for_status()
+    return response.json().get("title")
 
 
 # GBIF Maps API v2 in plate carrée (EPSG:4326): zoom z has 2^(z+1) x 2^z tiles of
@@ -372,21 +380,29 @@ def get_density_image(taxon_key: int, lon: Tuple[float, float], lat: Tuple[float
     """
     if TEST_MODE:
         return None
+    try:
+        return _density_png(taxon_key, tuple(lon), tuple(lat), zoom)
+    except requests.exceptions.RequestException:
+        record_failure("density_map")
+        return None
+
+
+@lru_cache(maxsize=32)
+def _density_png(taxon_key: int, lon: tuple, lat: tuple, zoom: int) -> bytes:
+    """The stitched, cropped image; cached per app process, so the Knowledge base
+    map and the report map of a species fetch the tiles once. A failed request
+    raises, so it is not cached."""
     deg = 180 / 2 ** zoom
     xs = range(int((lon[0] + 180) // deg), int((lon[1] + 180 - 1e-9) // deg) + 1)
     ys = range(int((90 - lat[1]) // deg), int((90 - lat[0] - 1e-9) // deg) + 1)
     canvas = Image.new("RGBA", (len(xs) * TILE_PX, len(ys) * TILE_PX))
-    try:
-        for i, x in enumerate(xs):
-            for j, y in enumerate(ys):
-                response = http_get(f"{MAPS_API}/{zoom}/{x}/{y}@2x.png",
-                                    params={"srs": "EPSG:4326", "taxonKey": taxon_key, "style": "blueHeat.point"},
-                                    headers=HEADERS, timeout=REQUEST_TIMEOUT)
-                response.raise_for_status()
-                canvas.paste(Image.open(io.BytesIO(response.content)).convert("RGBA"), (i * TILE_PX, j * TILE_PX))
-    except requests.exceptions.RequestException:
-        record_failure("density_map")
-        return None
+    for i, x in enumerate(xs):
+        for j, y in enumerate(ys):
+            response = http_get(f"{MAPS_API}/{zoom}/{x}/{y}@2x.png",
+                                params={"srs": "EPSG:4326", "taxonKey": taxon_key, "style": "blueHeat.point"},
+                                headers=HEADERS, timeout=REQUEST_TIMEOUT)
+            response.raise_for_status()
+            canvas.paste(Image.open(io.BytesIO(response.content)).convert("RGBA"), (i * TILE_PX, j * TILE_PX))
     px = TILE_PX / deg  # pixels per degree
     west, north = xs[0] * deg - 180, 90 - ys[0] * deg
     box = (round((lon[0] - west) * px), round((north - lat[1]) * px),
@@ -527,7 +543,7 @@ def get_core_species_data(species_name: str, accepted_key: Optional[int] = None)
     descriptions, media, references, type specimens, children taxa, and occurrence samples.
 
     Phase 1 (sequential): resolve species match → usage_key
-    Phase 2 (parallel): all 11 endpoint calls fire concurrently via ThreadPoolExecutor
+    Phase 2 (parallel): the endpoint calls fire concurrently via ThreadPoolExecutor
 
     With accepted_key (the resolved species), a name GBIF files under another
     taxon returns no data (#112).
@@ -545,7 +561,7 @@ def get_core_species_data(species_name: str, accepted_key: Optional[int] = None)
     gbif_url = f"https://www.gbif.org/species/{usage_key}" if usage_key else None
     raw_scientific_name = match_data.get('scientificName', '')
 
-    # All 11 data-fetch calls are independent — run in parallel
+    # The data-fetch calls are independent — run in parallel
     fetch_tasks = {
         'distribution_records': (get_species_distributions, usage_key),
         'habitat':              (get_habitat_from_profiles, usage_key),
@@ -557,8 +573,11 @@ def get_core_species_data(species_name: str, accepted_key: Optional[int] = None)
         'type_specimens':       (get_type_specimens, usage_key),
         'children_taxa':        (get_species_children, usage_key),
         'occurrence_sample':    (get_occurrence_sample, usage_key),
-        'occurrence_summary':   (get_occurrence_summary, usage_key),
     }
+    # GBIF's count of all records: once, for the accepted taxon, whose records
+    # include every synonym's; the map and legend read that one (#175).
+    if accepted_key is None or usage_key == accepted_key:
+        fetch_tasks['occurrence_summary'] = (get_occurrence_summary, usage_key)
 
     results = {}
     # submit_in_context: workers keep the job's workspace, run id (#125) and failure scope.
