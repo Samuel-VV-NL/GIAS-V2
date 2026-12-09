@@ -245,6 +245,9 @@ uvicorn shiny_app.app:app --port 8000
 The app opens at `http://localhost:8000`. `deploy/` holds the container setup (two app copies
 behind nginx, routed by workspace).
 
+For quick test searches, start it with `GIAS_GBIF_TEST_MODE=1`: GBIF then sends only its first
+20 records per species list instead of all of them. The test suite sets this itself.
+
 ### Basic Workflow
 
 1. **Search** — type a scientific name (e.g. `Dreissena polymorpha`). All databases are queried

@@ -8,6 +8,9 @@ habitat details, distribution records, and a sample of occurrence records
 from the GBIF API. Wrapped for Haystack integration.
 """
 
+import os
+import re
+
 import requests
 from core.utils.http_client import http_get
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -37,6 +40,14 @@ REQUEST_TIMEOUT = 15
 # largest page. Five pages bound the loop (no species seen so far needs two).
 PAGE_SIZE = 1000
 MAX_PAGES = 5
+# Test mode (#175): GIAS_GBIF_TEST_MODE=1 reads only GBIF's first page of each
+# species list (20 records) with the same request as before paging, so test
+# searches stay small and HTTP recordings still replay. Fetching is not the
+# slow part (one call per list either way); what follows is: the AI judges and
+# the report's translations get a fraction of the items. tests/conftest.py sets it.
+TEST_MODE = os.environ.get("GIAS_GBIF_TEST_MODE") == "1"
+if TEST_MODE:
+    print("GBIF test mode: first 20 records per species list only (GIAS_GBIF_TEST_MODE=1)")
 
 # ============================================================================
 # INTERNAL HELPER FUNCTIONS
@@ -103,11 +114,15 @@ def points_to(match_data: Dict[str, Any], accepted_key: int) -> bool:
 
 
 def _all_results(url: str) -> list:
-    """Every record a GBIF species endpoint holds, page by page (#130).
+    """Every record a GBIF species endpoint holds, page by page (#130, #175).
 
-    Without paging GBIF sends its first 20: Leucaena leucocephala has 92
-    descriptions, and the 20 are in no useful order.
+    Without paging GBIF sends its first 20: Leucaena leucocephala has 779
+    distribution records and 92 descriptions. Test mode: the first page only.
     """
+    if TEST_MODE:
+        response = http_get(url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        return response.json().get("results", [])
     results = []
     for offset in range(0, PAGE_SIZE * MAX_PAGES, PAGE_SIZE):
         response = http_get(url, params={"limit": PAGE_SIZE, "offset": offset},
@@ -127,17 +142,7 @@ def get_species_distributions(usage_key: int) -> list:
     """Fetches curated distribution records, focusing on locality-based statuses."""
     distributions = []
     try:
-        dist_url = f"{GBIF_API_BASE}/species/{usage_key}/distributions"
-        dist_response = http_get(dist_url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
-        dist_response.raise_for_status()
-        dist_data = dist_response.json()
-        
-        if isinstance(dist_data, dict) and 'results' in dist_data:
-            results = dist_data['results']
-        elif isinstance(dist_data, list):
-            results = dist_data
-        else:
-            results = []
+        results = _all_results(f"{GBIF_API_BASE}/species/{usage_key}/distributions")
 
         for dist in results:
             locality = dist.get('locality')
@@ -172,15 +177,13 @@ def get_habitat_from_profiles(usage_key: int) -> str:
     comma-separated string of unique values.
     """
     try:
-        profiles_url = f"{GBIF_API_BASE}/species/{usage_key}/speciesProfiles"
-        profiles_response = http_get(profiles_url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
-        profiles_response.raise_for_status()
-        profiles_data = profiles_response.json().get("results", [])
+        profiles_data = _all_results(f"{GBIF_API_BASE}/species/{usage_key}/speciesProfiles")
 
         unique_habitats = set()
         for profile in profiles_data:
             if 'habitat' in profile and profile['habitat']:
-                habitats = profile['habitat'].split('|')
+                # Publishers join terms with "|" or ";" ("freshwater; freshwater-marine").
+                habitats = re.split(r'[|;]', profile['habitat'])
                 for hab in habitats:
                     if hab.strip():
                         unique_habitats.add(hab.strip().lower())
@@ -195,13 +198,18 @@ def get_habitat_from_profiles(usage_key: int) -> str:
         return "Could not fetch habitat details."
 
 def get_species_synonyms(usage_key: int) -> list:
-    """Fetches synonyms for a species."""
+    """Fetches synonyms for a species.
+
+    Not paged (#175): these names become the search's name list, and every
+    name is queried in every database. Paging takes Dreissena polymorpha from
+    17 to 69 names to search; that belongs with the search rework (#160).
+    """
     try:
         synonyms_url = f"{GBIF_API_BASE}/species/{usage_key}/synonyms"
         synonyms_response = http_get(synonyms_url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
         synonyms_response.raise_for_status()
         synonyms_data = synonyms_response.json().get("results", [])
-        
+
         return [s.get("scientificName") for s in synonyms_data if s.get("scientificName")]
     
     except requests.exceptions.RequestException:
@@ -211,10 +219,7 @@ def get_species_synonyms(usage_key: int) -> list:
 def get_vernacular_names(usage_key: int) -> list:
     """Fetches raw vernacular/common names for a species."""
     try:
-        vernacular_url = f"{GBIF_API_BASE}/species/{usage_key}/vernacularNames"
-        vernacular_response = http_get(vernacular_url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
-        vernacular_response.raise_for_status()
-        vernacular_data = vernacular_response.json().get("results", [])
+        vernacular_data = _all_results(f"{GBIF_API_BASE}/species/{usage_key}/vernacularNames")
         
         names_list = []
         for name_entry in vernacular_data:
@@ -340,10 +345,7 @@ def get_species_descriptions(usage_key: int) -> list:
 def get_species_media(usage_key: int) -> list:
     """Fetches media (images, videos, sounds) for a species."""
     try:
-        media_url = f"{GBIF_API_BASE}/species/{usage_key}/media"
-        media_response = http_get(media_url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
-        media_response.raise_for_status()
-        media_data = media_response.json().get("results", [])
+        media_data = _all_results(f"{GBIF_API_BASE}/species/{usage_key}/media")
 
         media = []
         for item in media_data:
@@ -369,10 +371,7 @@ def get_species_media(usage_key: int) -> list:
 def get_species_references(usage_key: int) -> list:
     """Fetches bibliographic references for a species."""
     try:
-        references_url = f"{GBIF_API_BASE}/species/{usage_key}/references"
-        references_response = http_get(references_url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
-        references_response.raise_for_status()
-        references_data = references_response.json().get("results", [])
+        references_data = _all_results(f"{GBIF_API_BASE}/species/{usage_key}/references")
 
         references = []
         for ref in references_data:
@@ -393,10 +392,7 @@ def get_species_references(usage_key: int) -> list:
 def get_type_specimens(usage_key: int) -> list:
     """Fetches type specimen information for a species."""
     try:
-        type_specimens_url = f"{GBIF_API_BASE}/species/{usage_key}/typeSpecimens"
-        type_specimens_response = http_get(type_specimens_url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
-        type_specimens_response.raise_for_status()
-        type_specimens_data = type_specimens_response.json().get("results", [])
+        type_specimens_data = _all_results(f"{GBIF_API_BASE}/species/{usage_key}/typeSpecimens")
 
         specimens = []
         for specimen in type_specimens_data:
@@ -419,10 +415,7 @@ def get_type_specimens(usage_key: int) -> list:
 def get_species_children(usage_key: int) -> list:
     """Fetches child taxa (subspecies, varieties, forms) for a species."""
     try:
-        children_url = f"{GBIF_API_BASE}/species/{usage_key}/children"
-        children_response = http_get(children_url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
-        children_response.raise_for_status()
-        children_data = children_response.json().get("results", [])
+        children_data = _all_results(f"{GBIF_API_BASE}/species/{usage_key}/children")
 
         children = []
         for child in children_data:
