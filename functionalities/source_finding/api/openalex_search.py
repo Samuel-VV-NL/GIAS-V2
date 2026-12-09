@@ -56,6 +56,9 @@ _SELECT_FIELDS = (
 # Fields for a single-work PDF lookup by DOI (openalex_pdf_urls).
 _PDF_LOOKUP_FIELDS = "best_oa_location,locations"
 
+# Fields for an uploaded paper's citation by DOI (openalex_citation).
+_CITATION_FIELDS = "title,publication_year,primary_location,authorships"
+
 
 # ============================================================================
 # CORE FUNCTION
@@ -229,6 +232,21 @@ def _pdf_urls(work: Dict[str, Any]) -> List[str]:
     return list(dict.fromkeys(loc["pdf_url"] for loc in locations if loc and loc.get("pdf_url")))
 
 
+def _work_by_doi(doi: str, select: str, timeout: int) -> Optional[Dict[str, Any]]:
+    """One OpenAlex work by DOI, only the `select` fields. None when the DOI is
+    unknown or the lookup fails."""
+    params: Dict[str, Any] = {"select": select}
+    if OPENALEX_EMAIL:
+        params["mailto"] = OPENALEX_EMAIL
+    try:
+        response = http_get(f"{_API_ENDPOINT}/doi:{doi}", params=params, timeout=timeout)
+        return response.json() if response.status_code == 200 else None
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).warning("OpenAlex lookup failed for %s: %s", doi, e)
+        return None
+
+
 def openalex_pdf_urls(doi: str, timeout: int = 15) -> List[str]:
     """Direct PDF links OpenAlex knows for a DOI, for the PDF fetcher (#121).
 
@@ -236,18 +254,24 @@ def openalex_pdf_urls(doi: str, timeout: int = 15) -> List[str]:
     results stored a direct link. Returns [] when the DOI is unknown or the
     lookup fails: the fetcher then tries the source's own links only.
     """
-    params: Dict[str, Any] = {"select": _PDF_LOOKUP_FIELDS}
-    if OPENALEX_EMAIL:
-        params["mailto"] = OPENALEX_EMAIL
-    try:
-        response = http_get(f"{_API_ENDPOINT}/doi:{doi}", params=params, timeout=timeout)
-        if response.status_code != 200:
-            return []
-        return _pdf_urls(response.json())
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).warning("OpenAlex PDF lookup failed for %s: %s", doi, e)
-        return []
+    work = _work_by_doi(doi, _PDF_LOOKUP_FIELDS, timeout)
+    return _pdf_urls(work) if work else []
+
+
+def openalex_citation(doi: str, timeout: int = 15) -> Dict[str, Any]:
+    """Title, authors, year and journal OpenAlex holds for a DOI (#105), with
+    the source's field names. Only fields it has; {} when the DOI is unknown."""
+    work = _work_by_doi(doi, _CITATION_FIELDS, timeout)
+    if not work:
+        return {}
+    citation = {
+        "title": clean_title(work.get("title") or ""),
+        "authors": [a["author"]["display_name"] for a in work.get("authorships") or []
+                    if (a.get("author") or {}).get("display_name")],
+        "publication_year": work.get("publication_year"),
+        "journal_name": ((work.get("primary_location") or {}).get("source") or {}).get("display_name"),
+    }
+    return {k: v for k, v in citation.items() if v}
 
 
 def _reconstruct_abstract(inv_index: Optional[Dict[str, List[int]]]) -> str:

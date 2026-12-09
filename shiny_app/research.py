@@ -215,6 +215,15 @@ def custom_topic_ui(state: dict, chat: dict | None, busy: bool):
     return ui.div(form, ui.div(*confirmed, class_="mt-2") if confirmed else ui.p("No custom topics yet.", class_="gias-muted small mt-2"))
 
 
+def _upload_name(source: dict):
+    """An upload's file name, small under its real title (#105), so the user can
+    still match it to their file. Nothing while the file name is the title."""
+    name = source.get("pdf_filename")
+    if not source.get("is_manual_upload") or not name or name == source.get("title"):
+        return None
+    return ui.div(name, class_="gias-upload-name")
+
+
 def source_row_ui(key: str, source: dict, active: bool, latest_round: str | None = None):
     title = source.get("title") or "Untitled source"
     badges = [_badge(*status_badge(source))]
@@ -226,6 +235,7 @@ def source_row_ui(key: str, source: dict, active: bool, latest_round: str | None
         badges.append(_badge("manual", "info"))
     return ui.tags.button(
         ui.div(title, class_="gias-source-title"),
+        _upload_name(source),
         ui.div(*badges, class_="d-flex flex-wrap gap-1"),
         type="button",
         class_="gias-source-row" + (" is-active" if active else ""),
@@ -629,6 +639,7 @@ def study_panel_ui(view: StudyView | None):
 
     body = [
         ui.h2(source.get("title") or "Untitled source", class_="gias-study-title"),
+        _upload_name(source),
         _meta_line(source),
         ui.p(*links) if links else None,
         _provenance(source, via),
