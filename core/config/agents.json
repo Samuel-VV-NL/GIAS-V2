@@ -29,7 +29,7 @@
     "tolerance_assigner": {
       "model": "mistral-medium-latest",
       "temperature": 0,
-      "description": "Gives each tolerance value code found in a kept paper passage its role (#143): metric from a closed list or none, life stage / acclimation / duration copied from the quote, setting. Never writes a number; code checks every answer. Medium: on 4 held-out papers (2026-12-09) small got 20 of 61 tolerance facts right (17 values skipped as none), medium 46 of 61, with half the false rows"
+      "description": "Marks every measured condition in a kept paper passage (#143): text, value and unit copied as written, what is measured, a role from vocab/tolerance.json or other with a note, life stage / acclimation / duration copied, setting. Never writes a number; code checks every mark. Medium: on 4 held-out papers (2026-12-09) small got 20 of 61 tolerance facts right, medium 46 of 61, with half the false rows"
     }
   }
 }

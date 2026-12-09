@@ -1,24 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The GIAS Authors
 
-"""AI gives each code-found tolerance value its role (#143).
+"""AI marks every measured condition in kept paper passages, with its role (#143).
 
-Code finds the values (`literature.tolerance_candidates`: a number and unit
-for temperature, salinity, oxygen, pH or desiccation). The AI only says what
-each value is: a metric from a closed list (lethal, survived, embryo_limit, ...)
-or none, plus the life stage, acclimation and duration copied from the quote,
-and the setting. It never writes a number. Answers are saved raw per paper
-(`tolerance_marks.json`), keyed by quote hash and by the value's span, and
-checked by code when the fact memory is built, like the passage tagger's marks.
+No code list decides which values exist: a list of notations breaks on the
+first one nobody wrote down (brackets, a value after a species name, "16,9 a
+28,5 °C"). So the AI marks every number that gives a condition (temperature,
+salinity, oxygen, nutrients, depth, time out of water, a dose, ...), copying
+from the quote the words that state it, the value and the unit as written, and
+saying what is measured and what the value is for the species (a role from the
+lists in vocab/tolerance.json, or "other" with a note). It never writes a number
+of its own. Marks are saved raw per paper (`tolerance_marks.json`), keyed by
+quote hash, and checked by code when the fact memory is built: the copied text
+must be in the quote and the value a number inside it; everything else only
+normalises.
 
-Runs after the passage tagger, on kept passages that have candidates and no
-answers yet. A failed call leaves those passages without tolerance rows.
+Runs after the passage tagger, on every kept passage whose marks are missing or
+were made by another prompt or model (`prompt_key`), so a better prompt reaches
+old passages too. A failed call leaves those passages for the next run.
 """
 
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 from haystack.dataclasses import ChatMessage
 
@@ -26,100 +31,126 @@ from core.registries.vocab import table
 from core.services.passage_tagger import BATCH, kept_quotes, parse_reply, quote_key
 from core.utils.json_io import write_json_atomic
 
-ANSWERS_FILE = "tolerance_marks.json"
+AGENT = "tolerance_assigner"
+MARKS_FILE = "tolerance_marks.json"
 TEXT_SLOTS = ("life_stage", "acclimation", "duration")
+FIELDS = ("text", "value", "unit", "variable", "role", "note", "setting", *TEXT_SLOTS)
 
 PROMPT = """You read quotes from scientific papers about the invasive aquatic species {species}.
-In each quote, code has numbered values that may be a limit of the conditions the species lives in.
-For EVERY value, answer:
-- metric: what the value is for {species}, one of:
-{metrics}
-  or "none" when it is no such limit (an acclimation or holding condition, another species' value, a water sample).
+
+Mark every number in a quote that gives a condition of the water, air, sediment or an experiment:
+temperature, salinity, oxygen, pH, nutrients (nitrate, ammonia, phosphate), calcium, conductivity,
+turbidity, depth, flow, time out of water, a chemical dose, or any other condition. Tables count too.
+Do not mark counts, body sizes, densities, percentages of animals, years, coordinates, sample sizes
+or statistics, unless the number is itself the condition.
+
+For each value give:
+- text: the few words that state the value, copied from the quote ("may be inhibited under 10 °C").
+- value: the number or range as written inside text ("10", "20–29", "16,9 a 28,5", "two").
+  One mark per number: "20 and 30 ppt" is two marks; a range ("between 5 and 15") is one mark.
+- unit: the unit as written in the quote ("°C", "ppt", "mg L-1", "°F"), or "" when the quote gives none.
+- variable: what is measured, in a few words ("water temperature", "salinity", "dissolved oxygen", "nitrate").
+- role: what the value is for {species}, one of:
+{roles}
+- note: when role is "other", what the value is, in a few words; else "".
 - life_stage: the life stage or size it applies to, copied from the quote ("juveniles", "40-120 mm"), or "".
 - acclimation: the acclimation condition, copied from the quote, or "".
 - duration: how long the exposure lasted, copied from the quote ("2-3 days"), or "".
 - setting: one of {settings}.
 
 Rules:
-- Copied text must be EXACTLY as in the quote, character for character. Never write a number of your own.
-- Answer every value, also when the metric is "none".
+- text, value, unit, life_stage, acclimation and duration are copied EXACTLY from the quote, character
+  for character. Never write a number of your own and never convert a unit.
+- A quote with nothing to mark gets no entries.
 
-Answer with only a JSON array: [{{"q": 1, "v": 1, "metric": "...", "life_stage": "...", "acclimation": "...", "duration": "...", "setting": "..."}}]
+Answer with only a JSON array: [{{"q": 1, "text": "...", "value": "...", "unit": "...", "variable": "...", "role": "...", "note": "", "life_stage": "", "acclimation": "", "duration": "", "setting": "..."}}]
 
 Quotes:
 {quotes}"""
 
 
-def load_answers(folder: Path) -> Dict[str, dict]:
-    """{quote_key: {"answers": [raw answers]}} saved for one paper folder."""
-    path = Path(folder) / ANSWERS_FILE
+def _prompt(species: str, quotes: str) -> str:
+    tol = table("tolerance")
+    roles = {**tol["metric"], **tol["role"]}
+    return PROMPT.format(
+        species=species, quotes=quotes,
+        roles="\n".join(f"  - {name}: {meaning}" for name, meaning in roles.items()),
+        settings=", ".join(f"{name} ({meaning})" for name, meaning in tol["setting"].items()))
+
+
+def prompt_key() -> str:
+    """Hash of the prompt, its role lists and the agent's model: marks made under another
+    key are asked again, so a better prompt or model is never stuck behind old answers."""
+    from core.fact_memory.ids import short_hash
+    from core.utils.generator_factory import get_agent_config
+    return short_hash(_prompt("{species}", "") + get_agent_config(AGENT)["model"])
+
+
+def load_marks(folder: Path) -> Dict[str, dict]:
+    """{quote_key: {"marks": [raw marks], "prompt": key}} saved for one paper folder."""
+    path = Path(folder) / MARKS_FILE
     if not path.is_file():
         return {}
     with open(path, encoding="utf-8") as f:
         return json.load(f).get("passages") or {}
 
 
-def assign_quotes(generator, species: str, quotes: List[str]) -> Dict[str, dict]:
-    """One call for the given quotes -> {quote_key: {"answers": [...]}}.
+def mark_quotes(generator, species: str, quotes: List[str]) -> Tuple[Dict[str, dict], List]:
+    """One call for the given quotes -> ({quote_key: {"marks": [...], "prompt": key}}, unplaced).
 
-    Each answer is tied to its value's span in the quote, not to the number the
-    model saw, so a later change to the candidate finder cannot shift answers
-    onto other values. Only the shape is kept here; the build checks the meaning.
+    Marks are kept raw (string fields only); the fact memory build checks them.
+    A mark that names no quote of this call cannot be checked against a passage:
+    it is returned in `unplaced`, so the caller keeps it on file with the reason.
     """
-    from core.fact_memory.literature import tolerance_candidates  # the fact memory imports this module
-    tol = table("tolerance")
-    candidates = [tolerance_candidates(q) for q in quotes]
-    listing = "\n".join(
-        f'{i}. """{q}"""\n' + "\n".join(f"   v{j}: {c['label']} ({c['variable']})" for j, c in enumerate(cands, 1))
-        for i, (q, cands) in enumerate(zip(quotes, candidates), 1))
-    prompt = PROMPT.format(
-        species=species, quotes=listing,
-        metrics="\n".join(f"  - {name}: {meaning}" for name, meaning in tol["metric"].items()),
-        settings=", ".join(f"{name} ({meaning})" for name, meaning in tol["setting"].items()))
-    reply = generator.run(messages=[ChatMessage.from_user(prompt)])["replies"][0].text
-    out = {quote_key(q): {"answers": []} for q in quotes}
-    for answer in parse_reply(reply):
-        if not isinstance(answer, dict):
+    listing = "\n".join(f'{i}. """{q}"""' for i, q in enumerate(quotes, 1))
+    reply = generator.run(messages=[ChatMessage.from_user(_prompt(species, listing))])["replies"][0].text
+    key = prompt_key()
+    out = {quote_key(q): {"marks": [], "prompt": key} for q in quotes}
+    unplaced = []
+    for mark in parse_reply(reply):
+        i = mark.get("q") if isinstance(mark, dict) else None
+        if not (isinstance(i, int) and 1 <= i <= len(quotes)):
+            unplaced.append({"mark": mark, "reason": "no quote with this number in the call"})
             continue
-        i, j = answer.get("q"), answer.get("v")
-        if not (isinstance(i, int) and 1 <= i <= len(quotes) and isinstance(j, int) and 1 <= j <= len(candidates[i - 1])):
-            continue
-        value = candidates[i - 1][j - 1]
-        out[quote_key(quotes[i - 1])]["answers"].append(
-            {"span": value["span"], "text": value["label"],
-             **{k: answer[k] if isinstance(answer.get(k), str) else None for k in ("metric", "setting", *TEXT_SLOTS)}})
-    return out
+        out[quote_key(quotes[i - 1])]["marks"].append(
+            {k: mark[k] if isinstance(mark.get(k), str) else None for k in FIELDS})
+    return out, unplaced
 
 
-def assign_new_passages(species_dir: Path, species: str, generator=None) -> int:
-    """Assign the tolerance values of every paper of one species that has no answers yet.
+def mark_new_passages(species_dir: Path, species: str, generator=None) -> int:
+    """Mark the kept passages of every paper of one species that have no marks under the
+    current prompt key yet.
 
     `species_dir` is `extracted_data/<uid>`. Never raises: the extraction must
     not fail on this. Returns how many passages were sent.
     """
-    from core.fact_memory.literature import tolerance_candidates
     species_dir = Path(species_dir)
     if not species_dir.is_dir():
         return 0
     n = 0
     for folder in sorted(p for p in species_dir.iterdir() if p.is_dir()):
         try:
-            known = load_answers(folder)
-            todo = [q for q in kept_quotes(folder) if quote_key(q) not in known and tolerance_candidates(q)]
+            known, key = load_marks(folder), prompt_key()
+            todo = [q for q in kept_quotes(folder) if (known.get(quote_key(q)) or {}).get("prompt") != key]
             if not todo:
                 continue
             if generator is None:
                 from core.utils.generator_factory import create_generator
-                generator = create_generator("tolerance_assigner")
+                generator = create_generator(AGENT)
+            unplaced = []
             for start in range(0, len(todo), BATCH):
-                known.update(assign_quotes(generator, species, todo[start:start + BATCH]))
+                marks, lost = mark_quotes(generator, species, todo[start:start + BATCH])
+                known.update(marks)
+                unplaced += lost
                 n += len(todo[start:start + BATCH])
-                # Saved per batch: a later failed batch keeps the earlier answers.
-                write_json_atomic(folder / ANSWERS_FILE, {
-                    "_about": "Raw AI roles for the tolerance values code found in kept passages (#143), "
-                              "keyed by quote hash; checked by code when the fact memory is built.",
-                    "assigned_at": datetime.now().isoformat(timespec="seconds"),
-                    "passages": known})
-        except Exception as exc:  # an extra: a failure leaves the passage without tolerance rows
-            print(f"  [tolerance_assigner] {folder.name} skipped: {type(exc).__name__}: {exc}")
+                # Saved per batch: a later failed batch keeps the earlier marks.
+                write_json_atomic(folder / MARKS_FILE, {
+                    "_about": "Raw AI marks of the measured conditions in kept passages (#143), keyed by "
+                              "quote hash; checked by code when the fact memory is built.",
+                    "marked_at": datetime.now().isoformat(timespec="seconds"),
+                    "passages": known, "unplaced": unplaced})
+            if unplaced:
+                print(f"  [tolerance_marker] {folder.name}: {len(unplaced)} marks named no quote (kept on file)")
+        except Exception as exc:  # an extra: a failure leaves the passages for the next run
+            print(f"  [tolerance_marker] {folder.name} skipped: {type(exc).__name__}: {exc}")
     return n

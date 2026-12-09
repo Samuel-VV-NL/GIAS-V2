@@ -1,53 +1,93 @@
 {
-  "_about": "Tolerance values in paper passages (#143): which measured values can be a limit of the conditions a species lives in, and the closed lists the assigner answers from. Written once for all species. A value is a candidate when its unit names the variable (by_dimension, from units.json), or when its unit is ambiguous and a keyword for the variable is in the same sentence (by_keyword).",
+  "_about": "Tolerance values in paper passages (#143). The AI marks every measured condition openly (value, unit and what is measured, as written); these tables only normalise its answers and never decide what gets in. A variable or unit that matches nothing stays on the row as unmapped, with the AI's words in `quantity` and the unit in `unit_as_written`; a role outside the lists becomes `other` with the AI's words as `note`. Written once for all species.",
   "by_dimension": {
     "temperature": "temperature",
     "salinity": "salinity",
     "acidity": "pH"
   },
-  "by_keyword": {
-    "oxygen": {
-      "units": [
-        "mg/L"
-      ],
-      "keywords": [
-        "oxygen",
-        "hypoxia",
-        "hypoxic",
-        "anoxia",
-        "anoxic"
-      ]
-    },
+  "variable": {
+    "desiccation": [
+      "desiccation",
+      "drought",
+      "air exposure",
+      "exposed to air",
+      "out of water",
+      "emersion",
+      "emersed"
+    ],
+    "temperature": [
+      "temperature",
+      "thermal"
+    ],
+    "salinity": [
+      "salinity",
+      "saline",
+      "salt",
+      "NaCl",
+      "brackish",
+      "seawater",
+      "sea water"
+    ],
+    "oxygen": [
+      "oxygen",
+      "O2",
+      "hypoxia",
+      "hypoxic",
+      "anoxia",
+      "anoxic"
+    ],
+    "pH": [
+      "pH",
+      "acidity"
+    ],
+    "nitrate": [
+      "nitrate"
+    ],
+    "nitrite": [
+      "nitrite"
+    ],
+    "ammonia": [
+      "ammonia",
+      "ammonium"
+    ],
+    "nitrogen": [
+      "nitrogen"
+    ],
+    "phosphorus": [
+      "phosphorus",
+      "phosphate"
+    ],
+    "calcium": [
+      "calcium"
+    ],
+    "conductivity": [
+      "conductivity"
+    ],
+    "turbidity": [
+      "turbidity",
+      "Secchi"
+    ],
+    "chlorophyll": [
+      "chlorophyll"
+    ],
+    "depth": [
+      "depth"
+    ],
+    "flow": [
+      "flow",
+      "current velocity",
+      "current speed",
+      "discharge"
+    ]
+  },
+  "default_unit": {
     "salinity": {
-      "units": [
-        "g/L"
-      ],
-      "keywords": [
-        "salinity",
-        "saline",
-        "salt",
-        "NaCl",
-        "brackish",
-        "seawater",
-        "sea water"
-      ]
+      "unit": "‰",
+      "dimension": "salinity"
     },
-    "desiccation": {
-      "units": [
-        "h",
-        "days",
-        "weeks",
-        "months"
-      ],
-      "keywords": [
-        "desiccation",
-        "drought",
-        "air exposure",
-        "exposed to air",
-        "out of water",
-        "emersion",
-        "emersed"
-      ]
+    "pH": {
+      "unit": "pH",
+      "dimension": "acidity"
     }
   },
   "metric": {
@@ -61,6 +101,11 @@
     "CTmin": "critical thermal minimum",
     "embryo_limit": "limit for egg or embryo development",
     "field_observed": "measured where the species was found in the wild"
+  },
+  "role": {
+    "context": "a condition of the study that is no limit for the species: acclimation, holding, a water sample, a method step",
+    "other_species": "a value for another species",
+    "other": "anything else; say what in note"
   },
   "metric_variables": {
     "CTmax": [
