@@ -13,7 +13,7 @@ from typing import Dict, Any, Optional
 
 from core.utils.config_loader import get_secret
 from core.utils.http_client import http_get
-from functionalities.source_finding.api._common import clean_title, extract_domain
+from functionalities.source_finding.api._common import clean_title, extract_domain, split_names
 
 # ============================================================================
 # API CONFIGURATION
@@ -244,13 +244,15 @@ def _build_ss_query(raw_query: str) -> str:
 
     The word OR is NOT a valid operator on this endpoint — only | works.
     Literal "OR" tokens in the raw query are stripped before processing.
+    A leading names group '("A" OR "B")' (#177) becomes +("A" | "B"): either name.
     """
+    names, raw_query = split_names(raw_query)
     quoted_parts = re.findall(r'"[^"]*"', raw_query)
     remaining = re.sub(r'"[^"]*"', '', raw_query).strip()
     # Strip literal "OR" artefacts left over from old-style synonym notation
     keywords = [k for k in remaining.split() if k.upper() != 'OR']
 
-    parts = []
+    parts = [f"+({' | '.join(names)})"] if names else []
     for qp in quoted_parts:          # ALL quoted phrases → mandatory
         parts.append(f'+{qp}')
     if len(keywords) > 1:

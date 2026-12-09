@@ -17,6 +17,7 @@ from functionalities.source_finding.api.semantic_scholar_search import semantic_
 from functionalities.source_finding.api.europe_pmc_search import europe_pmc_search_json
 from functionalities.source_finding.api.openalex_search import openalex_search_json
 from functionalities.source_finding.api.doaj_search import doaj_search_json
+from functionalities.source_finding.api._common import names_query, species_label
 from functionalities.source_finding.agents.relevance_filter import score_relevance
 from core.registries.topic_registry import StandardTopicRegistry
 
@@ -69,6 +70,7 @@ def fetch_next_batch(
     research_state: Optional[Dict[str, Any]] = None,
     batch_size: int = 5,
     per_api_limit: int = 2,
+    synonyms: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Fetch the next batch of sources for a topic using cursor-based API pagination.
@@ -86,6 +88,7 @@ def fetch_next_batch(
         per_api_limit:    How many results to request from each individual paginating API
                           per loop iteration (SS / EPMC / OpenAlex / DOAJ). GS and Tavily
                           are single-shot (exhausted after initial run) and are never re-queried.
+        synonyms:         Synonyms in use, searched in the same query as the species (#177).
 
     Returns:
         {
@@ -95,6 +98,7 @@ def fetch_next_batch(
     """
     filters = search_filters or {}
     existing = existing_sources or {}
+    names = [species_name, *(synonyms or [])]
 
     # Resolve pagination state store
     if research_state is None:
@@ -134,7 +138,7 @@ def fetch_next_batch(
             break
 
         search_term = search_terms[term_index]
-        full_query = f'"{species_name}" {search_term}'
+        full_query = names_query(names, search_term)
 
         if _all_apis_exhausted(cursor_state):
             # Advance to next search term and reset cursors
@@ -267,7 +271,7 @@ def fetch_next_batch(
         # consistently with the initial pipeline run. One scoring call for all
         # APIs, so every paper is scored in the same concurrent batch (#54).
         batch = score_relevance(apply_filters(ss_batch + pmc_batch + oa_batch + doaj_batch, filters),
-                                species_name, topic)
+                                species_label(names), topic)
 
         for r in batch:
             _maybe_add(r, existing, new_sources)

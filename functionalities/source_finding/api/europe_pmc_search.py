@@ -10,7 +10,7 @@ Supports optional year range and open-access filtering via query parameters.
 """
 
 from core.utils.http_client import http_get
-from functionalities.source_finding.api._common import clean_title, extract_domain
+from functionalities.source_finding.api._common import clean_title, extract_domain, split_names
 import re
 import requests
 from typing import Dict, Any, Optional
@@ -217,8 +217,9 @@ def _build_epmc_query(
 
     Literal "OR" tokens in the raw query are stripped (artefacts from old-style
     synonym notation like '"phrase1" OR "phrase2"').
+    A leading names group '("A" OR "B")' (#177): any of the names in title or abstract.
     """
-    import re
+    names, raw_query = split_names(raw_query)
     # Extract all quoted phrases and remaining bare words
     quoted_parts = re.findall(r'"[^"]*"', raw_query)
     remaining = re.sub(r'"[^"]*"', '', raw_query).strip()
@@ -226,7 +227,10 @@ def _build_epmc_query(
     keywords = [k for k in remaining.split() if k.upper() != 'OR']
 
     parts = []
-    if quoted_parts:
+    if names:
+        parts.append("(" + " OR ".join(f"TITLE:{n} OR ABSTRACT:{n}" for n in names) + ")")
+        parts.extend(quoted_parts)  # all are topic phrases: required in full text
+    elif quoted_parts:
         species = quoted_parts[0]  # e.g. "Oncorhynchus gorbuscha"
         parts.append(f'(TITLE:{species} OR ABSTRACT:{species})')
         # Additional quoted phrases → required in full text (AND'd, not field-scoped)
