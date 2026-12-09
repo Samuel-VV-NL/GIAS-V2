@@ -100,10 +100,11 @@
     "CTmax": "critical thermal maximum",
     "CTmin": "critical thermal minimum",
     "embryo_limit": "limit for egg or embryo development",
-    "field_observed": "measured where the species was found in the wild"
+    "field_observed": "measured where and when the species was found in the wild"
   },
   "role": {
     "context": "a condition of the study that is no limit for the species: acclimation, holding, a water sample, a method step",
+    "area_condition": "a condition of a sea, lake, river, canal or region in general, not measured where or when the species was found",
     "other_species": "a value for another species",
     "other": "anything else; say what in note"
   },
