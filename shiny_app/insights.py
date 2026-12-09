@@ -26,6 +26,7 @@ from shiny import ui
 from core import figures
 from core.fact_memory import load_memory
 from core.fact_memory import views
+from core.fact_memory.evidence_package import provenance_graph_html
 from core.utils.session_context import get_session_cache_base
 from shiny_app import shell
 from shiny_app.research_service import topic_label
@@ -35,8 +36,9 @@ _STATUS_TEXT = {"data": "data", "no_data": "no data", "error": "error", "not log
 _LEVEL_CLASS = {"HIGH": "is-high", "MEDIUM": "is-medium", "LOW": "is-low"}
 
 
-def load(universal_id: str) -> dict:
-    """All overviews for one species (worker thread, inside the workspace)."""
+def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
+    """All overviews for one species (worker thread, inside the workspace).
+    `report_topics`: the sections of the last report built for it, if any."""
     memory = load_memory(get_session_cache_base(create=False), universal_id)
     data = {
         "numbers": views.key_numbers(memory),
@@ -47,6 +49,8 @@ def load(universal_id: str) -> dict:
         "impacts": views.impacts(memory),
         "pathways": views.pathways(memory),
         "provenance": views.provenance(memory),
+        # The same graph as the evidence package's provenance.html (#104).
+        "graph": provenance_graph_html(memory, report_topics=report_topics),
     }
     # Charts from the same rows (#142); each keeps its table as fallback and for reading.
     data["figures"] = {
@@ -256,6 +260,13 @@ def insights_ui(data: dict):
             ui.card(ui.card_header("Impact by sector (EASIN)"), figure_ui(fig["impacts"], impacts_ui(data["impacts"]))),
             col_widths={"sm": 12, "lg": 6}, class_="mt-3",
         ),
+        ui.card(ui.card_header(shell.with_help(
+                    "How the report connects",
+                    "The report sits in the middle. Each topic it covers points into it, and every paper and "
+                    "database points into the topics it feeds. Point at a dot to light up its path; drag dots; "
+                    "Ctrl+scroll or pinch to zoom. The evidence package holds the same graph, with links to "
+                    "every highlighted passage.")),
+                ui.HTML(data["graph"]), full_screen=True, class_="mt-3 gias-graph-card"),
         ui.card(ui.card_header("Which sources each section rests on"), provenance_ui(data["provenance"]),
                 full_screen=True, class_="mt-3"),
     )

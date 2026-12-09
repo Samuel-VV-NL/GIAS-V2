@@ -1558,7 +1558,9 @@ def server(input, output, session):
         req(universal_id)
         kb_revision()  # a merge adds paper facts
         ws = workspace_id()
-        return await asyncio.to_thread(run_in_workspace, ws, insights.load, universal_id)
+        report = last_report()  # the graph greys out topics the last report left out
+        return await asyncio.to_thread(run_in_workspace, ws, insights.load, universal_id,
+                                       report["categories_included"] if report else None)
 
     @render.ui
     async def kb_insights():
