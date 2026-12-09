@@ -1,23 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The GIAS Authors
 
-"""Evidence package (#57): one zip with every fact, its source and the passage.
+"""Evidence package (#57, #104): one zip with the report, every fact, its source
+and the passage. Built with every report.
 
-Layout (links work after unzipping; open index.html):
+Layout: one folder named after the zip, so unzipping never spills files (links
+work after unzipping; open START_HERE.html):
 
-    README.txt            what is inside, licence policy, how to open it
-    index.html            sources and facts, each fact linking to its highlight
-    evidence.sqlite       the same, as one linked database (#95): sources,
-                          raw_replies, facts, observations, observation_facts
-    facts.csv / .jsonl    evidence layer of the fact memory (#53)
-    observations.csv / .jsonl
-    sources.json, build_log.json, run_log.jsonl (when the search logged one);
-                          a source's "file" is its path inside the package
-    raw/<DB>/<name>.json  the API replies as received, with their timestamps
-    sources/<id>.html     a paper with every extracted passage highlighted
-    sources/<id>.md       the same as markdown, highlights as Obsidian ^block ids
-    pdfs/                 user uploads only (see licence policy)
-    report.pdf            when a report was built
+    START_HERE.html       what this is, how to read it, section x source table,
+                          sources and facts, each fact linking to its source
+    report.pdf            the report the package was built with
+    README.txt            two lines: unzip, open START_HERE.html
+    sources/papers/<title>.html  a paper with every extracted passage highlighted
+    sources/papers/<title>.md    the same as markdown, highlights as Obsidian ^block ids
+    sources/databases/<DB>/<name>.json  the API replies as received, with timestamps
+    sources/uploads/      user-uploaded PDFs only (see licence policy)
+    data/                 the machine-readable layer, with its own README.txt:
+        facts.csv / .jsonl, observations.csv / .jsonl (fact memory, #53),
+        evidence.sqlite (the same as one linked database, #95), sources.json
+        (a source's "file" is its path from the package folder), build_log.json,
+        run_log.jsonl (when the search logged one)
 
 Highlights are placed by code from the character offsets stored in the fact
 memory, never by searching the text again. Overlapping passages are split into
@@ -44,13 +46,30 @@ from typing import Dict, List, Optional
 
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.store import load_memory, paper_markdown
-from core.fact_memory.views import key_numbers, source_labels
+from core.fact_memory.views import key_numbers, provenance, source_labels
+from core.registries.topic_registry import StandardTopicRegistry
 
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+
+_PAPERS, _DATABASES, _UPLOADS, _DATA = "sources/papers", "sources/databases", "sources/uploads", "data"
 
 
 def _slug(source_id: str) -> str:
     return _SAFE.sub("_", source_id).strip("._")[:80] or "source"
+
+
+def _unique(name: str, used: set) -> str:
+    """`name`, or name_2, name_3… when two papers share a title."""
+    candidate, n = name, 2
+    while candidate in used:
+        candidate, n = f"{name}_{n}", n + 1
+    used.add(candidate)
+    return candidate
+
+
+def _topic_label(key: str) -> str:
+    topic = StandardTopicRegistry.get_topic(key)
+    return topic.display_name if topic else key.replace("_", " ").title()
 
 
 def _value_text(value) -> str:
@@ -103,7 +122,9 @@ _PAGE_CSS = """body{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem
 pre{white-space:pre-wrap;font-family:inherit;line-height:1.5}mark{background:#CFEAF0}
 mark.removed{background:#F6DEDB}table{border-collapse:collapse;width:100%;font-size:.85rem}
 td,th{border:1px solid #DBE6EA;padding:.3rem .4rem;vertical-align:top;text-align:left}
-.muted{color:#6A828F}"""
+.muted{color:#6A828F}.wide{overflow-x:auto}.num{text-align:right}
+.report{display:inline-block;margin:.5rem 0 1rem;padding:.5rem 1rem;border-radius:6px;background:#102A38;color:#fff;
+text-decoration:none}"""
 
 
 def _page(title: str, body: str) -> str:
@@ -154,7 +175,54 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
     return _page(src.get("label") or src["source_id"], body), "\n".join(md_lines)
 
 
-def _index(memory: dict, links: Dict[str, str], has_report: bool) -> str:
+def _provenance_table(memory: dict) -> str:
+    """The section x source table (#59) as plain HTML. The Shiny page draws the
+    same view (insights.provenance_ui); core cannot import Shiny code."""
+    p = provenance(memory)
+    if not p["rows"]:
+        return "<p class='muted'>No facts in any section yet.</p>"
+    sources = [s for s in p["sources"] if s["facts"]]
+    head = "".join(f"<th>{html.escape(s['label'])}</th>" for s in sources)
+    rows = "".join(
+        f"<tr><th>{html.escape(_topic_label(r['topic']))}</th>"
+        + "".join(f"<td class='num'>{r['counts'].get(s['source_id'], '')}</td>" for s in sources)
+        + f"<td class='num'><strong>{r['total']}</strong></td></tr>"
+        for r in p["rows"])
+    note = (f"<p class='muted'>Sections resting on one source: "
+            f"{html.escape(', '.join(_topic_label(t) for t in p['single_source_sections']))}.</p>"
+            if p["single_source_sections"] else "")
+    return (f"<div class='wide'><table><tr><th>Section</th>{head}<th>Total</th></tr>{rows}</table></div>{note}")
+
+
+_HOW_TO_READ = """<h2>How to read this package</h2>
+<ul>
+<li><strong>A fact</strong> is one database record or one passage from a paper. Its id (F-…) links to where it
+came from: the passage highlighted in the paper, or the database reply exactly as GIAS received it.</li>
+<li><strong>Status.</strong> <em>kept</em>: passed GIAS's checks. A kept paper passage reaches the knowledge base
+and the report only if the user merged that paper and left the passage ticked (column <code>in_knowledge_base</code>
+in data/facts.csv). <em>removed</em>: a paper passage the verifier rejected. <em>dropped</em>: a database record
+that is empty, a duplicate or a code default. Removed and dropped facts are listed so nothing is hidden.</li>
+<li><strong>Highlights.</strong> Blue marks a kept passage, red a removed one. Code places them from stored
+character positions; it never searches the text again.</li>
+<li><strong>Licences.</strong> GIAS does not yet know the licence of a paper, so {licence}</li>
+</ul>
+<table>{folders}</table>"""
+
+# (path in the package, what it holds): the folder guide lists those present.
+_FOLDER_GUIDE = [
+    ("report.pdf", '<a href="report.pdf">report.pdf</a>', "the report this package was built with"),
+    (_PAPERS, f"{_PAPERS}/", "each paper, its extracted passages highlighted (.html), and as markdown (.md)"),
+    (_DATABASES, f"{_DATABASES}/", "the database replies as received, with their timestamps"),
+    (_UPLOADS, f"{_UPLOADS}/", "the PDFs the user uploaded"),
+    (_DATA, f"{_DATA}/", "the same facts for software: CSV, JSON lines and one SQLite database (see data/README.txt)"),
+]
+
+
+def _start_here(memory: dict, links: Dict[str, str], files: set, full_text: bool) -> str:
+    """`files`: every path already in the package, from the package folder."""
+    has_report = "report.pdf" in files
+    folders = "".join(f"<tr><td>{label}</td><td>{what}</td></tr>" for path, label, what in _FOLDER_GUIDE
+                      if any(f == path or f.startswith(path + "/") for f in files))
     numbers = key_numbers(memory)
     species = memory["build_log"].get("species_name") or memory["build_log"]["universal_id"]
     labels = source_labels(memory)
@@ -174,24 +242,37 @@ def _index(memory: dict, links: Dict[str, str], has_report: bool) -> str:
         f"<li><a href='{html.escape(links.get(s['source_id'], ''))}'>{html.escape(labels[s['source_id']])}</a>"
         f" <span class='muted'>{html.escape(s['source_id'])} · {s.get('n_facts', 0)} facts</span></li>"
         for s in memory["sources"])
+    report = ('<a class="report" href="report.pdf">Open the report (PDF)</a>' if has_report
+              else "<p class='muted'>No report in this package.</p>")
+    licence = ("this package holds the full text of every paper, by the user's choice, for their own use."
+               if full_text else "the full text is included only for papers the user uploaded; for the others "
+               "the package holds the citation, DOI, page and the extracted passages.")
     body = (f"<h1>Evidence package · <em>{html.escape(species)}</em></h1>"
-            f"<p>{numbers['facts']} facts ({numbers['database_facts']} from databases, "
-            f"{numbers['paper_facts']} from papers); {numbers['passages_removed']} paper passages removed by "
-            f"the verifier and {numbers['not_facts']} database records that are metadata or empty are listed "
-            f"too, marked. {'<a href=\"report.pdf\">Report (PDF)</a>' if has_report else ''}</p>"
+            f"<p class='muted'>Built by GIAS on {html.escape(memory['build_log'].get('built_at', '')[:10])}. "
+            f"Every fact behind the report, with the source it came from.</p>{report}"
+            f"<p>{numbers['facts']} facts: {numbers['database_facts']} from {numbers['databases']} databases and "
+            f"{numbers['paper_facts']} from {numbers['papers']} papers. Also listed, marked: "
+            f"{numbers['passages_removed']} paper passages removed by the verifier and {numbers['not_facts']} "
+            f"database records that are metadata or empty.</p>"
+            + _HOW_TO_READ.format(licence=licence, folders=folders)
+            + f"<h2>Which sources each report section rests on</h2>{_provenance_table(memory)}"
             f"<h2>Sources</h2><ul>{sources}</ul><h2>Facts</h2>"
-            f"<table><tr><th>Fact</th><th>Type</th><th>Source</th><th>Topic</th><th>Status</th><th>Value</th></tr>"
-            f"{''.join(rows)}</table>")
+            f"<div class='wide'><table><tr><th>Fact</th><th>Type</th><th>Source</th><th>Topic</th><th>Status</th>"
+            f"<th>Value</th></tr>{''.join(rows)}</table></div>")
     return _page(f"Evidence package · {species}", body)
 
 
-_README = """GIAS evidence package
-=====================
+_README = """GIAS evidence package: {species}
 
-Unzip first: links only work between unzipped files. Then open index.html.
+Unzip first (links only work between unzipped files), then open START_HERE.html.
+"""
 
-- index.html: sources and facts. Every fact links to its source: a paper's
-  highlighted passage (sources/*.html) or the database reply it came from (raw/).
+_DATA_README = """GIAS evidence package: the data layer
+=====================================
+
+The same facts as START_HERE.html, for software. Paths in sources.json
+("file") are relative to the package folder, one level up.
+
 - facts.csv / facts.jsonl: one row per database record or paper passage, kept,
   removed by the verifier, or dropped (empty, duplicate, code default).
 - observations.csv / .jsonl: typed rows (occurrence, introduction_event,
@@ -204,14 +285,9 @@ Unzip first: links only work between unzipped files. Then open index.html.
     JOIN observation_facts l USING (obs_id) JOIN facts f USING (fact_id)
     JOIN sources s ON s.source_id = f.source_id
     WHERE o.kind = 'introduction_event';
-- sources/*.md: the same as markdown; highlights carry ^fact-id block ids
-  for Obsidian.
-
-Highlights are placed by code from stored character positions.
-
-Licences: GIAS does not yet know the licence of a paper. The full text is
-included only for papers the user uploaded{full_text_note}; for the others
-the package holds the citation, DOI, page and the extracted passages.
+- sources.json: every source with its citation and its file in the package.
+- build_log.json: when and from which inputs the fact memory was built.
+- run_log.jsonl: per database and name searched, data found / no data / error.
 """
 
 
@@ -292,53 +368,64 @@ def _sqlite_bytes(memory: dict, sources: List[dict], raw_bodies: Dict[str, tuple
 
 def build_package(workspace: Path, universal_id: str, out_path: Path,
                   report_pdf: Optional[Path] = None, full_text: bool = False) -> Path:
-    """Write the evidence package zip to out_path and return it."""
+    """Write the evidence package zip to out_path and return it. Everything sits
+    in one folder named after the zip (out_path.stem)."""
     workspace = Path(workspace)
     memory = load_memory(workspace, universal_id)
     markdown = paper_markdown(workspace)
-    links: Dict[str, str] = {}
+    links: Dict[str, str] = {}  # source_id -> its file, relative to the package folder
     raw_bodies: Dict[str, tuple] = {}
+    used: set = set()
+    root = out_path.stem
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique temp file: two tabs building the same package never write one file.
     fd, tmp = tempfile.mkstemp(dir=out_path.parent, prefix=f".{out_path.name}.", suffix=".tmp")
     os.close(fd)
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        def put(path: str, data) -> None:
+            z.writestr(f"{root}/{path}", data)
+
         raw_dir = workspace / "raw_api_data" / universal_id
         for src in memory["sources"]:
             if src["source_type"] == "database":
                 rel = src["file"].split(f"{universal_id}/", 1)[1]
-                links[src["source_id"]] = f"raw/{rel}"
+                links[src["source_id"]] = f"{_DATABASES}/{rel}"
                 if (raw_dir / rel).is_file():
-                    z.write(raw_dir / rel, f"raw/{rel}")
-                    raw_bodies[src["source_id"]] = (f"raw/{rel}", (raw_dir / rel).read_text(encoding="utf-8"))
+                    z.write(raw_dir / rel, f"{root}/{_DATABASES}/{rel}")
+                    raw_bodies[src["source_id"]] = (f"{_DATABASES}/{rel}",
+                                                    (raw_dir / rel).read_text(encoding="utf-8"))
                 continue
-            slug = _slug(src["source_id"])
+            # Named after the paper's title (#105 gives uploads their real one).
+            name = _unique(_slug(src.get("label") or src["source_id"]), used)
             passages = [e for e in memory["evidence"] if e["source_id"] == src["source_id"]]
             page_html, page_md = _paper_files(src, passages, markdown.get(src["local_id"]), full_text)
-            z.writestr(f"sources/{slug}.html", page_html)
-            z.writestr(f"sources/{slug}.md", page_md)
-            links[src["source_id"]] = f"sources/{slug}.html"
+            put(f"{_PAPERS}/{name}.html", page_html)
+            put(f"{_PAPERS}/{name}.md", page_md)
+            links[src["source_id"]] = f"{_PAPERS}/{name}.html"
             pdf = workspace / "research_pdfs" / f"{src['local_id']}.pdf"
             if src.get("user_upload") and pdf.is_file():
-                z.write(pdf, f"pdfs/{_slug(src.get('upload_name') or src['local_id'])}")
-        z.writestr("index.html", _index(memory, links, bool(report_pdf)))
-        z.writestr("facts.jsonl", "".join(json.dumps(e, ensure_ascii=False, default=str) + "\n"
-                                          for e in memory["evidence"]))
-        z.writestr("facts.csv", _csv(memory["evidence"], _FACT_COLUMNS))
-        z.writestr("observations.jsonl", "".join(json.dumps(o, ensure_ascii=False) + "\n"
-                                                 for o in memory["observations"]))
-        z.writestr("observations.csv", _csv(memory["observations"], _OBS_COLUMNS))
+                z.write(pdf, f"{root}/{_UPLOADS}/{_slug(src.get('upload_name') or src['local_id'])}")
+        if report_pdf and Path(report_pdf).is_file():
+            z.write(report_pdf, f"{root}/report.pdf")
+        species = memory["build_log"].get("species_name") or universal_id
+        put("README.txt", _README.format(species=species))
+        put(f"{_DATA}/README.txt", _DATA_README)
+        put(f"{_DATA}/facts.jsonl", "".join(json.dumps(e, ensure_ascii=False, default=str) + "\n"
+                                           for e in memory["evidence"]))
+        put(f"{_DATA}/facts.csv", _csv(memory["evidence"], _FACT_COLUMNS))
+        put(f"{_DATA}/observations.jsonl", "".join(json.dumps(o, ensure_ascii=False) + "\n"
+                                                  for o in memory["observations"]))
+        put(f"{_DATA}/observations.csv", _csv(memory["observations"], _OBS_COLUMNS))
         # In the package a source's file is where it sits in the zip, not in the workspace.
         sources = [{**s, "file": links.get(s["source_id"])} for s in memory["sources"]]
-        z.writestr("sources.json", json.dumps(sources, indent=2, ensure_ascii=False))
-        z.writestr("evidence.sqlite", _sqlite_bytes(memory, sources, raw_bodies))
-        z.writestr("build_log.json", json.dumps(memory["build_log"], indent=2, ensure_ascii=False))
+        put(f"{_DATA}/sources.json", json.dumps(sources, indent=2, ensure_ascii=False))
+        put(f"{_DATA}/evidence.sqlite", _sqlite_bytes(memory, sources, raw_bodies))
+        put(f"{_DATA}/build_log.json", json.dumps(memory["build_log"], indent=2, ensure_ascii=False))
         if memory["runlog"]:
-            z.writestr("run_log.jsonl", "".join(json.dumps(r) + "\n" for r in memory["runlog"]))
-        if report_pdf and Path(report_pdf).is_file():
-            z.write(report_pdf, "report.pdf")
-        z.writestr("README.txt", _README.format(
-            full_text_note=" (this package: full text of every paper, by the user's choice)" if full_text else ""))
+            put(f"{_DATA}/run_log.jsonl", "".join(json.dumps(r) + "\n" for r in memory["runlog"]))
+        # Last, so its folder guide lists only what the package holds.
+        files = {n.removeprefix(f"{root}/") for n in z.namelist()}
+        put("START_HERE.html", _start_here(memory, links, files, full_text))
     os.chmod(tmp, 0o644)
     os.replace(tmp, out_path)
     return out_path

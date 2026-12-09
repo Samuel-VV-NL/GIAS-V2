@@ -25,6 +25,7 @@ import itertools
 import logging
 import re
 import socket
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from urllib.parse import parse_qs, quote
@@ -185,21 +186,29 @@ def _reports_dir() -> Path:
     return get_session_cache_subdirectory("shiny_reports")
 
 
-def _build_evidence_package(universal_id: str, report_filename: str | None, full_text: bool) -> str:
-    """Evidence package zip (#57) in the workspace's report folder; returns its file name."""
-    name = f"{_UNSAFE_NAME_CHARS.sub('_', universal_id)}_evidence.zip"
-    report = _reports_dir() / report_filename if report_filename else None
-    build_package(get_session_cache_base(create=False), universal_id, _reports_dir() / name, report, full_text)
-    return name
+def _build_evidence_package(species_name: str, universal_id: str, report_filename: str, full_text: bool) -> str | None:
+    """Evidence package zip (#57, #104) next to the report, with the report inside;
+    returns its file name. None if it fails: the report is still kept."""
+    stem = _UNSAFE_NAME_CHARS.sub("_", f"{species_name}_GIAS_{datetime.now():%Y-%m-%d_%H%M}").strip("._")
+    try:
+        build_package(get_session_cache_base(create=False), universal_id, _reports_dir() / f"{stem}.zip",
+                      _reports_dir() / report_filename, full_text)
+    except Exception:
+        logger.exception("Evidence package failed")
+        return None
+    return f"{stem}.zip"
 
 
-def _build_report(species_name: str, universal_id: str, categories: list[str], reference_style: str, update) -> dict:
-    """Report job: the report pipeline, PDF saved in the workspace.
+def _build_report(species_name: str, universal_id: str, categories: list[str], reference_style: str,
+                  full_text: bool, update) -> dict:
+    """Report job: the report pipeline, PDF saved in the workspace, then the
+    evidence package built with it (#104).
 
     The PDF and its build inputs go into workspace state, so a refresh, a second
     tab or a restart still finds the last report (#94).
     The pipeline reports progress only at 2 % and 85 %, so a cancel lands just
-    before the PDF render, after the AI narrative calls."""
+    before the PDF render, after the AI narrative calls. No progress call after
+    the render: it is the cancel point, and a late cancel must not lose the PDF."""
     from functionalities.report_generation.pipeline import run_report_generation_pipeline
 
     update(fraction=0.0, message="Starting…")
@@ -217,6 +226,8 @@ def _build_report(species_name: str, universal_id: str, categories: list[str], r
     (_reports_dir() / filename).write_bytes(result["pdf_bytes"])
     report = {
         "filename": filename,
+        "package": _build_evidence_package(species_name, universal_id, filename, full_text),
+        "full_text": full_text,
         "universal_id": universal_id,
         "categories": list(categories),
         "reference_style": reference_style,
@@ -352,6 +363,8 @@ app_ui = ui.page_sidebar(
                         ui.output_ui("report_topics"),
                         ui.div("2 · Reference style", class_="gias-step-title"),
                         ui.input_radio_buttons("report_style", None, choices=REFERENCE_STYLES),
+                        ui.div("3 · Evidence package", class_="gias-step-title"),
+                        insights.package_ui(),
                         ui.div(
                             ui.input_action_button("report_build", "Build report", class_="btn-primary flex-grow-1"),
                             ui.input_action_button("report_cancel", "Cancel", disabled=True, class_="btn-outline-secondary"),
@@ -359,8 +372,6 @@ app_ui = ui.page_sidebar(
                         ),
                         ui.output_ui("report_status"),
                         ui.output_ui("report_stale"),
-                        ui.div("3 · Evidence package (zip)", class_="gias-step-title"),
-                        insights.package_ui(ui.output_ui("evidence_package_action")),
                         width=340, open={"desktop": "open", "mobile": "always-above"}, max_height_mobile="none",
                         gap="0.75rem", class_="gias-research-sidebar",
                     ),
@@ -1414,7 +1425,8 @@ def server(input, output, session):
     def _start_report():
         universal_id, species_name, _ = selection()
         req(universal_id)
-        build = partial(_build_report, species_name, universal_id, list(input.report_categories() or ()), input.report_style())
+        build = partial(_build_report, species_name, universal_id, list(input.report_categories() or ()), input.report_style(),
+                        input.evidence_full_text())
         try:
             RUNNER.start(workspace_id(), REPORT, build)
         except RuntimeError as exc:
@@ -1444,7 +1456,8 @@ def server(input, output, session):
     @render.ui
     def report_stale():
         report = last_report()
-        if report and (list(input.report_categories() or ()), input.report_style()) != (report["categories"], report["reference_style"]):
+        chosen = (list(input.report_categories() or ()), input.report_style(), input.evidence_full_text())
+        if report and chosen != (report["categories"], report["reference_style"], report.get("full_text", False)):
             return ui.p("Selections changed since this report was built — rebuild to apply.", class_="text-warning")
         return None
 
@@ -1454,15 +1467,25 @@ def server(input, output, session):
         if not (report and route):
             return ui.div(shell.icon("report", 32), ui.p("Your report appears here once it is built.", class_="mb-0"),
                           class_="gias-empty")
+        def download(label: str, name: str, cls: str):
+            # download + new tab, as Shiny's own download buttons: a same-tab click starts a
+            # navigation that closes the session and its route before the file is served (#95).
+            return ui.tags.a(label, href=f"{route}&file={quote(name)}&download=1", download=name,
+                             target="_blank", class_=f"btn btn-sm {cls}")
+
+        package = report.get("package")
         return ui.div(
             ui.div(
                 ui.span(ui.strong("Report ready"), f" · {len(report['categories_included'])} topic(s) · {REFERENCE_STYLES[report['reference_style']]}"),
-                # download + new tab, as Shiny's own download buttons: a same-tab click starts a
-                # navigation that closes the session and its route before the file is served (#95).
-                ui.tags.a("⬇ Download PDF", href=f"{route}&file={quote(report['filename'])}&download=1",
-                          download=report["filename"], target="_blank", class_="btn btn-primary btn-sm"),
+                ui.div(
+                    download("⬇ Download PDF", report["filename"], "btn-primary"),
+                    download("⬇ Evidence package (zip)", package, "btn-outline-primary") if package else None,
+                    class_="d-flex flex-wrap gap-2",
+                ),
                 class_="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2",
             ),
+            None if package else ui.p("No evidence package with this report: rebuild to make one.",
+                                      class_="gias-muted small"),
             _pdf_iframe(route, report["filename"]),
         )
 
@@ -1526,16 +1549,7 @@ def server(input, output, session):
             ui.output_ui("kb_insights", class_="mt-4"),
         )
 
-    # Insights (#56, #59) from the fact memory, and the evidence package (#57, on the Report page).
-    # (file name, building, error) of the selected species' package.
-    evidence_package = reactive.value((None, False, None))
-
-    @reactive.effect
-    def _reset_evidence_package():
-        selection()
-        kb_revision()
-        evidence_package.set((None, False, None))
-
+    # Insights (#56, #59) from the fact memory.
     @reactive.calc
     async def insights_data():
         universal_id = selection()[0]
@@ -1553,32 +1567,6 @@ def server(input, output, session):
             logger.exception("Insights could not be built")
             return ui.p("Insights could not be built for this species.", class_="text-warning small")
         return insights.insights_ui(data)
-
-    @render.ui
-    def evidence_package_action():
-        ready, busy, error = evidence_package()
-        return insights.package_action_ui(ready, pdf_routes().get("reports"), busy, error)
-
-    @reactive.effect
-    @reactive.event(input.build_evidence)
-    async def _build_evidence():
-        universal_id = selection()[0]
-        req(universal_id)
-        ws = workspace_id()
-        report = last_report()
-        evidence_package.set((None, True, None))
-        try:
-            name = await asyncio.to_thread(run_in_workspace, ws, _build_evidence_package, universal_id,
-                                           report["filename"] if report else None, input.evidence_full_text())
-        except Exception:
-            logger.exception("Evidence package failed")
-            name, error = None, "Could not build the package."
-        else:
-            error = None
-        # The user may have opened another species while it built: keep that one's state.
-        with reactive.isolate():
-            if selection()[0] == universal_id:
-                evidence_package.set((name, False, error))
 
 _ROOT = Path(__file__).resolve().parent.parent
 app = App(
