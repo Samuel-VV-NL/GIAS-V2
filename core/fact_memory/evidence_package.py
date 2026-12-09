@@ -344,16 +344,18 @@ svg.querySelectorAll('[data-node]').forEach(n=>{const id=n.dataset.node;
  n.addEventListener('click',()=>{const d=document.getElementById(id);if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}});});"""
 
 
-_NET_CSS = """svg.net{border:1px solid #DBE6EA;border-radius:8px;background:#FBFDFD;touch-action:none;cursor:grab;
-user-select:none;-webkit-user-select:none}
-.gnode{cursor:pointer;outline:none}.gnode circle{stroke:#fff;stroke-width:1.5}.gnode text{font-size:11px;
-fill:#3C5867;text-anchor:middle;pointer-events:none}.g-topic circle{fill:#102A38}.g-topic text{font-weight:600;
-fill:#102A38}.g-topic.out circle{fill:#93A7B1}.g-literature circle{fill:#C2703D}.g-database circle{fill:#0E7C86}
-.g-report circle{fill:#D99A1E;stroke:#102A38;stroke-width:2}.g-report text{font-size:13px;font-weight:700;fill:#102A38}
-.link{stroke:#93A7B1;stroke-opacity:.6}.link.to-report{stroke:#D99A1E;stroke-opacity:.8}
+_NET_CSS = """svg.net{width:100%;height:auto;max-height:80vh;border:1px solid #DBE6EA;border-radius:8px;
+background:#FBFDFD;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;font:13px system-ui,sans-serif}
+svg.net .gnode{cursor:pointer;outline:none}svg.net .gnode circle{stroke:#fff;stroke-width:1.5}svg.net .gnode text{
+font-size:11px;fill:#3C5867;text-anchor:middle;pointer-events:none}svg.net .g-topic circle{fill:#102A38}
+svg.net .g-topic text{font-weight:600;fill:#102A38}svg.net .g-topic.out circle{fill:#93A7B1}
+svg.net .g-literature circle{fill:#C2703D}svg.net .g-database circle{fill:#0E7C86}
+svg.net .g-report circle{fill:#D99A1E;stroke:#102A38;stroke-width:2}svg.net .g-report text{font-size:13px;font-weight:700;
+fill:#102A38}svg.net .link{stroke:#93A7B1;stroke-opacity:.6}svg.net .link.to-report{stroke:#D99A1E;stroke-opacity:.8}
 svg.net.focus .link{stroke-opacity:.07}svg.net.focus .link.on{stroke-opacity:.95;stroke:#102A38}
 svg.net.focus .gnode{opacity:.25}svg.net.focus .gnode.on{opacity:1}
-.legend span{display:inline-block;width:.7rem;height:.7rem;border-radius:50%;margin:0 .3rem 0 .9rem;vertical-align:-1px}"""
+.gias-graph-legend{color:#6A828F;font-size:.85rem;margin:.4rem 0}.gias-graph-legend span{display:inline-block;width:.7rem;
+height:.7rem;border-radius:50%;margin:0 .3rem 0 .9rem;vertical-align:-1px}"""
 
 # An Obsidian-style graph with the report pinned in the middle: dots push apart,
 # lines pull linked dots together, and every step nudges each dot back onto its
@@ -524,6 +526,29 @@ def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], n
             f'topics feed the report">{arrow}{"".join(lines)}{"".join(dots)}</svg>')
 
 
+_GRAPH_LEGEND = ("<p class='gias-graph-legend'><span style='background:#D99A1E'></span>the report"
+                 "<span style='background:#102A38'></span>topic (report section)<span style='background:#C2703D'></span>"
+                 "paper<span style='background:#0E7C86'></span>database · a bigger dot holds more facts</p>")
+
+
+def provenance_graph_html(memory: dict, links: Optional[Dict[str, str]] = None,
+                          report_topics: Optional[List[str]] = None, has_report: bool = False) -> str:
+    """The sources -> topics -> report graph as one self-contained HTML fragment
+    (legend, SVG, its scoped styles and script), from any species' fact memory.
+    The package's provenance.html and the app's Knowledge base both show this
+    (#104). `links` maps sources to their files in the package; the app passes
+    none, so there its dots light up their connections but open nothing.
+    `report_topics`: the sections the report includes; None counts every one."""
+    p = provenance(memory)
+    rows, sources = p["rows"], [s for s in p["sources"] if s["facts"]]
+    if not rows:
+        return "<p class='gias-graph-legend'>No facts in any section yet.</p>"
+    meta = {s["source_id"]: s for s in memory["sources"]}
+    in_report = set(report_topics) if report_topics is not None else {r["topic"] for r in rows}
+    svg = _network_svg(rows, sources, meta, _source_names(memory), links or {}, in_report, has_report)
+    return f"<style>{_NET_CSS}</style>{_GRAPH_LEGEND}{svg}<script>{_NET_JS}</script>"
+
+
 def _count(n: int, word: str) -> str:
     return f"{n} {word}" + ("" if n == 1 else "s")
 
@@ -627,21 +652,18 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
     note = ("<p class='muted'>Listed in the package but not counted (removed by the verifier or dropped): "
             + html.escape("; ".join(f"{s['label']} {s['not_reaching']}" for s in left_out)) + ".</p>"
             if left_out else "")
-    legend = ("<p class='legend muted'><span style='background:#D99A1E'></span>the report"
-              "<span style='background:#102A38'></span>topic (report section)<span style='background:#C2703D'></span>"
-              "paper<span style='background:#0E7C86'></span>database · a bigger dot holds more facts</p>")
     body = (head + "<h2>Graph</h2><p>The report sits in the middle. Each topic it covers points into it, and every "
             "paper and database points into the topics it feeds. Drag a dot, Ctrl+scroll (or pinch) to zoom, drag the "
             "background to move around. Point at a paper to follow its arrows through the topics to the report; click a paper to "
             "read its highlighted passages, a topic to list its facts below, or the report to open it.</p>"
-            f"{legend}{_network_svg(rows, sources, meta, names, links, in_report, has_report)}"
+            f"{provenance_graph_html(memory, links, report_topics, has_report)}"
             "<h2>Flow into the report</h2><p>The same links in rows: sources (left) feed the topics they support "
             "(middle), which make up the report (right). A thicker line means more facts. ◆ marks a database, ¶ a "
             "paper. Point at a box to see only its lines; click a topic to open its facts below.</p>"
             f"{svg}<h2>Facts behind each section</h2><p class='muted'>Every fact id opens the highlighted passage "
             f"or the database reply.</p>{''.join(sections)}{note}"
-            f"<script>{_GRAPH_JS}</script><script>{_NET_JS}</script>")
-    return _page(f"Provenance · {species}", body, extra_css=_GRAPH_CSS + _NET_CSS)
+            f"<script>{_GRAPH_JS}</script>")
+    return _page(f"Provenance · {species}", body, extra_css=_GRAPH_CSS)
 
 
 _HOW_TO_USE = """<h2>How to use this package</h2>
