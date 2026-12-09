@@ -329,6 +329,8 @@ extraction.
   concepts.
 - **Efficiency** — the research workflow is compressed from hours to minutes without sacrificing
   rigour.
+- **Privacy** — usage metrics record counts and timings per workspace, never prompts, documents
+  or IP addresses: see [docs/monitoring-privacy.md](docs/monitoring-privacy.md).
 
 ---
 
