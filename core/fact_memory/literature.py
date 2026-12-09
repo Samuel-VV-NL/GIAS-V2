@@ -463,55 +463,102 @@ def _signed(text: str) -> float:
     return -_number(text[1:]) if text[0] in "-−" else _number(text)
 
 
-def _parse_value(text: str):
-    """The number(s) of a marked value -> (low, high or None), else the reason it is no value.
+# A number or a number word in a marked value; a number never starts inside another
+# ("2" is not in "25" or "2.5"), but may follow a comma ("0,10,20 ppt" in an old scan).
+_TOKEN = re.compile(rf"[-−]?(?:{_NUMBER})|\b(?:{'|'.join(_WORDS)})\b", re.I)
 
-    '10' -> (10, None); '20–29', '16,9 a 28,5', 'between 5 and 15' -> a range, low first
-    also when written high to low; '27.58 ± 0.62' -> the mean; '−2' -> -2 (a minus after
-    a digit is a range dash); 'two' -> 2. Two numbers joined by 'and', 'or' or a comma
-    without 'between'/'from' are a list, which the marker should have split.
+
+def _token_pattern(token: str) -> "re.Pattern":
+    if token.lower() in _WORDS:
+        return re.compile(rf"\b{token}\b", re.I)
+    sign = r"[-−]" if token[0] in "-−" else ""
+    return re.compile(rf"(?<![\d.]){sign}{re.escape(token.lstrip('-−'))}(?![\d]|\.\d)")
+
+
+def _chain(quote: str, tokens: List[str], lo: int, hi: int, taken: set) -> Optional[List[Tuple[int, int]]]:
+    """Spans of the value's numbers, in order, inside quote[lo:hi], each within 40 characters
+    of the one before, none taken by an earlier mark. None when there is no such chain."""
+    first, rest = _token_pattern(tokens[0]), [_token_pattern(t) for t in tokens[1:]]
+    for m in first.finditer(quote, lo, hi):
+        spans = [(m.start(), m.end())]
+        for pattern in rest:
+            nxt = pattern.search(quote, spans[-1][1], min(hi, spans[-1][1] + 40))
+            if not nxt:
+                break
+            spans.append((nxt.start(), nxt.end()))
+        if len(spans) == len(tokens) and not taken & set(spans):
+            return spans
+    return None
+
+
+def _value_span(quote: str, text: str, value: str, unit: str, taken: set):
+    """Span of the marked value in the quote, else the reason.
+
+    Inside the marked text first: its numbers in order ("7.5 ppm to 3.0 ppm" for the value
+    "7.5-3.0"), at the first occurrence whose numbers no earlier mark took ("20 and 30 ppt"
+    marked twice gives 20, then 30). When the text is not in the quote ("15 ppt" from "15,
+    20 and 30 ppt"), the value itself, with its unit right after it or after the list it is in.
     """
-    text = text.split("±")[0]
+    # "7.5-3.0": a minus right after a digit is a range dash, not a sign
+    tokens = [m.group(0).lstrip("-−") if re.search(r"\d\s*$", value[:m.start()]) else m.group(0)
+              for m in _TOKEN.finditer(value)]
+    if not tokens:
+        return "no number in the value"
+    regions = [(m.start(), m.end()) for m in _text_pattern(text).finditer(quote)] if text.strip() else []
+    for lo, hi in regions:
+        spans = _chain(quote, tokens, lo, hi, taken)
+        if spans:
+            break
+    else:
+        spans = None
+        if not regions:
+            # The unit right after the value, or after the list it ends ("15, 20 and 30 ppt").
+            unit_after = re.compile(rf"(?:[\s\d.,−–-]|\band\b|\bor\b|\bto\b|&)*{_text_pattern(unit).pattern}") if unit else None
+            start = 0
+            while spans is None or (unit_after and not unit_after.match(quote, spans[-1][1])):
+                spans = _chain(quote, tokens, start, len(quote), taken)
+                if spans is None:
+                    break
+                start = spans[0][1]
+    if not spans:
+        return ("text not in quote" if not regions
+                else "value marked twice" if any(_chain(quote, tokens, lo, hi, set()) for lo, hi in regions)
+                else "value not in text")
+    taken.update(spans)
+    return spans[0][0], spans[-1][1]
+
+
+def _parse_value(quote: str, span: Tuple[int, int]):
+    """The value(s) at quote[span] -> [(start, end, low, high or None)], else the reason.
+
+    '10' -> one value; '20–29', '16,9 a 28,5', 'between 5 and 15' -> one range, low first
+    also when written high to low; a list ('20 and 30', '18.7 and 25.7', '0, 10, 20') ->
+    one value per number; '27.58 ± 0.62' -> the mean; '−2' -> -2 (a minus right after a
+    digit is a range dash); 'two' -> 2.
+    """
     nums = []
-    for m in re.finditer(rf"[-−]?(?:{_NUMBER})", text):
+    for m in _TOKEN.finditer(quote, *span):
         token = m.group(0)
-        if token[0] in "-−" and re.search(r"\d\s*$", text[:m.start()]):
-            token = token[1:]  # "20-29": the dash joins, it is no minus
-        nums.append((m.start(), m.end(), _signed(token)))
+        if re.search(r"±\s*$", quote[span[0]:m.start()]):
+            continue  # the spread after a mean
+        if token.lower() in _WORDS:
+            nums.append((m.start(), m.end(), float(_WORDS[token.lower()])))
+            continue
+        start = m.start()
+        if token[0] in "-−" and re.search(r"\d\s*$", quote[span[0]:m.start()]):
+            token, start = token[1:], start + 1  # "20-29": the dash joins, it is no minus
+        nums.append((start, m.end(), _signed(token)))
     if not nums:
-        word = _WORDS.get(text.strip().lower())
-        return (float(word), None) if word else "no number in the value"
-    if len(nums) == 1:
-        return nums[0][2], None
-    if len(nums) > 2:
-        return "more than two numbers in one value"
-    joiner = text[nums[0][1]:nums[1][0]]
-    if re.search(r",|\band\b|\bor\b", joiner) and not re.search(r"\b(?:between|from)\b", text[:nums[0][0]], re.I):
-        return "a list, not one value"
-    low, high = sorted((nums[0][2], nums[1][2]))
-    return low, high
-
-
-def _value_span(quote: str, text: str, value: str, taken: set):
-    """Span of the value inside the marked text, at the first occurrence of that text whose
-    value is not taken by an earlier mark ("20 and 30 ppt" marked twice gives 20, then 30).
-    The value matches whole numbers only ("2" is not in "25"). Else the reason."""
-    if not text.strip():
-        return "no text"
-    texts = list(_text_pattern(text).finditer(quote))
-    if not texts:
-        return "text not in quote"
-    if not value.strip():
-        return "no value"
-    pattern = re.compile(rf"(?<![\d.,]){_text_pattern(value).pattern}(?![\d]|[.,]\d)")
-    found = False
-    for m in texts:
-        for v in pattern.finditer(m.group(0)):
-            found, span = True, (m.start() + v.start(), m.start() + v.end())
-            if span not in taken:
-                taken.add(span)
-                return span
-    return "value marked twice" if found else "value not in text"
+        return "no number in the value"
+    joiners = [quote[a[1]:b[0]] for a, b in zip(nums, nums[1:])]
+    listed = all(re.search(r",|\band\b|\bor\b|&", j) for j in joiners)
+    between = re.search(r"\b(?:between|from)\s*$", quote[max(0, nums[0][0] - 12):nums[0][0]], re.I)
+    if len(nums) == 1 or (listed and not (between and len(nums) == 2)):
+        return [(s, e, n, None) for s, e, n in nums]
+    if len(nums) == 2:
+        low, high = sorted((nums[0][2], nums[1][2]))
+        return [(nums[0][0], nums[1][1], low, high)]
+    return "more than two numbers in one value"
 
 
 def _in_quote(quote: str, text: str) -> bool:
@@ -539,9 +586,11 @@ def _variable(words: str, unit: Optional[dict]) -> Optional[str]:
 def _tolerance_rows(quote: str, marks: List[dict], own_key: str) -> Tuple[List[dict], List[dict]]:
     """Measure slots for every condition the marker marked, and what code rejected.
 
-    Code checks only what it can prove: the marked text is in the quote and the
-    value a number inside it; a mark that fails is dropped with its reason. The
-    rest normalises and never drops a row:
+    Code checks only what it can prove: the value's numbers are in the quote,
+    inside the marked text, or, when the AI did not copy the text exactly, followed
+    by the marked unit in the same sentence (`_value_span`); a mark that fails is
+    dropped with its reason. A list in one mark gives one row per number. The rest
+    normalises and never drops a row:
     - unit: as written, normalised by vocab/units.json; a unit the table lacks
       stays as `unit_as_written` and is listed in `unmapped`. A unit not in the
       quote is dropped (with its reason); salinity and pH without a unit get ‰ and
@@ -557,15 +606,12 @@ def _tolerance_rows(quote: str, marks: List[dict], own_key: str) -> Tuple[List[d
     roles = {**_TOLERANCE["metric"], **_TOLERANCE["role"]}
     for mark in marks:
         text, value = (mark.get("text") or "").strip(), (mark.get("value") or "").strip()
-        span = _value_span(quote, text, value, taken)
-        if isinstance(span, str):
-            rejected.append({"text": value or text, "tag": "tolerance", "reason": span})
-            continue
-        parsed = _parse_value(quote[span[0]:span[1]])
-        if isinstance(parsed, str):
-            rejected.append({"text": value, "tag": "tolerance", "reason": parsed})
-            continue
         written = (mark.get("unit") or "").strip()
+        span = _value_span(quote, text, value, written, taken)
+        values = _parse_value(quote, span) if isinstance(span, tuple) else span
+        if isinstance(values, str):
+            rejected.append({"text": value or text, "tag": "tolerance", "reason": values})
+            continue
         if written and not _in_quote(quote, written):
             rejected.append({"text": written, "tag": "tolerance", "reason": "unit not in quote"})
             written = ""
@@ -584,19 +630,18 @@ def _tolerance_rows(quote: str, marks: List[dict], own_key: str) -> Tuple[List[d
         setting = mark.get("setting") if mark.get("setting") in _TOLERANCE["setting"] else None
         if mark.get("setting") and not setting:
             rejected.append({"text": mark["setting"], "tag": "tolerance", "reason": "setting not in list"})
-        slots = {"value": parsed[0], "value_to": parsed[1], "unit": unit and unit["unit"],
-                 "unit_as_written": written, "dimension": unit and unit["dimension"],
-                 "variable": variable, "quantity": words, "metric": metric, "note": note if metric == "other" else None,
-                 "setting": setting, "text": text, "span": list(span),
-                 "unmapped": [k for k, miss in (("variable", not variable), ("unit", written and not unit)) if miss],
-                 "source_keys": _cited_keys(quote[slice(*_sentence(quote, *span))]) or [own_key]}
+        common = {"unit": unit and unit["unit"], "unit_as_written": written, "dimension": unit and unit["dimension"],
+                  "variable": variable, "quantity": words, "metric": metric,
+                  "note": note if metric == "other" else None, "setting": setting, "text": text,
+                  "unmapped": [k for k, miss in (("variable", not variable), ("unit", written and not unit)) if miss],
+                  "source_keys": _cited_keys(quote[slice(*_sentence(quote, *span))]) or [own_key]}
         for slot in TEXT_SLOTS:
             copied = (mark.get(slot) or "").strip()
             located = _locate(quote, copied, set()) if copied else None
             if copied and not located:
                 rejected.append({"text": copied, "tag": "tolerance", "reason": f"{slot} not in quote"})
-            slots[slot] = quote[located[0]:located[1]] if located else None
-        rows.append(slots)
+            common[slot] = quote[located[0]:located[1]] if located else None
+        rows += [{"value": low, "value_to": high, "span": [start, end], **common} for start, end, low, high in values]
     return rows, rejected
 
 
