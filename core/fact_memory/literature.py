@@ -580,7 +580,8 @@ def _tolerance_unit(text: str) -> Optional[dict]:
 
 
 # "Dreissena polymorpha", "D. polymorpha", "Procambarus (Scapulicambarus) clarkii": group 1 is the epithet.
-_BINOMIAL = re.compile(r"\b[A-Z][a-z]*\.?\s+(?:\([A-Z][a-z]+\)\s+)?([a-z]{3,})\b")
+# "Dreissena spp." names the genus, so it has none.
+_BINOMIAL = re.compile(r"\b[A-Z][a-z]*\.?\s+(?:\([A-Z][a-z]+\)\s+)?(?!spp?\b)([a-z]{3,})\b")
 
 
 def _epithets(names: List[str]) -> set:
@@ -657,10 +658,11 @@ def _tolerance_rows(quote: str, marks: List[dict], own_key: str, epithets: set =
             metric, note = "other", note or metric or "no role"
         elif variable not in _TOLERANCE["metric_variables"].get(metric, [variable]):
             metric, note = "other", f"{metric} given for {variable or words}"
-        species = (mark.get("species") or "").strip()
-        if species and not _in_quote(quote, species):
-            rejected.append({"text": species, "tag": "tolerance", "reason": "species not in quote"})
-            species = ""
+        # A list ("D. polymorpha, M. leucophaeata") is checked name by name.
+        names = [n.strip() for n in re.split(r",|;|\band\b", mark.get("species") or "") if n.strip()]
+        rejected += [{"text": n, "tag": "tolerance", "reason": "species not in quote"}
+                     for n in names if not _in_quote(quote, n)]
+        species = ", ".join(n for n in names if _in_quote(quote, n))
         if metric in _TOLERANCE["metric"] and _other_species(species, epithets):
             # The marker named another species and still gave a limit: van der Gaag's
             # Mytilopsis ranges came as D. polymorpha's "survived" (live, 2026-12-09).
