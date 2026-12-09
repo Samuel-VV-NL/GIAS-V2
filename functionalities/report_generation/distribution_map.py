@@ -10,14 +10,18 @@ Country statuses come from the fact memory (`views.country_statuses`): one
 answer for the map, the Knowledge base and Insights (#111). This module only
 draws them:
   1. a fill of countries by status (NATIVE / INTRODUCED / UNCERTAIN / CONFLICT);
-  2. point markers for GBIF occurrence records with coordinates;
+  2. GBIF's own map of every georeferenced occurrence record (Maps API
+     density image, #175), a separate layer from the stated statuses;
   3. a dashed outline of countries reported only in approved papers.
 
-Plotly with built-in Natural Earth geometry: no basemap tiles, so no
-tile-provider licensing constraints.
+Plotly's built-in Natural Earth geometry is the base: no basemap tiles, so no
+tile-provider licensing constraints. The GBIF layer is an image of records
+only. The map is plate carrée so that image lines up with the countries.
 """
 
+import base64
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -54,9 +58,19 @@ SHORT_LABELS: Dict[str, str] = {
     "UNCERTAIN":  "Uncertain",
 }
 
-# Occurrence point markers — a distinct layer from the status fill (a single non-palette
-# colour avoids implying a status, since GBIF rarely reports establishmentMeans).
+# GBIF occurrence records: a layer apart from the status fill, in blue (GBIF's
+# `blueHeat` style) so it implies no status; GBIF rarely reports establishmentMeans.
 POINT_COLOR: str = "#2563eb"
+
+# Map extents: lon/lat box and the GBIF tile zoom that draws it sharply (#175).
+EXTENTS: Dict[str, tuple] = {
+    "world": ((-180, 180), (-90, 90), 0),
+    "europe": ((-25, 60), (30, 72), 2),
+}
+MAP_WIDTH, MAP_HEIGHT = 900, 500
+# Below the map: the legend (up to 3 rows when every layer is drawn), then the GBIF sources line.
+_MARGIN = dict(l=0, r=0, t=10, b=95)
+_PLOT_H = MAP_HEIGHT - _MARGIN["t"] - _MARGIN["b"]
 
 # Literature-reported countries — drawn as a distinct outline OVER the status fill, so
 # provenance (extracted from papers) is unmistakable and overlaps with API data stay visible.
@@ -137,7 +151,38 @@ def build_distribution_dataframe(
 # Choropleth figure builder (shared by the dashboard map and the PDF report)
 # ---------------------------------------------------------------------------
 
-def _build_choropleth(df, color_map, legend_labels, points=None, literature_iso3=None, extent="world", bg="white"):
+def _map_box(lon: tuple, lat: tuple) -> tuple:
+    """(x0, x1, y0, y1) in paper fractions: the plot area at the extent's aspect,
+    centred. The map fills exactly this box, so the GBIF image is placed on it."""
+    plot_w = MAP_WIDTH - _MARGIN["l"] - _MARGIN["r"]
+    aspect = (lon[1] - lon[0]) / (lat[1] - lat[0])  # plate carrée: a degree is a degree
+    w, h = min(1.0, _PLOT_H * aspect / plot_w), min(1.0, plot_w / aspect / _PLOT_H)
+    return (1 - w) / 2, (1 + w) / 2, (1 - h) / 2, (1 + h) / 2
+
+
+def _short_title(title: Optional[str], limit: int = 40) -> str:
+    """A dataset title up to its first ",", " - " or " (", at most `limit` characters:
+    "Observation.org, Nature data from around the World" -> "Observation.org"."""
+    short = re.split(r",| - | \(", title or "?")[0].strip()
+    return short if len(short) <= limit else short[:limit - 1].rstrip() + "…"
+
+
+def gbif_legend(records: Dict[str, Any], top: int = 3) -> tuple:
+    """(legend entry, line under the map) for the GBIF layer:
+    ("GBIF occurrence records (all 94,083)",
+     "Most GBIF records come from: Observation.org 23%, iNaturalist Research-grade Observations 20%, …").
+
+    The datasets holding most records, by name: they show how much is citizen
+    science without GIAS labelling it.
+    """
+    total = records.get("records") or 0
+    shares = [f"{_short_title(d.get('title'))} {round(100 * d['records'] / total)}%"
+              for d in (records.get("top_datasets") or [])[:top] if total]
+    note = f"Most GBIF records come from: {', '.join(shares)}" if shares else ""
+    return f"GBIF occurrence records (all {total:,})", note
+
+
+def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_iso3=None, extent="world", bg="white"):
     """
     Build a distribution choropleth figure for the dashboard and report maps.
 
@@ -145,15 +190,17 @@ def _build_choropleth(df, color_map, legend_labels, points=None, literature_iso3
     no tile-provider licensing constraints. Exported as a static PNG (kaleido) for
     both the Knowledge base and the PDF report.
 
-    - extent="world"  → full global view; extent="europe" → lat [30,72], lon [-25,60]
+    - extent: a key of EXTENTS ("world", "europe"), plate carrée
     - CartoDB-light palette: pale grey land, grey-blue ocean, soft white borders,
       translucent status fills
     - bg: background colour for geo/plot/paper. Default 'white' (required for PDF
       kaleido export). Pass the app paper colour (e.g. '#F2F7F8') for dashboard use
       so the map blends with the page background instead of showing a white square.
     - horizontal legend below the map: status fills, plus self-documenting entries
-      for the GBIF occurrence dots, the literature outline, and the grey "No data" land
-    - optional occurrence points overlaid as a scattergeo trace
+      for the GBIF occurrence records, the literature outline, and the grey "No data" land
+    - gbif_layer {"png": bytes, "label": str, "note": str}: GBIF's image of every
+      occurrence record for this extent (gbif.get_density_image), laid on the
+      map's box; `note` names the datasets behind most records, under the legend
     """
     import plotly.express as px
     import plotly.graph_objects as go
@@ -181,7 +228,7 @@ def _build_choropleth(df, color_map, legend_labels, points=None, literature_iso3
         color_discrete_map=color_discrete_map,
         category_orders=category_orders,
         custom_data=['iso2', 'status_label', 'sources_detail'],
-        projection='natural earth',
+        projection='equirectangular',
     )
 
     # Hover shows the resolved status plus the per-source breakdown when present, so a
@@ -196,23 +243,28 @@ def _build_choropleth(df, color_map, legend_labels, points=None, literature_iso3
         marker_opacity=0.6,  # translucent fills so overlapping regions stay legible
     )
 
-    # Overlay precise occurrence points. Single distinct colour (POINT_COLOR) —
-    # occurrence markers are their own layer, not a status, since GBIF rarely
-    # reports establishmentMeans.
-    if points:
+    # GBIF's own map of every occurrence record: an image GBIF drew for exactly this
+    # extent, laid on the map's box (plate carrée, so it lines up), with a legend swatch.
+    lon, lat, _zoom = EXTENTS[extent]
+    x0, x1, y0, y1 = _map_box(lon, lat)
+    if gbif_layer:
+        fig.add_layout_image(
+            source="data:image/png;base64," + base64.b64encode(gbif_layer["png"]).decode(),
+            xref="paper", yref="paper", x=x0, y=y1, sizex=x1 - x0, sizey=y1 - y0,
+            xanchor="left", yanchor="top", sizing="stretch", layer="above",
+        )
         fig.add_trace(go.Scattergeo(
-            lat=[p['lat'] for p in points],
-            lon=[p['lon'] for p in points],
+            lat=[None], lon=[None],
             mode='markers',
-            name='GBIF occurrence record',
-            marker=dict(
-                size=6,
-                color=POINT_COLOR,
-                line=dict(width=0.8, color='white'),
-            ),
+            name=gbif_layer["label"],
+            marker=dict(size=8, color=POINT_COLOR),
             hoverinfo='skip',
             showlegend=True,
         ))
+        if gbif_layer.get("note"):  # the figure's last line, below however many legend rows
+            fig.add_annotation(text=gbif_layer["note"], showarrow=False, xref="paper", yref="paper",
+                               x=0.5, y=-(_MARGIN["b"] - 2) / _PLOT_H, xanchor="center", yanchor="bottom",
+                               font=dict(size=11, color="#4b5563"))
 
     # Echo of the literature layer: a transparent-fill choropleth trace that just draws
     # a distinct border on paper-reported countries. Plotly can't do per-feature dashed
@@ -276,25 +328,25 @@ def _build_choropleth(df, color_map, legend_labels, points=None, literature_iso3
         showcountries=True,
         countrycolor='#ffffff',
         countrywidth=0.6,
-        projection_type='natural earth',
+        projection_type='equirectangular',
+        lonaxis_range=list(lon),
+        lataxis_range=list(lat),
+        domain=dict(x=[x0, x1], y=[y0, y1]),
         bgcolor=bg,
     )
-    if extent == "europe":
-        # Europe-focused scope: covers Atlantic coast → Caspian, Mediterranean → Arctic
-        geo['lataxis_range'] = [30, 72]
-        geo['lonaxis_range'] = [-25, 60]
 
     fig.update_layout(
         geo=geo,
         plot_bgcolor=bg,
         paper_bgcolor=bg,
-        margin=dict(l=0, r=0, t=10, b=50),
-        height=480,
+        margin=_MARGIN,
+        width=MAP_WIDTH,
+        height=MAP_HEIGHT,
         coloraxis_showscale=False,
         legend=dict(
             orientation="h",
-            yanchor="bottom",
-            y=-0.12,
+            yanchor="top",  # hangs below the map: extra rows grow down, not over it
+            y=y0 - 6 / _PLOT_H,
             xanchor="center",
             x=0.5,
             title_text="",
