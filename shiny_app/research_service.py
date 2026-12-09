@@ -283,6 +283,28 @@ def source_metadata(source: dict) -> dict:
         "authors": source.get("authors", [])}
 
 
+def upload_citation(source: dict, document: dict) -> dict:
+    """An uploaded paper's real citation, from its just-prepared document (#105).
+
+    prepare_document already read title, authors, year, journal and DOI off the
+    first page into the document's metadata; nothing copied them to the source,
+    so the file name showed everywhere. A DOI found there is looked up once in
+    OpenAlex, which wins over the AI read. API-found sources get {}: their
+    metadata comes from the search APIs and is never overwritten."""
+    from functionalities.source_finding.api.openalex_search import openalex_citation
+    from functionalities.source_finding.paginated_fetch import normalize_doi
+
+    if not source.get("is_manual_upload"):
+        return {}
+    found = document.get("source_metadata") or {}
+    citation = {k: found[k] for k in ("title", "authors", "publication_year", "journal_name", "doi") if found.get(k)}
+    if citation.get("title") == source.get("pdf_filename"):  # no title found: still the file name
+        del citation["title"]
+    if (doi := normalize_doi(citation.get("doi"))):
+        citation = {**citation, "doi": doi, **openalex_citation(doi)}
+    return citation
+
+
 def analyze_source_job(store, key: str, species_name: str, universal_id: str, workspace_folder: Path, update) -> dict:
     """Job: prepare the document once (OCR/translation), then run the study-context
     extraction and the topic suggestion in parallel."""
@@ -300,11 +322,14 @@ def analyze_source_job(store, key: str, species_name: str, universal_id: str, wo
         raise RuntimeError("This source has no PDF yet.")
     meta = source_metadata(source)
     document = load_document(source.get("document"), doc_dir(workspace_folder))
+    citation = {}
     if not document or document.get("status") != "success":
         update(stage="Reading the PDF (OCR)…")
         document = prepare_document(path.read_bytes(), meta)
         if document.get("status") != "success":
             raise RuntimeError(document.get("error_message") or "The PDF could not be read")
+        citation = upload_citation(source, document)
+        document["source_metadata"].update(citation)  # extraction files carry the same title
     update(stage="Analyzing study…")
     species = standardize_species_name(species_name)
     # Both calls run in threads of their own; copy_context keeps the workspace id.
@@ -322,6 +347,7 @@ def analyze_source_job(store, key: str, species_name: str, universal_id: str, wo
 
     def apply(s: dict) -> None:
         src = s["all_sources"][key]
+        src.update(citation)
         src["document"] = document
         src["context_results"] = context
         if context.get("translated_from") and "translated_from" not in src:
@@ -416,7 +442,9 @@ def extract_source_job(store, key: str, extra_topics: list[str], species_name: s
         document = prepare_document(path.read_bytes(), source_metadata(source))
         if document.get("status") != "success":
             raise RuntimeError(document.get("error_message") or "The PDF could not be read")
-        store.mutate(ws, lambda s: s["all_sources"][key].__setitem__("document", document))
+        citation = upload_citation(source, document)
+        document["source_metadata"].update(citation)  # extraction files carry the same title
+        store.mutate(ws, lambda s: s["all_sources"][key].update(citation, document=document))
     extracted_dir = get_extracted_data_dir()
     if "context_results" not in source:
         try:
