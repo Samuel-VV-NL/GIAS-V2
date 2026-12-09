@@ -26,7 +26,7 @@
     "ind/m²": {"unit": "ind/m²", "dimension": "density"}, "ind/m2": {"unit": "ind/m²", "dimension": "density"},
     "ind./m²": {"unit": "ind/m²", "dimension": "density"}, "ind./m2": {"unit": "ind/m²", "dimension": "density"},
     "individuals/m²": {"unit": "ind/m²", "dimension": "density"}, "individuals/m2": {"unit": "ind/m²", "dimension": "density"},
-    "h": {"unit": "h", "dimension": "duration"}, "hours": {"unit": "h", "dimension": "duration"},
+    "h": {"unit": "h", "dimension": "duration"}, "hours": {"unit": "h", "dimension": "duration"}, "hour": {"unit": "h", "dimension": "duration"},
     "days": {"unit": "days", "dimension": "duration"}, "day": {"unit": "days", "dimension": "duration"},
     "d": {"unit": "days", "dimension": "duration"},
     "weeks": {"unit": "weeks", "dimension": "duration"}, "week": {"unit": "weeks", "dimension": "duration"},
