@@ -220,6 +220,7 @@ def _provenance_table(memory: dict) -> str:
 _GRAPH_CSS = """svg{width:100%;height:auto;font:13px system-ui,sans-serif}
 .node{cursor:pointer;outline:none}.node rect{fill:#F4F8F9;stroke:#93A7B1}.node.sec rect{fill:#E6F1F4;stroke:#102A38}
 .node text{fill:#102A38;dominant-baseline:middle}.edge{fill:none;stroke:#6A828F;stroke-opacity:.45}
+.node.rep rect{fill:#D99A1E;stroke:#102A38}.node.rep text{font-weight:700}.edge.to-report{stroke:#D99A1E;stroke-opacity:.7}
 svg.focus .edge{stroke-opacity:.07}svg.focus .edge.on{stroke-opacity:.9;stroke:#102A38}
 svg.focus .node{opacity:.3}svg.focus .node.on{opacity:1}
 details{margin:.35rem 0}summary{cursor:pointer}details details{margin-left:1.2rem}"""
@@ -237,93 +238,151 @@ svg.querySelectorAll('[data-node]').forEach(n=>{const id=n.dataset.node;
  n.addEventListener('click',()=>{const d=document.getElementById(id);if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}});});"""
 
 
-_NET_CSS = """svg.net{border:1px solid #DBE6EA;border-radius:8px;background:#FBFDFD;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+_NET_CSS = """svg.net{border:1px solid #DBE6EA;border-radius:8px;background:#FBFDFD;touch-action:none;cursor:grab;
+user-select:none;-webkit-user-select:none}
 .gnode{cursor:pointer;outline:none}.gnode circle{stroke:#fff;stroke-width:1.5}.gnode text{font-size:11px;
 fill:#3C5867;text-anchor:middle;pointer-events:none}.g-topic circle{fill:#102A38}.g-topic text{font-weight:600;
-fill:#102A38}.g-literature circle{fill:#C2703D}.g-database circle{fill:#0E7C86}
-.link{stroke:#93A7B1;stroke-opacity:.55}svg.net.focus .link{stroke-opacity:.08}svg.net.focus .link.on{stroke-opacity:.9;
-stroke:#102A38}svg.net.focus .gnode{opacity:.25}svg.net.focus .gnode.on{opacity:1}
+fill:#102A38}.g-topic.out circle{fill:#93A7B1}.g-literature circle{fill:#C2703D}.g-database circle{fill:#0E7C86}
+.g-report circle{fill:#D99A1E;stroke:#102A38;stroke-width:2}.g-report text{font-size:13px;font-weight:700;fill:#102A38}
+.link{stroke:#93A7B1;stroke-opacity:.6}.link.to-report{stroke:#D99A1E;stroke-opacity:.8}
+svg.net.focus .link{stroke-opacity:.07}svg.net.focus .link.on{stroke-opacity:.95;stroke:#102A38}
+svg.net.focus .gnode{opacity:.25}svg.net.focus .gnode.on{opacity:1}
 .legend span{display:inline-block;width:.7rem;height:.7rem;border-radius:50%;margin:0 .3rem 0 .9rem;vertical-align:-1px}"""
 
-# An Obsidian-style graph: dots pushed apart, lines pulling linked dots together,
-# settling in a second or two. Drag a dot, scroll to zoom, drag the background to
-# pan; hover lights a dot's neighbours; click opens a paper or a section's facts.
+# An Obsidian-style graph with the report pinned in the middle: dots push apart,
+# lines pull linked dots together, and each kind keeps its distance from the
+# middle (topics on an inner ring, sources outside); it settles in a second or two.
+# Drag a dot, Ctrl/Cmd+scroll or pinch to zoom (plain scroll moves the page), drag
+# the background to pan. Hover follows the
+# arrows: a paper lights the topics it feeds and the report; a topic its sources
+# and the report. Click opens a paper, a topic's facts, or the report.
 # Positions start from the layout code wrote, so the page reads without JS too.
 # Reads ids from data attributes only, never writes HTML.
 _NET_JS = """(()=>{const svg=document.querySelector('svg.net');if(!svg)return;
 const vb=svg.viewBox.baseVal,W=vb.width,H=vb.height;
-const nodes=[...svg.querySelectorAll('.gnode')].map(g=>({g,id:g.dataset.id,x:+g.dataset.x,y:+g.dataset.y,r:+g.dataset.r,vx:0,vy:0}));
+const nodes=[...svg.querySelectorAll('.gnode')].map(g=>({g,id:g.dataset.id,x:+g.dataset.x,y:+g.dataset.y,r:+g.dataset.r,
+ ring:+g.dataset.ring,fixed:g.dataset.fixed==='1',vx:0,vy:0}));
 const by=Object.fromEntries(nodes.map(n=>[n.id,n]));
-const links=[...svg.querySelectorAll('.link')].map(l=>({l,a:by[l.dataset.a],b:by[l.dataset.b]}));
+const links=[...svg.querySelectorAll('.link')].map(l=>({l,a:by[l.dataset.a],b:by[l.dataset.b],len:+l.dataset.len}));
 let heat=1,running=false,drag=null,moved=false,pan=null;
 function draw(){nodes.forEach(n=>n.g.setAttribute('transform','translate('+n.x.toFixed(1)+','+n.y.toFixed(1)+')'));
- links.forEach(k=>{k.l.setAttribute('x1',k.a.x);k.l.setAttribute('y1',k.a.y);k.l.setAttribute('x2',k.b.x);k.l.setAttribute('y2',k.b.y);});}
+ links.forEach(k=>{const dx=k.b.x-k.a.x,dy=k.b.y-k.a.y,d=Math.hypot(dx,dy)||1,ux=dx/d,uy=dy/d;
+  k.l.setAttribute('x1',k.a.x+ux*k.a.r);k.l.setAttribute('y1',k.a.y+uy*k.a.r);
+  k.l.setAttribute('x2',k.b.x-ux*(k.b.r+6));k.l.setAttribute('y2',k.b.y-uy*(k.b.r+6));});}
 function tick(){nodes.forEach(a=>nodes.forEach(b=>{if(a===b)return;const dx=a.x-b.x,dy=a.y-b.y,d=Math.hypot(dx,dy)||.1,
   gap=a.r+b.r+34,f=7000/(d*d)+(d<gap?(gap-d)*.25:0);a.vx+=dx/d*f;a.vy+=dy/d*f;}));
- links.forEach(k=>{const dx=k.b.x-k.a.x,dy=k.b.y-k.a.y,d=Math.hypot(dx,dy)||.1,f=(d-200)*.012;
+ links.forEach(k=>{const dx=k.b.x-k.a.x,dy=k.b.y-k.a.y,d=Math.hypot(dx,dy)||.1,f=(d-k.len)*.012;
   k.a.vx+=dx/d*f;k.a.vy+=dy/d*f;k.b.vx-=dx/d*f;k.b.vy-=dy/d*f;});
- nodes.forEach(n=>{n.vx+=(W/2-n.x)*.002;n.vy+=(H/2-n.y)*.002;if(n!==drag){n.x+=n.vx*heat;n.y+=n.vy*heat;}n.vx*=.55;n.vy*=.55;});
+ nodes.forEach(n=>{const dx=n.x-W/2,dy=n.y-H/2,d=Math.hypot(dx,dy)||.1,f=(n.ring-d)*.06;n.vx+=dx/d*f;n.vy+=dy/d*f;
+  if(n!==drag&&!n.fixed){n.x+=n.vx*heat;n.y+=n.vy*heat;}
+  n.vx*=.55;n.vy*=.55;});
  draw();heat*=.98;if(heat>.02)requestAnimationFrame(tick);else running=false;}
 function warm(h){heat=Math.max(heat,h);if(!running){running=true;requestAnimationFrame(tick);}}
 function pt(e){const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(svg.getScreenCTM().inverse());}
 function clear(){svg.classList.remove('focus');svg.querySelectorAll('.on').forEach(x=>x.classList.remove('on'));}
-function show(n){clear();svg.classList.add('focus');n.g.classList.add('on');
- links.forEach(k=>{if(k.a===n||k.b===n){k.l.classList.add('on');k.a.g.classList.add('on');k.b.g.classList.add('on');}});}
+function show(n){clear();svg.classList.add('focus');const on=new Set([n]),todo=[n];
+ while(todo.length){const x=todo.pop();links.forEach(k=>{if(k.a===x&&!on.has(k.b)){on.add(k.b);todo.push(k.b);}});}
+ links.forEach(k=>{if(k.b===n)on.add(k.a);});
+ on.forEach(m=>m.g.classList.add('on'));links.forEach(k=>{if(on.has(k.a)&&on.has(k.b))k.l.classList.add('on');});}
 function open(n){const h=n.g.dataset.href;if(!h)return;if(h[0]==='#'){const d=document.getElementById(h.slice(1));
  if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}}else window.location.href=h;}
-nodes.forEach(n=>{n.g.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();drag=n;moved=false;svg.setPointerCapture(e.pointerId);});
+nodes.forEach(n=>{n.g.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();drag=n;moved=false;
+  svg.setPointerCapture(e.pointerId);});
  n.g.addEventListener('mouseenter',()=>{if(!drag)show(n);});n.g.addEventListener('mouseleave',()=>{if(!drag)clear();});
  n.g.addEventListener('focus',()=>show(n));n.g.addEventListener('blur',clear);
  n.g.addEventListener('keydown',e=>{if(e.key==='Enter')open(n);});});
 svg.addEventListener('pointerdown',e=>{e.preventDefault();pan={x:e.clientX,y:e.clientY,vx:vb.x,vy:vb.y};svg.setPointerCapture(e.pointerId);});
-svg.addEventListener('pointermove',e=>{if(drag){const p=pt(e);drag.x=p.x;drag.y=p.y;moved=true;warm(.3);}
+svg.addEventListener('pointermove',e=>{if(drag){if(!drag.fixed){const p=pt(e);drag.x=p.x;drag.y=p.y;moved=true;warm(.3);}}
  else if(pan){const s=vb.width/svg.clientWidth;vb.x=pan.vx-(e.clientX-pan.x)*s;vb.y=pan.vy-(e.clientY-pan.y)*s;}});
 svg.addEventListener('pointerup',()=>{if(drag&&!moved)open(drag);drag=null;pan=null;});
-svg.addEventListener('wheel',e=>{e.preventDefault();const p=pt(e),k=e.deltaY>0?1.12:1/1.12;
+svg.addEventListener('wheel',e=>{if(!e.ctrlKey&&!e.metaKey)return;e.preventDefault();const p=pt(e),k=e.deltaY>0?1.12:1/1.12;
  vb.x=p.x-(p.x-vb.x)*k;vb.y=p.y-(p.y-vb.y)*k;vb.width*=k;vb.height*=k;},{passive:false});
 warm(1);})();"""
 
 
-def _network_svg(rows: List[dict], sources: List[dict], kind: Dict[str, str], links: Dict[str, str]) -> str:
-    """The graph's SVG: one dot per section and per source (bigger with more facts),
-    one line per source-section pair. Sections start on an inner ring and sources
-    on an outer one; the page's script then lets the layout settle."""
-    width, height = 900, 640
+def _source_name(src: Optional[dict], label: str) -> str:
+    """A paper as a reader cites it ("Loureiro et al. 2015"); a database by its label."""
+    if not src or src.get("source_type") != "literature" or not src.get("authors"):
+        return label
+
+    def surname(author: str) -> str:
+        return author.split(",")[0].strip() if "," in author else author.split()[-1]
+
+    names = [surname(a) for a in src["authors"] if a and a.strip()]
+    if not names:
+        return label
+    who = names[0] if len(names) == 1 else f"{names[0]} & {names[1]}" if len(names) == 2 else f"{names[0]} et al."
+    return f"{who} {src['year']}" if src.get("year") else who
+
+
+_TOPIC_RING, _SOURCE_RING = 190, 325  # distance from the report, in graph units
+
+
+def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], links: Dict[str, str],
+                 in_report: set, has_report: bool) -> str:
+    """The graph's SVG: the report pinned in the middle, the topics around it
+    (each topic in the report pointing into it), and the papers and databases on
+    the outside, pointing into the topics they feed. Bigger dots hold more facts."""
+    width, height = 960, 720
     cx, cy = width / 2, height / 2
 
     def ring(i: int, n: int, radius: float) -> tuple:
         angle = 2 * math.pi * i / max(n, 1) - math.pi / 2
         return round(cx + radius * math.cos(angle), 1), round(cy + radius * math.sin(angle), 1)
 
-    dots, lines, pos = [], [], {}
+    def size(n_facts: int) -> float:
+        return round(5 + 2.2 * math.sqrt(n_facts), 1)
+
+    pos = {"report": (cx, cy)}
+    radii = {"report": 26.0}
     for i, r in enumerate(rows):
-        pos[f"t{i}"] = ring(i, len(rows), 120)
-    for j, _ in enumerate(sources):
-        pos[f"s{j}"] = ring(j, len(sources), 270)
+        pos[f"t{i}"], radii[f"t{i}"] = ring(i, len(rows), _TOPIC_RING), size(r["total"])
+    for j, s in enumerate(sources):
+        pos[f"s{j}"], radii[f"s{j}"] = ring(j, len(sources), _SOURCE_RING), size(s["facts"])
+
+    def line(a: str, b: str, cls: str, rest: int, weight: float, title: str) -> str:
+        (x1, y1), (x2, y2) = pos[a], pos[b]
+        d = math.hypot(x2 - x1, y2 - y1) or 1
+        ux, uy = (x2 - x1) / d, (y2 - y1) / d
+        return (f'<line class="link {cls}" data-a="{a}" data-b="{b}" data-len="{rest}" marker-end="url(#net-arrow)" '
+                f'x1="{x1 + ux * radii[a]:.1f}" y1="{y1 + uy * radii[a]:.1f}" x2="{x2 - ux * (radii[b] + 6):.1f}" '
+                f'y2="{y2 - uy * (radii[b] + 6):.1f}" stroke-width="{weight:.1f}"><title>{title}</title></line>')
+
+    lines = []
     for i, r in enumerate(rows):
+        topic = html.escape(_topic_label(r["topic"]))
         for j, s in enumerate(sources):
             n = r["counts"].get(s["source_id"])
             if n:
-                (x1, y1), (x2, y2) = pos[f"s{j}"], pos[f"t{i}"]
-                lines.append(f'<line class="link" data-a="s{j}" data-b="t{i}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" '
-                             f'stroke-width="{1 + math.log2(1 + n):.1f}"><title>{html.escape(s["label"])} → '
-                             f'{html.escape(_topic_label(r["topic"]))}: {_count(n, "fact")}</title></line>')
+                lines.append(line(f"s{j}", f"t{i}", "", 130, 1 + math.log2(1 + n),
+                                  f"{html.escape(s['label'])} → {topic}: {_count(n, 'fact')}"))
+        if r["topic"] in in_report:
+            lines.append(line(f"t{i}", "report", "to-report", 150, 2.5, f"{topic} → the report"))
 
-    def dot(node_id: str, cls: str, label: str, n_facts: int, href: str) -> str:
+    def dot(node_id: str, cls: str, label: str, title: str, href: str, fixed: bool = False) -> str:
         x, y = pos[node_id]
-        radius = round(5 + 2.2 * math.sqrt(n_facts), 1)
-        return (f'<g class="gnode {cls}" data-id="{node_id}" data-x="{x}" data-y="{y}" data-r="{radius}" '
-                f'data-href="{html.escape(href)}" '
-                f'tabindex="0" transform="translate({x},{y})"><title>{html.escape(label)}: {_count(n_facts, "fact")}'
-                f'</title><circle r="{radius}"/><text y="{radius + 12}">{html.escape(_short(label, 28))}</text></g>')
+        orbit = 0 if fixed else _TOPIC_RING if node_id[0] == "t" else _SOURCE_RING
+        return (f'<g class="gnode {cls}" data-id="{node_id}" data-x="{x}" data-y="{y}" data-r="{radii[node_id]}" '
+                f'data-ring="{orbit}" '
+                f'data-fixed="{1 if fixed else 0}" data-href="{html.escape(href)}" tabindex="0" '
+                f'transform="translate({x},{y})"><title>{html.escape(title)}</title><circle r="{radii[node_id]}"/>'
+                f'<text y="{radii[node_id] + 13}">{html.escape(_short(label, 28))}</text></g>')
 
+    dots = [dot("report", "g-report", "Report", f"The report: {_count(len(in_report & {r['topic'] for r in rows}), 'section')}",
+                "report.pdf" if has_report else "", fixed=True)]
     for i, r in enumerate(rows):
-        dots.append(dot(f"t{i}", "g-topic", _topic_label(r["topic"]), r["total"], f"#t{i}"))
+        label = _topic_label(r["topic"])
+        out = r["topic"] not in in_report
+        dots.append(dot(f"t{i}", "g-topic" + (" out" if out else ""), label,
+                        f"{label}: {_count(r['total'], 'fact')}" + (" (not in this report)" if out else ""), f"#t{i}"))
     for j, s in enumerate(sources):
-        dots.append(dot(f"s{j}", f"g-{kind.get(s['source_id'], 'database')}", s["label"], s["facts"],
-                        links.get(s["source_id"], "")))
-    return (f'<svg class="net" viewBox="0 0 {width} {height}" role="img" aria-label="Graph of sources and report '
-            f'sections">{"".join(lines)}{"".join(dots)}</svg>')
+        src = meta.get(s["source_id"])
+        dots.append(dot(f"s{j}", f"g-{(src or {}).get('source_type', 'database')}", _source_name(src, s["label"]),
+                        f"{s['label']}: {_count(s['facts'], 'fact')}", links.get(s["source_id"], "")))
+    arrow = ('<defs><marker id="net-arrow" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="7" markerHeight="7" '
+             'markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#6A828F"/></marker></defs>')
+    return (f'<svg class="net" viewBox="0 0 {width} {height}" role="img" aria-label="Graph: sources feed topics, '
+            f'topics feed the report">{arrow}{"".join(lines)}{"".join(dots)}</svg>')
 
 
 def _count(n: int, word: str) -> str:
@@ -340,14 +399,16 @@ def _fact_target(e: dict, links: Dict[str, str]) -> str:
     return f"{link}#{e['fact_id']}" if e["source_type"] == "literature" else link
 
 
-def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool) -> str:
-    """provenance.html (#59, #104): sources -> report sections -> facts, offline.
+def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
+                     report_topics: Optional[List[str]] = None) -> str:
+    """provenance.html (#59, #104): sources -> topics -> the report, offline.
 
-    Drawn by code (no chart library, nothing fetched): an Obsidian-style graph of
-    sources and sections, then the same links as a flow (sources left, sections
-    right, thicker with more facts). Below them every section opens into its
-    sources and their facts, collapsed by default, so the page also works
-    without JavaScript."""
+    Drawn by code (no chart library, nothing fetched): an Obsidian-style graph
+    with the report in the middle, then the same links as a flow (sources, then
+    sections, then the report, thicker with more facts). Below them every section
+    opens into its sources and their facts, collapsed by default, so the page also
+    works without JavaScript. `report_topics`: the sections the report includes;
+    None counts every section as in it."""
     species = memory["build_log"].get("species_name") or memory["build_log"]["universal_id"]
     p = provenance(memory)
     rows, sources = p["rows"], [s for s in p["sources"] if s["facts"]]
@@ -356,18 +417,21 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool) -> s
             f"{' · <a href=\"report.pdf\">report (PDF)</a>' if has_report else ''}</p>")
     if not rows:
         return _page(f"Provenance · {species}", head + "<p class='muted'>No facts in any section yet.</p>")
-    kind = {s["source_id"]: s["source_type"] for s in memory["sources"]}
+    meta = {s["source_id"]: s for s in memory["sources"]}
+    kind = {sid: s["source_type"] for sid, s in meta.items()}
+    in_report = set(report_topics) if report_topics is not None else {r["topic"] for r in rows}
     mark = {"database": "◆ ", "literature": "¶ "}
-    # Sources on the left flow into the sections they support, on the right.
-    src_w, sec_x, width, box_h = 360, 660, 960, 26
+    # Sources on the left flow into the sections they support, and those into the report.
+    src_w, sec_x, sec_w, rep_x, width, box_h = 330, 470, 260, 860, 1000, 26
     height = max(len(rows), len(sources)) * 34 + 10
 
     def y(i: int, n: int) -> float:
         return round(5 + (i + 0.5) * (height - 10) / n, 1)
 
     edges, nodes = [], []
-    mid = (src_w + sec_x) / 2
+    mid, rep_mid, rep_y = (src_w + sec_x) / 2, (sec_x + sec_w + rep_x) / 2, height / 2
     for i, r in enumerate(rows):
+        label = _topic_label(r["topic"])
         for j, s in enumerate(sources):
             n = r["counts"].get(s["source_id"])
             if n:
@@ -375,23 +439,34 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool) -> s
                 edges.append(
                     f'<path class="edge" data-a="t{i}" data-b="s{j}" stroke-width="{1 + 1.6 * math.log2(1 + n):.1f}" '
                     f'marker-end="url(#arrow)" d="M{src_w},{ys} C{mid},{ys} {mid},{yt} {sec_x - 6},{yt}"><title>'
-                    f'{html.escape(s["label"])} → {html.escape(_topic_label(r["topic"]))}: {_count(n, "fact")}</title></path>')
-        label = _topic_label(r["topic"])
+                    f'{html.escape(s["label"])} → {html.escape(label)}: {_count(n, "fact")}</title></path>')
+        if r["topic"] in in_report:
+            yt = y(i, len(rows))
+            edges.append(
+                f'<path class="edge to-report" data-a="t{i}" data-b="r" stroke-width="2.5" marker-end="url(#arrow)" '
+                f'd="M{sec_x + sec_w},{yt} C{rep_mid},{yt} {rep_mid},{rep_y} {rep_x - 6},{rep_y}"><title>'
+                f'{html.escape(label)} → the report</title></path>')
+        out = "" if r["topic"] in in_report else " (not in this report)"
         nodes.append(
             f'<g class="node sec" data-node="t{i}" tabindex="0"><title>{html.escape(label)}: {_count(r["total"], "fact")} '
-            f'from {_count(r["n_sources"], "source")}</title><rect x="{sec_x}" y="{y(i, len(rows)) - box_h / 2}" '
-            f'width="{width - sec_x}" height="{box_h}" rx="6"/><text x="{sec_x + 10}" y="{y(i, len(rows))}">'
-            f'{html.escape(_short(label, 32))} · {r["total"]}</text></g>')
+            f'from {_count(r["n_sources"], "source")}{out}</title><rect x="{sec_x}" y="{y(i, len(rows)) - box_h / 2}" '
+            f'width="{sec_w}" height="{box_h}" rx="6"/><text x="{sec_x + 10}" y="{y(i, len(rows))}">'
+            f'{html.escape(_short(label, 30))} · {r["total"]}</text></g>')
     for j, s in enumerate(sources):
-        text = mark.get(kind.get(s["source_id"]), "") + s["label"]
+        text = mark.get(kind.get(s["source_id"]), "") + _source_name(meta.get(s["source_id"]), s["label"])
         nodes.append(
-            f'<g class="node" data-node="s{j}" tabindex="0"><title>{html.escape(text)}: {_count(s["facts"], "fact")}</title>'
-            f'<rect x="0" y="{y(j, len(sources)) - box_h / 2}" width="{src_w}" height="{box_h}" rx="6"/>'
-            f'<text x="10" y="{y(j, len(sources))}">{html.escape(_short(text, 44))} · {s["facts"]}</text></g>')
+            f'<g class="node" data-node="s{j}" tabindex="0"><title>{html.escape(s["label"])}: '
+            f'{_count(s["facts"], "fact")}</title><rect x="0" y="{y(j, len(sources)) - box_h / 2}" width="{src_w}" '
+            f'height="{box_h}" rx="6"/><text x="10" y="{y(j, len(sources))}">{html.escape(_short(text, 40))} · '
+            f'{s["facts"]}</text></g>')
+    nodes.append(
+        f'<g class="node rep" data-node="r" tabindex="0"><title>The report</title><rect x="{rep_x}" '
+        f'y="{rep_y - 20}" width="{width - rep_x}" height="40" rx="8"/><text x="{rep_x + 14}" y="{rep_y}">'
+        f'Report</text></g>')
     arrow = ('<defs><marker id="arrow" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="8" markerHeight="8" '
              'markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#6A828F"/></marker></defs>')
-    svg = (f'<svg class="prov" viewBox="0 0 {width} {height}" role="img" aria-label="Sources and the report sections '
-           f'they support">{arrow}{"".join(edges)}{"".join(nodes)}</svg>')
+    svg = (f'<svg class="prov" viewBox="0 0 {width} {height}" role="img" aria-label="Sources feed the report sections, '
+           f'which feed the report">{arrow}{"".join(edges)}{"".join(nodes)}</svg>')
 
     by_pair = defaultdict(list)
     for e in facts(memory):
@@ -412,16 +487,17 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool) -> s
     note = ("<p class='muted'>Listed in the package but not counted (removed by the verifier or dropped): "
             + html.escape("; ".join(f"{s['label']} {s['not_reaching']}" for s in left_out)) + ".</p>"
             if left_out else "")
-    legend = ("<p class='legend muted'><span style='background:#C2703D'></span>paper"
-              "<span style='background:#0E7C86'></span>database<span style='background:#102A38'></span>report section"
-              " · a bigger dot holds more facts</p>")
-    body = (head + "<h2>Graph</h2><p>Every paper, database and report section as a dot; a line joins a source to "
-            "each section it feeds. Drag a dot, scroll to zoom, drag the background to move around. Point at a dot "
-            "to light up its neighbours; click a paper to read its highlighted passages, or a section to list its "
-            f"facts below.</p>{legend}{_network_svg(rows, sources, kind, links)}"
-            "<h2>Flow into each section</h2><p>The same links in rows. Each line runs from a source (left) to a "
-            "section it supports (right); a thicker line means more facts. ◆ marks a database, ¶ a paper. Point at "
-            "a box to see only its lines; click a section to open its facts below.</p>"
+    legend = ("<p class='legend muted'><span style='background:#D99A1E'></span>the report"
+              "<span style='background:#102A38'></span>topic (report section)<span style='background:#C2703D'></span>"
+              "paper<span style='background:#0E7C86'></span>database · a bigger dot holds more facts</p>")
+    body = (head + "<h2>Graph</h2><p>The report sits in the middle. Each topic it covers points into it, and every "
+            "paper and database points into the topics it feeds. Drag a dot, Ctrl+scroll (or pinch) to zoom, drag the "
+            "background to move around. Point at a paper to follow its arrows through the topics to the report; click a paper to "
+            "read its highlighted passages, a topic to list its facts below, or the report to open it.</p>"
+            f"{legend}{_network_svg(rows, sources, meta, links, in_report, has_report)}"
+            "<h2>Flow into the report</h2><p>The same links in rows: sources (left) feed the topics they support "
+            "(middle), which make up the report (right). A thicker line means more facts. ◆ marks a database, ¶ a "
+            "paper. Point at a box to see only its lines; click a topic to open its facts below.</p>"
             f"{svg}<h2>Facts behind each section</h2><p class='muted'>Every fact id opens the highlighted passage "
             f"or the database reply.</p>{''.join(sections)}{note}"
             f"<script>{_GRAPH_JS}</script><script>{_NET_JS}</script>")
@@ -668,10 +744,11 @@ def _sqlite_bytes(memory: dict, fact_rows: List[dict], sources: List[dict], raw_
         con.close()
 
 
-def build_package(workspace: Path, universal_id: str, out_path: Path,
-                  report_pdf: Optional[Path] = None, full_text: bool = False) -> Path:
+def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf: Optional[Path] = None,
+                  full_text: bool = False, report_topics: Optional[List[str]] = None) -> Path:
     """Write the evidence package zip to out_path and return it. Everything sits
-    in one folder named after the zip (out_path.stem)."""
+    in one folder named after the zip (out_path.stem). `report_topics`: the
+    sections the report includes, so the graph points only those at the report."""
     workspace = Path(workspace)
     memory = load_memory(workspace, universal_id)
     markdown = paper_markdown(workspace)
@@ -710,7 +787,7 @@ def build_package(workspace: Path, universal_id: str, out_path: Path,
         has_report = bool(report_pdf) and Path(report_pdf).is_file()
         if has_report:
             z.write(report_pdf, f"{root}/report.pdf")
-        put("provenance.html", _provenance_page(memory, links, has_report))
+        put("provenance.html", _provenance_page(memory, links, has_report, report_topics))
         species = memory["build_log"].get("species_name") or universal_id
         put("README.txt", _README.format(species=species))
         put(f"{_DATA}/README.txt", _DATA_README)
