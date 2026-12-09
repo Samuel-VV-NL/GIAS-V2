@@ -68,6 +68,8 @@ def resolve_species(
             - synonym_origin: {name: [sources]} — which of GBIF/WoRMS reported each synonym
             - synonym_sources_failed: list of sources whose synonym fetch errored
               (empty = synonym_list is complete; non-empty = it may be incomplete)
+            - research_names: corrected_name + the synonyms the literature search
+              also uses (#177); synonym_papers: {synonym: papers only under it, or None}
     """
     cache_manager = get_cache_manager(session_id=session_id)
     cache_dir = cache_manager.species_context_dir()
@@ -236,6 +238,7 @@ def _build_resolution(user_input: str, on_step: Callable[[str], None]) -> Dict[s
             synonym_list.append(syn)
 
     print(f"  Final synonym list ({len(synonym_list)} names): {synonym_list}")
+    research_names, synonym_papers = _research_names(corrected_name, synonym_list[1:], on_step)
     # Which database(s) reported each name, keyed by the cleaned name as it appears in
     # synonym_list (cleaning strips authors, so match on the cleaned form).
     synonym_origin: Dict[str, List[str]] = {}
@@ -257,12 +260,59 @@ def _build_resolution(user_input: str, on_step: Callable[[str], None]) -> Dict[s
         # Which name was searched and why, decided by code from GBIF's answers (#112).
         "name_match": name_match,
         "synonym_origin": synonym_origin,
+        # Names the literature search uses: the accepted name, then the synonyms
+        # that carry literature of their own, with the counts behind the choice (#177).
+        "research_names": research_names,
+        "synonym_papers": synonym_papers,
         # Sources whose synonym fetch raised an error (network/API failure). Empty list
         # means every source was reached — so an empty synonym_list is then a genuine
         # "this species has no synonyms", not a silent outage. Non-empty means the
         # synonym_list may be incomplete.
         "synonym_sources_failed": sources_failed
     }
+
+
+# A synonym joins the literature search when OpenAlex finds at least this many
+# papers that use it and not the accepted name (Orconectes limosus: 815;
+# most synonyms: 0-2). The most-used ones first, at most RESEARCH_SYNONYMS_MAX (#177).
+RESEARCH_SYNONYM_MIN_PAPERS = 10
+RESEARCH_SYNONYMS_MAX = 3
+
+
+def _research_names(accepted: str, synonyms: List[str],
+                    on_step: Callable[[str], None]) -> tuple:
+    """
+    Pick the synonyms the literature search uses, by the papers each adds (#177).
+
+    A count OpenAlex could not give is None and its synonym is left out: the
+    search then falls back to fewer names, never to guessed ones.
+
+    Returns:
+        (research_names, synonym_papers): [accepted, synonyms used...] and
+        {synonym: papers with it and not the accepted name, or None}
+    """
+    if not synonyms:
+        return [accepted], {}
+    on_step(f"Counting papers for {len(synonyms)} synonyms")
+    import requests
+    from concurrent.futures import ThreadPoolExecutor
+    from core.utils.subrequest_failures import submit_in_context
+    from functionalities.source_finding.api.openalex_search import openalex_count_without
+
+    def count(name: str) -> Optional[int]:
+        try:
+            return openalex_count_without(name, accepted)
+        except (requests.exceptions.RequestException, KeyError, ValueError) as e:
+            print(f"  ⚠ OpenAlex paper count failed for '{name}': {e}")
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {name: submit_in_context(pool, count, name) for name in synonyms}
+        synonym_papers = {name: f.result() for name, f in futures.items()}
+    used = sorted((n for n, c in synonym_papers.items() if c is not None and c >= RESEARCH_SYNONYM_MIN_PAPERS),
+                  key=lambda n: -synonym_papers[n])[:RESEARCH_SYNONYMS_MAX]
+    print(f"  Literature search names: {[accepted] + used}")
+    return [accepted] + used, synonym_papers
 
 
 # WoRMS synonyms are a bonus here (GBIF gives synonyms too), so a slow or
