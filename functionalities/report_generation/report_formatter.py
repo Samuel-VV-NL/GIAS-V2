@@ -768,14 +768,17 @@ class ReportDataBuilder:
         self, universal_id: str, category: str, skip_fields: frozenset = frozenset(),
     ) -> List[Dict[str, Any]]:
         """Return research extracts for one category as
-        [{quote, source, verdict?}]: the approved paper passages filed under it
+        [{quote, source, passage?, verdict?}]: the approved paper passages filed under it
         in the fact memory. Deduped by (quote, source); a quote contained in a
         longer quote of the same source is dropped (fields of one paragraph).
         `skip_fields` are fields already shown elsewhere (e.g. the regulatory box)."""
         if not universal_id or not category:
             return []
+        from core.fact_memory.evidence_package import paper_pages
+
         memory = _memory(universal_id)
         titles = {s["source_id"]: s.get("label") or s.get("upload_name") for s in memory["sources"]}
+        pages = paper_pages(memory)
         out: List[Dict[str, Any]] = []
         seen: set = set()
         for e in memory["evidence"]:
@@ -792,6 +795,8 @@ class ReportDataBuilder:
                 continue
             seen.add(key)
             item: Dict[str, Any] = {"quote": quote, "source": source}
+            if e["source_id"] in pages:  # the passage, highlighted, in the evidence package (#104)
+                item["passage"] = f"{pages[e['source_id']]}.html#{e['fact_id']}"
             if e.get('verdict'):
                 item["verdict"] = e['verdict']
             out.append(item)
@@ -894,6 +899,22 @@ class ReportDataBuilder:
             refs.append(ref)
 
         return refs
+
+    def link_paper_pages(self, references: List[Dict[str, Any]], universal_id: str) -> None:
+        """Give each paper reference its highlighted page in the evidence package
+        (`package_page`, #104), matched by title as build_references keys them."""
+        from core.fact_memory.evidence_package import paper_pages
+
+        memory = _memory(universal_id)
+        pages = paper_pages(memory)
+        by_title = {title.strip().lower(): pages[s["source_id"]] for s in memory["sources"]
+                    if s["source_id"] in pages for title in (s.get("label"), s.get("upload_name")) if title}
+        for ref in references:
+            for name in (ref.get("key"), *(ref.get("aliases") or [])):
+                page = by_title.get(str(name or "").strip().lower())
+                if page:
+                    ref["package_page"] = f"{page}.html"
+                    break
 
     @staticmethod
     def _dedupe_research_sources(

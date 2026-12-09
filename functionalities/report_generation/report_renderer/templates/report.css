@@ -199,6 +199,7 @@ a.src{ text-decoration:none; }                      /* chip is a link → no und
 .badge--ai{ background:var(--cyan-wash); color:var(--ocean-700); }   /* AI-assisted narrative marker */
 .evidence__cite{ font-family:var(--mono); font-size:8pt; color:var(--slate); }
 a.evidence__cite{ text-decoration:none; }
+a.evidence__passage{ color:var(--ocean); text-decoration:none; font-family:var(--mono); font-size:8pt; }
 
 /* ============================================================
    6 · CONFLICT (minority surfaced explicitly)  — optional callout

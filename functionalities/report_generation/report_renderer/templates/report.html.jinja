@@ -242,6 +242,7 @@
           {% set ec = report.source_citations.get(e.source) %}
           {% if ec %}<a class="evidence__cite" href="#{{ ec.anchor }}">{{ e.source }}{% if ec.marker %} {{ ec.marker }}{% endif %}</a>
           {% else %}<span class="evidence__cite">{{ e.source }}</span>{% endif %}{% if e.page %} <span class="evidence__cite">· {{ e.page }}</span>{% endif %}
+          {%- if e.passage %} <a class="evidence__cite evidence__passage" href="{{ e.passage|package_link }}">&#9656; highlighted passage</a>{% endif %}
         </div>
       </div>
       {% endfor %}
@@ -329,7 +330,8 @@
         <div><h2>Appendix · evidence overview</h2>
           <p class="sec-sub">{{ ev.numbers.facts }} facts: {{ ev.numbers.database_facts }} from databases (&#9670;), {{ ev.numbers.paper_facts }} from papers (&#182;).
             {{ ev.numbers.not_facts }} database records (ids, metadata, empty) and {{ ev.numbers.passages_removed }} removed paper passages are not counted.
-            Every fact, with its passage highlighted, is in the evidence package built with this report: open START_HERE.html.</p></div></div><div class="sec-rule"></div></div>
+            Every fact, with its passage highlighted, is in the evidence package built with this report: open START_HERE.html.
+            The &#9656; links open a highlighted passage when this PDF is opened from the unzipped package folder.</p></div></div><div class="sec-rule"></div></div>
       <table class="tbl tbl-evidence">
         <thead><tr><th>Section</th><th class="num">&#9670; databases</th><th class="num">&#182; papers</th></tr></thead>
         <tbody>{% for r in ev.by_topic %}<tr><td class="k">{{ r.topic }}</td><td class="num">{{ r.database }}</td><td class="num">{{ r.literature }}</td></tr>{% endfor %}</tbody>
@@ -356,7 +358,8 @@
           {%- for v in r.variant_links %}
           <div class="ref-link"><span class="sci">{{ v.name }}</span> <a class="mono" href="{{ v.url }}">{{ v.url }}</a>{% if v.introduced_url %} · <a class="mono" href="{{ v.introduced_url }}">introduced register</a>{% endif %}</div>
           {%- endfor %}
-          {%- elif r.link %} <a class="mono" href="{{ r.link }}">{{ r.link }}</a>{% endif %}</div>
+          {%- elif r.link %} <a class="mono" href="{{ r.link }}">{{ r.link }}</a>{% endif %}
+          {%- if r.package_page %} <a class="evidence__passage" href="{{ r.package_page|package_link }}">&#9656; highlighted passages</a>{% endif %}</div>
         {% endfor %}
       </div>
       {% endif %}
