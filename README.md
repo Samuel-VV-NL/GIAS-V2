@@ -113,6 +113,10 @@ Synthesises all gathered information into a comprehensive PDF species intelligen
 - Includes species image/silhouette, EU distribution map, GuardIAS logo, and citations
 - Inline PDF preview and one-click download from the Report screen
 - Covers both database and research-extracted data
+- **Evidence package** built with every report: one zip with the PDF, a `START_HERE.html`
+  guide, a provenance diagram (report sections → sources → facts, offline), each paper with
+  its passages highlighted, the database replies as received, and the facts as CSV/SQLite with
+  every column explained
 
 ---
 
