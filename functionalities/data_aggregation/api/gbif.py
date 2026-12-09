@@ -22,6 +22,11 @@ from core.utils.subrequest_failures import record_failure, submit_in_context
 # GBIF API CONFIGURATION
 # ============================================================================
 GBIF_API_BASE = "https://api.gbif.org/v1"
+# Name matching uses v2 (v1 /species/match is deprecated), pinned to the GBIF
+# backbone: its keys are the ones the v1 data calls below accept. Catalogue of
+# Life XR answers with string ids (e.g. "7WLRT") that those calls reject (#160).
+GBIF_MATCH_URL = "https://api.gbif.org/v2/species/match"
+GBIF_BACKBONE_KEY = "d7dddbf4-2cf0-4f39-9b2a-bb099caae36c"
 # Set a user-agent to be a good internet citizen.
 HEADERS = {
     "User-Agent": f"GuardIAS/1.0 (contact: {get_contact_email()})"
@@ -36,12 +41,11 @@ REQUEST_TIMEOUT = 15
 def _get_gbif_species_match(species_name: str) -> Optional[Dict[str, Any]]:
     """Internal helper to match a species name and get its core data and usageKey."""
     try:
-        match_url = f"{GBIF_API_BASE}/species/match"
-        match_params = {"name": species_name, "verbose": True}
-        
-        match_response = http_get(match_url, params=match_params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+        match_params = {"scientificName": species_name, "checklistKey": GBIF_BACKBONE_KEY, "verbose": True}
+
+        match_response = http_get(GBIF_MATCH_URL, params=match_params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
         match_response.raise_for_status()
-        match_data = match_response.json()
+        match_data = _flat_match(match_response.json())
 
         if match_data.get("matchType") == "NONE" or not match_data.get("usageKey"):
             return None
@@ -52,6 +56,34 @@ def _get_gbif_species_match(species_name: str) -> Optional[Dict[str, Any]]:
         print(f"Error matching species '{species_name}': {e}")
         record_failure("match")
         return None
+
+
+def _flat_match(answer: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    A v2 match answer in the flat field names GIAS reads (#160).
+
+    `acceptedName` is the accepted usage's own name. v1 only gave `species`,
+    the species-rank parent, so a synonym of a variety came out wrong
+    (Pueraria lobata → "Pueraria montana" instead of P. montana var. lobata).
+    Backbone keys come as numeric strings; they go back to ints.
+    """
+    usage = answer.get("usage") or {}
+    accepted = answer.get("acceptedUsage") or {}
+    diagnostics = answer.get("diagnostics") or {}
+    ranks = {c.get("rank"): c.get("name") for c in answer.get("classification") or []}
+    return {
+        "usageKey": int(usage["key"]) if usage.get("key") else None,
+        "acceptedUsageKey": int(accepted["key"]) if accepted.get("key") else None,
+        "scientificName": usage.get("name"),
+        "canonicalName": usage.get("canonicalName"),
+        "acceptedName": (accepted or usage).get("canonicalName"),
+        "rank": usage.get("rank"),
+        "status": usage.get("status"),
+        "matchType": diagnostics.get("matchType"),
+        "confidence": diagnostics.get("confidence"),
+        **{rank.lower(): ranks.get(rank) for rank in ("KINGDOM", "PHYLUM", "CLASS", "ORDER", "FAMILY", "GENUS")},
+        "alternatives": [_flat_match(a) for a in diagnostics.get("alternatives") or []],
+    }
 
 
 def points_to(match_data: Dict[str, Any], accepted_key: int) -> bool:

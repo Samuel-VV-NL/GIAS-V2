@@ -123,8 +123,7 @@ def name_verdict(user_input: str, chosen: str, input_match: Optional[Dict[str, A
     the AI name check decided alone). The message is written by code; the AI's
     only part is the name check that turned free text into `chosen`.
     """
-    accepted = (chosen_match.get("species") if chosen_match.get("status") in _SYNONYM_STATUSES
-                else chosen_match.get("canonicalName")) or chosen
+    accepted = chosen_match.get("acceptedName") or chosen
     gbif = {k: chosen_match.get(k) for k in ("matchType", "confidence", "status", "rank")}
     typed = user_input.strip()
 
@@ -132,9 +131,9 @@ def name_verdict(user_input: str, chosen: str, input_match: Optional[Dict[str, A
         return {"category": category, "level": level, "message": message, "input": typed,
                 "chosen": chosen, "accepted_name": accepted, "gbif": gbif}
 
-    rivals = sorted({a.get("species") or a.get("canonicalName") for a in chosen_match.get("alternatives") or []
+    rivals = sorted({a.get("acceptedName") for a in chosen_match.get("alternatives") or []
                      if a.get("matchType") == "EXACT" and a.get("rank") in _SPECIES_RANKS
-                     and (a.get("species") or a.get("canonicalName")) not in (None, accepted)})
+                     and a.get("acceptedName") not in (None, accepted)})
     if rivals:
         return verdict("ambiguous", "check", f"GBIF also matches this name to {', '.join(rivals)}: check manually.")
     if chosen_match.get("status") == "DOUBTFUL":
@@ -145,10 +144,10 @@ def name_verdict(user_input: str, chosen: str, input_match: Optional[Dict[str, A
     if chosen_match.get("status") in _SYNONYM_STATUSES:
         return verdict("synonym", "info", f"{chosen} is a synonym in GBIF; accepted name {accepted}.")
     if typed.lower() == chosen.lower():
-        if chosen_match.get("matchType") == "FUZZY":
+        if chosen_match.get("matchType") == "VARIANT":
             return verdict("spelling", "info", f"GBIF reads it as {accepted} (spelling variant).")
         return verdict("exact", "ok", f"Exact match in GBIF ({(chosen_match.get('status') or '').lower()}).")
-    if input_match and input_match.get("matchType") == "FUZZY" and \
+    if input_match and input_match.get("matchType") == "VARIANT" and \
             (input_match.get("canonicalName") or "").lower() == chosen.lower():
         return verdict("spelling", "info", f"Spelling variant of {chosen} (GBIF).")
     if not input_match or input_match.get("matchType") in (None, "NONE", "HIGHERRANK"):
