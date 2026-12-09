@@ -47,8 +47,10 @@ CODE_DEFAULT = {"is_established", "invasion_status", "risk_level"}
 # pathways, habitats and source regions.
 DERIVED = {"pathways_aquanis", "pathways_easin", "habitat_types", "source_regions"}
 
-# Map layers, kept, not counted as facts: GBIF's point sample, and its count of
-# every occurrence record beside the density layer (`occurrence_summary`, #175).
+# Map layers, kept, not counted as facts: GBIF's count of every occurrence
+# record beside the density layer (`occurrence_summary`, #175). No longer
+# fetched, `occurrence_sample` (50 points) stays listed: caches saved before
+# #175 still hold it, and their rebuilt memory must not count it as 50 facts.
 MAP_LAYER = {"occurrence_sample", "occurrence_summary"}
 
 

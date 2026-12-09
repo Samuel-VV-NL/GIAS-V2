@@ -4,8 +4,8 @@
 """
 GBIF Core Species Data Retrieval Module
 A streamlined module to retrieve core taxonomic data, synonyms, vernacular names,
-habitat details, distribution records, and a sample of occurrence records
-from the GBIF API. Wrapped for Haystack integration.
+habitat details, distribution records, and GBIF's count and map of every
+occurrence record from the GBIF API. Wrapped for Haystack integration.
 """
 
 import io
@@ -259,71 +259,12 @@ def get_records_per_name(usage_key: int, names: list) -> Dict[str, int]:
     return {name: by_key.get(binomial_key(name), 0) for name in names}
 
 
-def get_occurrence_sample(usage_key: int, limit: int = 50) -> list:
-    """Gets a sample of occurrence records with comprehensive data fields.
-
-    Filters to coordinate-bearing PRESENT records only — no-coordinate records
-    carry no geographic signal for an invasive species intelligence system.
-    Limit raised from 5 → 50 for meaningful geographic coverage.
-    """
-    try:
-        search_url = f"{GBIF_API_BASE}/occurrence/search"
-        params = {
-            "taxonKey": usage_key,
-            "limit": limit,
-            "hasCoordinate": True,
-            "occurrenceStatus": "PRESENT"
-        }
-        search_response = http_get(search_url, params=params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
-        search_response.raise_for_status()
-        results = search_response.json().get("results", [])
-
-        occurrences = []
-        for occ in results:
-            occurrences.append({
-                'key': occ.get('key'),
-                'decimalLatitude': occ.get('decimalLatitude'),
-                'decimalLongitude': occ.get('decimalLongitude'),
-                'coordinateUncertaintyInMeters': occ.get('coordinateUncertaintyInMeters'),
-                'depth': occ.get('depth'),
-                'depthAccuracy': occ.get('depthAccuracy'),
-                'eventDate': occ.get('eventDate'),
-                'year': occ.get('year'),
-                'month': occ.get('month'),
-                'day': occ.get('day'),
-                'countryCode': occ.get('countryCode'),
-                'stateProvince': occ.get('stateProvince'),
-                'locality': occ.get('locality'),
-                'verbatimLocality': occ.get('verbatimLocality'),
-                'waterBody': occ.get('waterBody'),
-                'habitat': occ.get('habitat'),
-                'basisOfRecord': occ.get('basisOfRecord'),
-                'samplingProtocol': occ.get('samplingProtocol'),
-                'degreeOfEstablishment': occ.get('degreeOfEstablishment'),
-                'pathway': occ.get('pathway'),
-                'recordedBy': occ.get('recordedBy'),
-                'identifiedBy': occ.get('identifiedBy'),
-                'dateIdentified': occ.get('dateIdentified'),
-                'institutionCode': occ.get('institutionCode'),
-                'collectionCode': occ.get('collectionCode'),
-                'catalogNumber': occ.get('catalogNumber'),
-                'typeStatus': occ.get('typeStatus'),
-                'establishmentMeans': occ.get('establishmentMeans'),
-                'occurrenceStatus': occ.get('occurrenceStatus'),
-                'individualCount': occ.get('individualCount')
-            })
-        return occurrences
-
-    except requests.exceptions.RequestException:
-        record_failure("occurrence_sample")
-        return []
-
-
-def get_occurrence_summary(usage_key: int, top: int = 5) -> dict:
+def get_occurrence_summary(usage_key: int, top: int = 3) -> dict:
     """GBIF's count of every occurrence record of the species, from one facet call (#175).
 
     The numbers beside the map's density layer: all records, records per
-    country (map hover), and the datasets holding most of them, by name. The
+    country (map hover), and the datasets holding most of them, by name (the
+    legend names 3; each name is a ~35 KB dataset record, so no more). The
     names show how much is citizen science (iNaturalist, Observation.org);
     GBIF's metadata does not flag that reliably, so we do not label it.
     Test mode: nothing (a request the recordings do not hold).
@@ -572,7 +513,6 @@ def get_core_species_data(species_name: str, accepted_key: Optional[int] = None)
         'references':           (get_species_references, usage_key),
         'type_specimens':       (get_type_specimens, usage_key),
         'children_taxa':        (get_species_children, usage_key),
-        'occurrence_sample':    (get_occurrence_sample, usage_key),
     }
     # GBIF's count of all records: once, for the accepted taxon, whose records
     # include every synonym's; the map and legend read that one (#175).
@@ -614,7 +554,6 @@ def get_core_species_data(species_name: str, accepted_key: Optional[int] = None)
         'references':           results.get('references', []),
         'type_specimens':       results.get('type_specimens', []),
         'children_taxa':        results.get('children_taxa', []),
-        'occurrence_sample':    results.get('occurrence_sample', []),
         'occurrence_summary':   results.get('occurrence_summary', {}),
         'metadata': {
             'gbif_key': usage_key,
