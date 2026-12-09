@@ -26,6 +26,7 @@ from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
 
 from functionalities.report_generation.display_utils import INTERNAL_SOURCE_LABELS
+from core.utils.species_name_utils import merge_name_variants
 
 # Canonical taxonomic ranks, in display order — drives the classification table.
 _RANK_ORDER = ['kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species']
@@ -312,7 +313,8 @@ class ReportDataBuilder:
     # PER-SECTION BLOCKS  (facts / classification / clouds / tables / notes)
     # =====================================================================
     def build_section_blocks(
-        self, category: str, category_fields: Dict[str, Any]
+        self, category: str, category_fields: Dict[str, Any],
+        accepted_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Partition one category's cleaned fields into the template's section
         blocks by value shape — the single routing policy that replaces the old
@@ -391,10 +393,9 @@ class ReportDataBuilder:
                 self._route_records(blocks, label, records, self._all_sources(entries))
             elif isinstance(fact, list):
                 # scalar list (e.g. synonyms) — union the lists across all entries.
-                # Synonyms get author/year stripped first so the same name from
-                # different databases dedups to one chip carrying every source.
                 cloud = self._scalar_cloud(
-                    label, entries, normalize='synonym' in field.lower())
+                    label, entries, synonyms='synonym' in field.lower(),
+                    accepted_name=accepted_name)
                 if cloud:
                     blocks["clouds"].append(cloud)
             else:
@@ -428,14 +429,14 @@ class ReportDataBuilder:
         return out
 
     def _scalar_cloud(self, label: str, entries: List[Dict[str, Any]],
-                      normalize: bool = False) -> Optional[Dict[str, Any]]:
+                      synonyms: bool = False,
+                      accepted_name: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """List-of-scalar fields (synonyms, codes) → one deduped chip cloud,
         unioned across every source's list so nothing is dropped. Each chip keeps
         EVERY database that reported it (sources), so all provenance links survive
-        instead of collapsing to one. With `normalize`, author/year is stripped
-        from each value (synonyms) so the same name from different databases
-        dedups together. Dict items in a mixed list are coerced to a readable
-        label rather than dumped raw."""
+        instead of collapsing to one. Synonyms keep their authorship and follow
+        `merge_name_variants` (#129). Dict items in a mixed list are coerced to a
+        readable label rather than dumped raw."""
         seen: Dict[str, Dict[str, Any]] = {}
         items: List[Dict[str, Any]] = []
         for entry in entries:
@@ -447,8 +448,6 @@ class ReportDataBuilder:
                 text = self._chip_text(v)
                 if not text:
                     continue
-                if normalize:
-                    text = self._strip_author(text)
                 item = seen.get(text.lower())
                 if item is None:
                     item = {"text": text, "sources": []}
@@ -457,26 +456,10 @@ class ReportDataBuilder:
                 for s in srcs:
                     if s not in item["sources"]:
                         item["sources"].append(s)
+        if synonyms:
+            merged = merge_name_variants({i["text"]: i["sources"] for i in items}, accepted_name)
+            items = [{"text": t, "sources": s} for t, s in merged.items()]
         return {"label": label, "items": items} if items else None
-
-    @staticmethod
-    def _strip_author(text: str) -> str:
-        """Reduce a synonym string to its scientific name (genus + epithets),
-        dropping author/year so the same name from different databases dedups to
-        one chip. 'Oncorhynchus scouleri (Richardson, 1836)' and 'Oncorhynchus
-        scouleri' → 'Oncorhynchus scouleri'. Non-name strings return unchanged."""
-        t = re.sub(r'\([^)]*\)', ' ', text)   # parenthetical author, e.g. (Richardson, 1836)
-        t = t.split(',')[0]                    # trailing ", 1836" / author after a comma
-        tokens = t.split()
-        out: List[str] = []
-        for i, tok in enumerate(tokens):
-            if i == 0:
-                out.append(tok)                       # genus (or the whole single word)
-            elif tok.isalpha() and tok[:1].islower():
-                out.append(tok)                       # species / subspecies epithet
-            else:
-                break                                 # author token (Capitalised / & / year) → stop
-        return ' '.join(out) if out else text.strip()
 
     def _format_conservation_status(self, d: Dict[str, Any]) -> Optional[str]:
         """IUCN conservation_status dict → one readable line, e.g.

@@ -120,3 +120,58 @@ def get_author_string(full_string: str) -> str:
     if match:
         return match.group(2).strip()
     return ''
+
+_INFRASPECIFIC_MARKERS = {"subsp.", "ssp.", "var.", "subvar.", "f.", "forma"}
+
+
+def strip_authorship(text: str) -> str:
+    """Reduce a name string to its scientific name (genus + epithets, with any
+    'subsp.'/'var.' marker), dropping author/year. 'Oncorhynchus scouleri
+    (Richardson, 1836)' and 'Oncorhynchus scouleri' → 'Oncorhynchus scouleri'.
+    Non-name strings return unchanged."""
+    t = re.sub(r'\([^)]*\)', ' ', text)   # parenthetical author, e.g. (Richardson, 1836)
+    t = t.split(',')[0]                    # trailing ", 1836" / author after a comma
+    tokens = t.split()
+    out = []
+    for i, tok in enumerate(tokens):
+        if i == 0:
+            out.append(tok)                       # genus (or the whole single word)
+        elif (tok.isalpha() and tok[:1].islower()) or tok in _INFRASPECIFIC_MARKERS:
+            out.append(tok)                       # epithet, or the rank marker before one
+        else:
+            break                                 # author token (Capitalised / & / year) → stop
+    return ' '.join(out) if out else text.strip()
+
+
+def merge_name_variants(sources_by_name: dict, accepted_name: str = None) -> dict:
+    """One display list of name variants from several databases (#129).
+
+    `sources_by_name`: {name as a source wrote it: [sources]}, in display order.
+    - A name with authorship stays its own entry: for taxonomists *A. leucocephala*
+      (Lam.) Link and (Lam.) F.Dietr. are different names.
+    - A bare name joins the entry with authorship for the same name, so the
+      sources that gave no author still show on it. With two authorships to
+      choose from it stays apart: the source did not say which one it meant.
+    - A name whose bare form is the accepted name is dropped: an authority
+      variant of the species is not a synonym of it.
+    Returns a new {name: [sources]} dict; the input is not changed.
+    """
+    def norm(s: str) -> str:
+        return ' '.join(s.split()).lower()
+
+    accepted = norm(strip_authorship(accepted_name)) if accepted_name else None
+    kept = {name: srcs for name, srcs in sources_by_name.items()
+            if norm(strip_authorship(name)) != accepted}
+    authored = {}
+    for name in kept:
+        bare = norm(strip_authorship(name))
+        if bare != norm(name):
+            authored.setdefault(bare, []).append(name)
+    only_authored = {bare: names[0] for bare, names in authored.items() if len(names) == 1}
+    merged = {}
+    for name, srcs in kept.items():
+        bucket = merged.setdefault(only_authored.get(norm(name), name), [])
+        for s in srcs:
+            if s not in bucket:
+                bucket.append(s)
+    return merged
