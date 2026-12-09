@@ -25,6 +25,7 @@ from core.utils.conflict_detection import (
     collect_rank_values_from_sources,
     merge_related_fields,
 )
+from core.utils.species_name_utils import merge_name_variants
 from core.utils.vernacular_utils import group_common_names
 from shiny_app.jobs import ACTIVE
 from shiny_app.research_service import topic_label
@@ -89,8 +90,9 @@ def extras(species_name: str, universal_id: str, fields: dict, sources: list, sy
     variants and conflicts, distribution summary, source metrics and links."""
     identity = fields.get("taxonomic_identity") or {}
     accepted, names = collect_name_variants(identity, accepted_name=species_name)
-    variants = [v for v in names.get("conflict_list", [])
-                if isinstance(v.get("value"), str) and v["value"].strip().lower() != (accepted or "").strip().lower()]
+    merged = merge_name_variants({v["value"]: v["sources"] for v in names.get("conflict_list", [])
+                                  if isinstance(v.get("value"), str)}, accepted or species_name)
+    variants = [{"value": name, "sources": sources} for name, sources in merged.items()]
     return {
         "variants": variants,
         "ranks": {rank: collect_rank_values_from_sources(identity, rank) for rank in RANKS},

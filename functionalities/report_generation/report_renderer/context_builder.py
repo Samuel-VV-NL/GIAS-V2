@@ -89,7 +89,7 @@ def build_report_context(
     ai_set = set(ai_narrative_categories or [])
     sections = []
     for cat in _ordered_categories(selected_categories, remaining_data, narratives):
-        blocks = builder.build_section_blocks(cat, remaining_data.get(cat, {}))
+        blocks = builder.build_section_blocks(cat, remaining_data.get(cat, {}), accepted_name=species_name)
         if cat == "taxonomic_identity" and external_ids:
             blocks["clouds"].append(external_ids)
             external_ids = None
