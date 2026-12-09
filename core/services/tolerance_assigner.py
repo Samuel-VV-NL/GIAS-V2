@@ -49,7 +49,8 @@ For each value give:
 - text: the few words that state the value, copied from the quote ("may be inhibited under 10 °C").
   For a value in a list, copy the whole list ("salinities of 15, 20 and 30 ppt").
 - value: the number or range as written inside text ("10", "20–29", "16,9 a 28,5", "two").
-  One mark per number: "20 and 30 ppt" is two marks; a range ("between 5 and 15") is one mark.
+  One mark per number: "20 and 30 ppt" is two marks; a range ("between 5 and 15", "13 to 16 °C",
+  "from 37.6 to 40.8") is one mark.
 - unit: the unit as written in the quote ("°C", "ppt", "mg L-1", "°F"), or "" when the quote gives none.
 - variable: what is measured, in a few words ("water temperature", "salinity", "dissolved oxygen", "nitrate").
 - role: what the value is for {species}, one of:
@@ -59,7 +60,8 @@ For each value give:
   is for: a value for another species, also a related species named next to {species}, is other_species.
 - note: when role is "other", what the value is, in a few words; else "".
 - species: the scientific name of the species the value is for, copied from the quote ("D. polymorpha",
-  "Mytilopsis leucophaeata"), or "" when the quote gives no scientific name for it.
+  "Mytilopsis leucophaeata"), or "" when the quote gives no scientific name for it ("crayfish",
+  "the species"). Never write a name the quote does not hold.
 - life_stage: the life stage or size it applies to, copied from the quote ("juveniles", "40-120 mm"), or "".
 - acclimation: the acclimation condition, copied from the quote, or "".
 - duration: how long the exposure lasted, copied from the quote ("2-3 days"), or "".
