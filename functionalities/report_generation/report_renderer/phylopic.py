@@ -40,6 +40,16 @@ _MISS_TTL_S = 24 * 3600
 _misses: dict[str, float] = {}
 
 
+
+def _page_url(href: str) -> str:
+    """The silhouette's web page from the API's self link. The API answers with a
+    relative path ("/images/<uuid>?build=564"), which a PDF turned into a dead
+    file:///images/... link; older replies used api.phylopic.org."""
+    path = href.split("?", 1)[0]
+    if path.startswith("/"):
+        return f"https://www.phylopic.org{path}"
+    return path.replace("api.phylopic.org", "www.phylopic.org")
+
 def _area(sizes: str) -> int:
     """'288x536' -> 154368; 0 on anything unparseable."""
     try:
@@ -88,7 +98,7 @@ def fetch_silhouette(
     if png_path.exists() and meta_path.exists():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            return {"path": str(png_path), **meta}
+            return {"path": str(png_path), **meta, "page_url": _page_url(meta.get("page_url", ""))}
         except (ValueError, TypeError, OSError) as e:
             logger.warning("Corrupt PhyloPic cache for %r, refetching: %s", scientific_name, e)
             png_path.unlink(missing_ok=True)
@@ -127,9 +137,7 @@ def fetch_silhouette(
         img.raise_for_status()
         png_path.write_bytes(img.content)
 
-        self_href = (item.get("_links", {}).get("self") or {}).get("href", "")
-        # API href is api.phylopic.org/images/<uuid>; web page is phylopic.org/images/<uuid>
-        page_url = self_href.replace("api.phylopic.org", "www.phylopic.org") if self_href else ""
+        page_url = _page_url((item.get("_links", {}).get("self") or {}).get("href", ""))
         meta = {
             "attribution": item.get("attribution") or "",
             "license": (item.get("_links", {}).get("license") or {}).get("href", ""),
