@@ -637,6 +637,19 @@ def server(input, output, session):
         req(ws)
         return RUNNER.latest(ws, SEARCH)
 
+    def _job_view(job_calc):
+        """The job as it is now, set only when its status or progress changed:
+        a status output then redraws on its own progress, not on every tick of
+        every job in the workspace (#167)."""
+        view = reactive.value(None)
+
+        @reactive.effect
+        def _follow():
+            _set_changed(view, _job_snapshot(job_calc()))
+        return view
+
+    search_view = _job_view(search_job)
+
     # The search job's status alone: outputs that only ask whether a search exists
     # or runs do not redraw on each of its progress ticks (#167).
     search_status = reactive.value(None)
@@ -970,6 +983,8 @@ def server(input, output, session):
         req(ws)
         return RUNNER.latest(ws, FIND_MORE)
 
+    find_more_view = _job_view(find_more_job)
+
     @reactive.effect
     def _sync_find_more():
         running = any(j is not None and j.status in ACTIVE for j in (find_more_job(), round_job()))
@@ -991,7 +1006,7 @@ def server(input, output, session):
 
     @render.ui
     def find_more_status():
-        return research.round_status_ui(find_more_job())
+        return research.round_status_ui(find_more_view())
 
     # Custom-topic clarification draft: per tab, saved only when confirmed.
     custom_chat = reactive.value(None)
@@ -1073,6 +1088,8 @@ def server(input, output, session):
         req(ws)
         return RUNNER.latest(ws, RESEARCH_ROUND)
 
+    round_view = _job_view(round_job)
+
     @reactive.effect
     def _sync_round_buttons():
         job = round_job()
@@ -1128,7 +1145,7 @@ def server(input, output, session):
 
     @render.ui
     def research_round_status():
-        return research.round_status_ui(round_job())
+        return research.round_status_ui(round_view())
 
     # The opened source's panel model. Deduped: only changes to this source or
     # its own jobs redraw the panel (and its PDF iframe), not other jobs.
@@ -1290,7 +1307,7 @@ def server(input, output, session):
 
     @render.ui
     def search_progress():
-        return _search_progress_ui(search_job())
+        return _search_progress_ui(search_view())
 
     @render.ui
     def search_tip():
@@ -1335,6 +1352,8 @@ def server(input, output, session):
         ws = workspace_id()
         req(ws)
         return RUNNER.latest(ws, REPORT)
+
+    report_view = _job_view(report_job)
 
     # The workspace's last built report for the selected species. Deduped like
     # `selection`, so job progress does not reload the PDF iframe.
@@ -1411,7 +1430,7 @@ def server(input, output, session):
 
     @render.ui
     def report_status():
-        job = report_job()
+        job = report_view()
         if job is not None and job.status in ACTIVE:
             fraction = job.progress.get("fraction", 0.0)
             label = "Cancelling… (stops before the PDF render)" if job.stop.is_set() else job.progress.get("message", "Starting…")
