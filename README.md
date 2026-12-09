@@ -208,6 +208,9 @@ TAVILY_API_KEY = ""
 # Optional — Google Scholar search via SerpAPI (skipped without it)
 SERPAPI_KEY = ""
 
+# Optional — OpenAlex (free key; "Find more" pages past the first need it)
+OPENALEX_API_KEY = ""
+
 # Optional — IUCN Red List conservation status (higher rate limits)
 IUCN_API_KEY = ""
 
