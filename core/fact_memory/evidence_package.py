@@ -237,6 +237,95 @@ svg.querySelectorAll('[data-node]').forEach(n=>{const id=n.dataset.node;
  n.addEventListener('click',()=>{const d=document.getElementById(id);if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}});});"""
 
 
+_NET_CSS = """svg.net{border:1px solid #DBE6EA;border-radius:8px;background:#FBFDFD;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.gnode{cursor:pointer;outline:none}.gnode circle{stroke:#fff;stroke-width:1.5}.gnode text{font-size:11px;
+fill:#3C5867;text-anchor:middle;pointer-events:none}.g-topic circle{fill:#102A38}.g-topic text{font-weight:600;
+fill:#102A38}.g-literature circle{fill:#C2703D}.g-database circle{fill:#0E7C86}
+.link{stroke:#93A7B1;stroke-opacity:.55}svg.net.focus .link{stroke-opacity:.08}svg.net.focus .link.on{stroke-opacity:.9;
+stroke:#102A38}svg.net.focus .gnode{opacity:.25}svg.net.focus .gnode.on{opacity:1}
+.legend span{display:inline-block;width:.7rem;height:.7rem;border-radius:50%;margin:0 .3rem 0 .9rem;vertical-align:-1px}"""
+
+# An Obsidian-style graph: dots pushed apart, lines pulling linked dots together,
+# settling in a second or two. Drag a dot, scroll to zoom, drag the background to
+# pan; hover lights a dot's neighbours; click opens a paper or a section's facts.
+# Positions start from the layout code wrote, so the page reads without JS too.
+# Reads ids from data attributes only, never writes HTML.
+_NET_JS = """(()=>{const svg=document.querySelector('svg.net');if(!svg)return;
+const vb=svg.viewBox.baseVal,W=vb.width,H=vb.height;
+const nodes=[...svg.querySelectorAll('.gnode')].map(g=>({g,id:g.dataset.id,x:+g.dataset.x,y:+g.dataset.y,r:+g.dataset.r,vx:0,vy:0}));
+const by=Object.fromEntries(nodes.map(n=>[n.id,n]));
+const links=[...svg.querySelectorAll('.link')].map(l=>({l,a:by[l.dataset.a],b:by[l.dataset.b]}));
+let heat=1,running=false,drag=null,moved=false,pan=null;
+function draw(){nodes.forEach(n=>n.g.setAttribute('transform','translate('+n.x.toFixed(1)+','+n.y.toFixed(1)+')'));
+ links.forEach(k=>{k.l.setAttribute('x1',k.a.x);k.l.setAttribute('y1',k.a.y);k.l.setAttribute('x2',k.b.x);k.l.setAttribute('y2',k.b.y);});}
+function tick(){nodes.forEach(a=>nodes.forEach(b=>{if(a===b)return;const dx=a.x-b.x,dy=a.y-b.y,d=Math.hypot(dx,dy)||.1,
+  gap=a.r+b.r+34,f=7000/(d*d)+(d<gap?(gap-d)*.25:0);a.vx+=dx/d*f;a.vy+=dy/d*f;}));
+ links.forEach(k=>{const dx=k.b.x-k.a.x,dy=k.b.y-k.a.y,d=Math.hypot(dx,dy)||.1,f=(d-200)*.012;
+  k.a.vx+=dx/d*f;k.a.vy+=dy/d*f;k.b.vx-=dx/d*f;k.b.vy-=dy/d*f;});
+ nodes.forEach(n=>{n.vx+=(W/2-n.x)*.002;n.vy+=(H/2-n.y)*.002;if(n!==drag){n.x+=n.vx*heat;n.y+=n.vy*heat;}n.vx*=.55;n.vy*=.55;});
+ draw();heat*=.98;if(heat>.02)requestAnimationFrame(tick);else running=false;}
+function warm(h){heat=Math.max(heat,h);if(!running){running=true;requestAnimationFrame(tick);}}
+function pt(e){const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(svg.getScreenCTM().inverse());}
+function clear(){svg.classList.remove('focus');svg.querySelectorAll('.on').forEach(x=>x.classList.remove('on'));}
+function show(n){clear();svg.classList.add('focus');n.g.classList.add('on');
+ links.forEach(k=>{if(k.a===n||k.b===n){k.l.classList.add('on');k.a.g.classList.add('on');k.b.g.classList.add('on');}});}
+function open(n){const h=n.g.dataset.href;if(!h)return;if(h[0]==='#'){const d=document.getElementById(h.slice(1));
+ if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}}else window.location.href=h;}
+nodes.forEach(n=>{n.g.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();drag=n;moved=false;svg.setPointerCapture(e.pointerId);});
+ n.g.addEventListener('mouseenter',()=>{if(!drag)show(n);});n.g.addEventListener('mouseleave',()=>{if(!drag)clear();});
+ n.g.addEventListener('focus',()=>show(n));n.g.addEventListener('blur',clear);
+ n.g.addEventListener('keydown',e=>{if(e.key==='Enter')open(n);});});
+svg.addEventListener('pointerdown',e=>{e.preventDefault();pan={x:e.clientX,y:e.clientY,vx:vb.x,vy:vb.y};svg.setPointerCapture(e.pointerId);});
+svg.addEventListener('pointermove',e=>{if(drag){const p=pt(e);drag.x=p.x;drag.y=p.y;moved=true;warm(.3);}
+ else if(pan){const s=vb.width/svg.clientWidth;vb.x=pan.vx-(e.clientX-pan.x)*s;vb.y=pan.vy-(e.clientY-pan.y)*s;}});
+svg.addEventListener('pointerup',()=>{if(drag&&!moved)open(drag);drag=null;pan=null;});
+svg.addEventListener('wheel',e=>{e.preventDefault();const p=pt(e),k=e.deltaY>0?1.12:1/1.12;
+ vb.x=p.x-(p.x-vb.x)*k;vb.y=p.y-(p.y-vb.y)*k;vb.width*=k;vb.height*=k;},{passive:false});
+warm(1);})();"""
+
+
+def _network_svg(rows: List[dict], sources: List[dict], kind: Dict[str, str], links: Dict[str, str]) -> str:
+    """The graph's SVG: one dot per section and per source (bigger with more facts),
+    one line per source-section pair. Sections start on an inner ring and sources
+    on an outer one; the page's script then lets the layout settle."""
+    width, height = 900, 640
+    cx, cy = width / 2, height / 2
+
+    def ring(i: int, n: int, radius: float) -> tuple:
+        angle = 2 * math.pi * i / max(n, 1) - math.pi / 2
+        return round(cx + radius * math.cos(angle), 1), round(cy + radius * math.sin(angle), 1)
+
+    dots, lines, pos = [], [], {}
+    for i, r in enumerate(rows):
+        pos[f"t{i}"] = ring(i, len(rows), 120)
+    for j, _ in enumerate(sources):
+        pos[f"s{j}"] = ring(j, len(sources), 270)
+    for i, r in enumerate(rows):
+        for j, s in enumerate(sources):
+            n = r["counts"].get(s["source_id"])
+            if n:
+                (x1, y1), (x2, y2) = pos[f"s{j}"], pos[f"t{i}"]
+                lines.append(f'<line class="link" data-a="s{j}" data-b="t{i}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" '
+                             f'stroke-width="{1 + math.log2(1 + n):.1f}"><title>{html.escape(s["label"])} → '
+                             f'{html.escape(_topic_label(r["topic"]))}: {_count(n, "fact")}</title></line>')
+
+    def dot(node_id: str, cls: str, label: str, n_facts: int, href: str) -> str:
+        x, y = pos[node_id]
+        radius = round(5 + 2.2 * math.sqrt(n_facts), 1)
+        return (f'<g class="gnode {cls}" data-id="{node_id}" data-x="{x}" data-y="{y}" data-r="{radius}" '
+                f'data-href="{html.escape(href)}" '
+                f'tabindex="0" transform="translate({x},{y})"><title>{html.escape(label)}: {_count(n_facts, "fact")}'
+                f'</title><circle r="{radius}"/><text y="{radius + 12}">{html.escape(_short(label, 28))}</text></g>')
+
+    for i, r in enumerate(rows):
+        dots.append(dot(f"t{i}", "g-topic", _topic_label(r["topic"]), r["total"], f"#t{i}"))
+    for j, s in enumerate(sources):
+        dots.append(dot(f"s{j}", f"g-{kind.get(s['source_id'], 'database')}", s["label"], s["facts"],
+                        links.get(s["source_id"], "")))
+    return (f'<svg class="net" viewBox="0 0 {width} {height}" role="img" aria-label="Graph of sources and report '
+            f'sections">{"".join(lines)}{"".join(dots)}</svg>')
+
+
 def _count(n: int, word: str) -> str:
     return f"{n} {word}" + ("" if n == 1 else "s")
 
@@ -252,12 +341,13 @@ def _fact_target(e: dict, links: Dict[str, str]) -> str:
 
 
 def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool) -> str:
-    """provenance.html (#59, #104): report sections <-> sources <-> facts, offline.
+    """provenance.html (#59, #104): sources -> report sections -> facts, offline.
 
-    A diagram drawn by code (no chart library, nothing fetched): sections on the
-    left, sources on the right, one line per section-source pair, thicker with
-    more facts. Below it every section opens into its sources and their facts,
-    collapsed by default, so the page also works without JavaScript."""
+    Drawn by code (no chart library, nothing fetched): an Obsidian-style graph of
+    sources and sections, then the same links as a flow (sources left, sections
+    right, thicker with more facts). Below them every section opens into its
+    sources and their facts, collapsed by default, so the page also works
+    without JavaScript."""
     species = memory["build_log"].get("species_name") or memory["build_log"]["universal_id"]
     p = provenance(memory)
     rows, sources = p["rows"], [s for s in p["sources"] if s["facts"]]
@@ -268,38 +358,40 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool) -> s
         return _page(f"Provenance · {species}", head + "<p class='muted'>No facts in any section yet.</p>")
     kind = {s["source_id"]: s["source_type"] for s in memory["sources"]}
     mark = {"database": "◆ ", "literature": "¶ "}
-    left_w, right_x, width, box_h = 300, 600, 960, 26
+    # Sources on the left flow into the sections they support, on the right.
+    src_w, sec_x, width, box_h = 360, 660, 960, 26
     height = max(len(rows), len(sources)) * 34 + 10
 
     def y(i: int, n: int) -> float:
         return round(5 + (i + 0.5) * (height - 10) / n, 1)
 
     edges, nodes = [], []
-    mid = (left_w + right_x) / 2
+    mid = (src_w + sec_x) / 2
     for i, r in enumerate(rows):
         for j, s in enumerate(sources):
             n = r["counts"].get(s["source_id"])
             if n:
-                ya, yb = y(i, len(rows)), y(j, len(sources))
+                ys, yt = y(j, len(sources)), y(i, len(rows))
                 edges.append(
                     f'<path class="edge" data-a="t{i}" data-b="s{j}" stroke-width="{1 + 1.6 * math.log2(1 + n):.1f}" '
-                    f'd="M{left_w},{ya} C{mid},{ya} {mid},{yb} {right_x},{yb}"><title>'
-                    f'{html.escape(_topic_label(r["topic"]))} ← {html.escape(s["label"])}: {_count(n, "fact")}</title></path>')
+                    f'marker-end="url(#arrow)" d="M{src_w},{ys} C{mid},{ys} {mid},{yt} {sec_x - 6},{yt}"><title>'
+                    f'{html.escape(s["label"])} → {html.escape(_topic_label(r["topic"]))}: {_count(n, "fact")}</title></path>')
         label = _topic_label(r["topic"])
         nodes.append(
             f'<g class="node sec" data-node="t{i}" tabindex="0"><title>{html.escape(label)}: {_count(r["total"], "fact")} '
-            f'from {_count(r["n_sources"], "source")}</title><rect x="0" y="{y(i, len(rows)) - box_h / 2}" width="{left_w}" '
-            f'height="{box_h}" rx="6"/><text x="10" y="{y(i, len(rows))}">{html.escape(_short(label, 32))} · '
-            f'{r["total"]}</text></g>')
+            f'from {_count(r["n_sources"], "source")}</title><rect x="{sec_x}" y="{y(i, len(rows)) - box_h / 2}" '
+            f'width="{width - sec_x}" height="{box_h}" rx="6"/><text x="{sec_x + 10}" y="{y(i, len(rows))}">'
+            f'{html.escape(_short(label, 32))} · {r["total"]}</text></g>')
     for j, s in enumerate(sources):
         text = mark.get(kind.get(s["source_id"]), "") + s["label"]
         nodes.append(
             f'<g class="node" data-node="s{j}" tabindex="0"><title>{html.escape(text)}: {_count(s["facts"], "fact")}</title>'
-            f'<rect x="{right_x}" y="{y(j, len(sources)) - box_h / 2}" width="{width - right_x}" height="{box_h}" '
-            f'rx="6"/><text x="{right_x + 10}" y="{y(j, len(sources))}">{html.escape(_short(text, 44))} · '
-            f'{s["facts"]}</text></g>')
-    svg = (f'<svg class="prov" viewBox="0 0 {width} {height}" role="img" aria-label="Report sections and their '
-           f'sources">{"".join(edges)}{"".join(nodes)}</svg>')
+            f'<rect x="0" y="{y(j, len(sources)) - box_h / 2}" width="{src_w}" height="{box_h}" rx="6"/>'
+            f'<text x="10" y="{y(j, len(sources))}">{html.escape(_short(text, 44))} · {s["facts"]}</text></g>')
+    arrow = ('<defs><marker id="arrow" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="8" markerHeight="8" '
+             'markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#6A828F"/></marker></defs>')
+    svg = (f'<svg class="prov" viewBox="0 0 {width} {height}" role="img" aria-label="Sources and the report sections '
+           f'they support">{arrow}{"".join(edges)}{"".join(nodes)}</svg>')
 
     by_pair = defaultdict(list)
     for e in facts(memory):
@@ -320,12 +412,20 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool) -> s
     note = ("<p class='muted'>Listed in the package but not counted (removed by the verifier or dropped): "
             + html.escape("; ".join(f"{s['label']} {s['not_reaching']}" for s in left_out)) + ".</p>"
             if left_out else "")
-    body = (head + "<p>Which sources each report section rests on. Each line joins a section (left) to a source "
-            "(right); a thicker line means more facts. ◆ marks a database, ¶ a paper. Point at a box to see only its "
-            "lines; click a section to open its facts below. Every fact id opens the highlighted passage or the "
-            f"database reply.</p>{svg}<h2>Facts behind each section</h2>{''.join(sections)}{note}"
-            f"<script>{_GRAPH_JS}</script>")
-    return _page(f"Provenance · {species}", body, extra_css=_GRAPH_CSS)
+    legend = ("<p class='legend muted'><span style='background:#C2703D'></span>paper"
+              "<span style='background:#0E7C86'></span>database<span style='background:#102A38'></span>report section"
+              " · a bigger dot holds more facts</p>")
+    body = (head + "<h2>Graph</h2><p>Every paper, database and report section as a dot; a line joins a source to "
+            "each section it feeds. Drag a dot, scroll to zoom, drag the background to move around. Point at a dot "
+            "to light up its neighbours; click a paper to read its highlighted passages, or a section to list its "
+            f"facts below.</p>{legend}{_network_svg(rows, sources, kind, links)}"
+            "<h2>Flow into each section</h2><p>The same links in rows. Each line runs from a source (left) to a "
+            "section it supports (right); a thicker line means more facts. ◆ marks a database, ¶ a paper. Point at "
+            "a box to see only its lines; click a section to open its facts below.</p>"
+            f"{svg}<h2>Facts behind each section</h2><p class='muted'>Every fact id opens the highlighted passage "
+            f"or the database reply.</p>{''.join(sections)}{note}"
+            f"<script>{_GRAPH_JS}</script><script>{_NET_JS}</script>")
+    return _page(f"Provenance · {species}", body, extra_css=_GRAPH_CSS + _NET_CSS)
 
 
 _HOW_TO_USE = """<h2>How to use this package</h2>
