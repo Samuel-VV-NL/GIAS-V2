@@ -61,9 +61,10 @@ For each value give:
 Rules:
 - text, value, unit, life_stage, acclimation and duration are copied EXACTLY from the quote, character
   for character. Never write a number of your own and never convert a unit.
-- A quote with nothing to mark gets no entries.
+- Go through EVERY quote, one by one. Most quotes hold no condition: they get "marks": [].
 
-Answer with only a JSON array: [{{"q": 1, "text": "...", "value": "...", "unit": "...", "variable": "...", "role": "...", "note": "", "life_stage": "", "acclimation": "", "duration": "", "setting": "..."}}]
+Answer with only a JSON array with one entry per quote, in order:
+[{{"q": 1, "marks": []}}, {{"q": 2, "marks": [{{"text": "...", "value": "...", "unit": "...", "variable": "...", "role": "...", "note": "", "life_stage": "", "acclimation": "", "duration": "", "setting": "..."}}]}}]
 
 Quotes:
 {quotes}"""
@@ -98,22 +99,28 @@ def load_marks(folder: Path) -> Dict[str, dict]:
 def mark_quotes(generator, species: str, quotes: List[str]) -> Tuple[Dict[str, dict], List]:
     """One call for the given quotes -> ({quote_key: {"marks": [...], "prompt": key}}, unplaced).
 
-    Marks are kept raw (string fields only); the fact memory build checks them.
-    A mark that names no quote of this call cannot be checked against a passage:
-    it is returned in `unplaced`, so the caller keeps it on file with the reason.
+    The model answers every quote, also with no marks: in a batch where one
+    passage of fifteen holds a value, a free-form list came back empty (live,
+    2026-12-09). A quote the reply skips is left out, so it is asked again next
+    run. Marks are kept raw (string fields only); the fact memory build checks
+    them. An entry that names no quote of this call, or is no mark, is returned
+    in `unplaced` with the reason, so the caller keeps it on file.
     """
     listing = "\n".join(f'{i}. """{q}"""' for i, q in enumerate(quotes, 1))
     reply = generator.run(messages=[ChatMessage.from_user(_prompt(species, listing))])["replies"][0].text
     key = prompt_key()
-    out = {quote_key(q): {"marks": [], "prompt": key} for q in quotes}
-    unplaced = []
-    for mark in parse_reply(reply):
-        i = mark.get("q") if isinstance(mark, dict) else None
-        if not (isinstance(i, int) and 1 <= i <= len(quotes)):
-            unplaced.append({"mark": mark, "reason": "no quote with this number in the call"})
+    out, unplaced = {}, []
+    for entry in parse_reply(reply):
+        i = entry.get("q") if isinstance(entry, dict) else None
+        if not (isinstance(i, int) and 1 <= i <= len(quotes) and isinstance(entry.get("marks"), list)):
+            unplaced.append({"entry": entry, "reason": "no quote with this number, or no marks list"})
             continue
-        out[quote_key(quotes[i - 1])]["marks"].append(
-            {k: mark[k] if isinstance(mark.get(k), str) else None for k in FIELDS})
+        marks = out.setdefault(quote_key(quotes[i - 1]), {"marks": [], "prompt": key})["marks"]
+        for mark in entry["marks"]:
+            if isinstance(mark, dict):
+                marks.append({k: mark[k] if isinstance(mark.get(k), str) else None for k in FIELDS})
+            else:
+                unplaced.append({"entry": mark, "q": i, "reason": "not a mark"})
     return out, unplaced
 
 
