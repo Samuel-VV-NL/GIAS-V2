@@ -18,12 +18,16 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import langcodes
+from langcodes.tag_parser import LanguageTagError
+
 from core.fact_memory.field_kinds import FACT_KINDS, field_kind, is_empty
 from core.fact_memory.ids import database_source_id, fact_id, observation_id
 from core.registries.vocab import lookup
 from core.services.gazetteer import country_iso2, find_places, place_code, water_type
 from core.services.place_judge import judgement_key
 from core.services.topic_judge import item_key
+from core.utils.language_utils import detect_language
 
 MAPPING_FILE = (Path(__file__).resolve().parents[2] / "functionalities" / "data_aggregation"
                  / "tools" / "database_field_mapping.json")
@@ -155,6 +159,7 @@ def database_evidence(raw_dir: Path, accepted_name: Optional[str]) -> Tuple[list
                     }
     records = list(evidence.values())
     _merge_same_text(records)
+    _mark_text_language(records)
     return records, list(sources.values())
 
 
@@ -375,6 +380,36 @@ def _merge_same_text(evidence: List[dict]) -> None:
             rec.update(status="dropped", drop_reason="same_text", same_as=first[key])
         else:
             first[key] = rec["fact_id"]
+
+
+def _text_language(item: dict) -> Optional[str]:
+    """ISO 639-1 code of a GBIF description: GBIF's own, else detected; None when unknown.
+
+    GBIF leaves `language` empty on most texts (81 of 92 for Leucaena). The
+    detector is seeded code, so the rebuild stays free and the same every time;
+    a text too short to detect ("Árbol") with no GBIF code stays unknown. So
+    does a list of terms ("Amazonia | Andina | Caribe"): it is not prose, and
+    the detector reads such lists as Italian or Romanian.
+    """
+    declared = str(item.get("language") or "").strip()
+    if declared:
+        try:
+            return langcodes.standardize_tag(declared)
+        except LanguageTagError:
+            pass
+    text = str(item.get("description") or "")
+    if "|" in text:
+        return None
+    found = detect_language(text)
+    return None if found["detection_failed"] else found["language_code"]
+
+
+def _mark_text_language(evidence: List[dict]) -> None:
+    """`text_language` on each GBIF description, so views can flag text that is
+    not English instead of showing it silently (#130)."""
+    for rec in evidence:
+        if (rec["db"], rec["field"]) == ("GBIF", "descriptions") and isinstance(rec["value"], dict):
+            rec["text_language"] = _text_language(rec["value"])
 
 
 _ITEM_MAPPERS = {
