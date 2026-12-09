@@ -25,6 +25,11 @@
       "model": "mistral-medium-latest",
       "temperature": 0,
       "description": "Marks places, water bodies, years with role, measurements and pathways in kept paper passages (#55); copies text only, code checks every mark. Medium: small skipped 8 of 20 passages in the 2026-12-07 test"
+    },
+    "tolerance_assigner": {
+      "model": "mistral-small-latest",
+      "temperature": 0,
+      "description": "Gives each tolerance value code found in a kept paper passage its role (#143): metric from a closed list or none, life stage / acclimation / duration copied from the quote, setting. Never writes a number; code checks every answer. Small, as the issue plans: every value is listed and must be answered (switch to medium if it skips)"
     }
   }
 }
