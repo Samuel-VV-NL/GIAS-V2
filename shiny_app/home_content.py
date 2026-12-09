@@ -87,11 +87,16 @@ ready to export as a structured PDF.
 
 **What to do:**
 1. Choose which **topics** to include — uncheck anything not relevant to your brief.
-2. Pick a **citation style** (APA, Vancouver, …).
-3. Toggle optional sections: distribution map, executive summary.
-4. Click **Generate report** — a live PDF preview appears immediately.
-5. Download the PDF. The report includes full citations, conflict notes, and
-   a provenance appendix.
+2. Pick a **reference style** (Numbered, APA, Harvard, Vancouver).
+3. Leave **Full text of every paper** off unless the package is for your own use.
+4. Click **Build report** — the PDF preview appears when it is done.
+5. Download the **PDF**, or the **evidence package (zip)**: the same report plus
+   every fact behind it.
+
+**The evidence package:** unzip it and open `START_HERE.html`. It explains every
+folder; `provenance.html` shows which sources each report section rests on, down
+to each fact and its highlighted passage; `data/facts.csv` holds the facts for a
+spreadsheet, with every column explained in `data/README.txt`.
 
 The structured mode uses no AI in report assembly — every sentence traces to a
 specific source record.
@@ -135,5 +140,5 @@ SCREENS = [
     ("extract",   "04 · extraction",  "Analyze & extract",
      "AI-proposed facts, one by one — nothing added without your approval."),
     ("report",    "05 · output",      "Build report",
-     "Curate topics, pick citation style, preview and download the PDF dossier."),
+     "Curate topics, pick citation style, download the PDF and its evidence package."),
 ]

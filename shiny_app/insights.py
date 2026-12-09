@@ -223,8 +223,10 @@ def package_ui():
     return ui.div(
         ui.p(shell.with_help("Built with the report: one zip with the report, every fact and its source. "
                              "Unzip, then open START_HERE.html.",
-                             "The report PDF, each paper with its extracted passages highlighted, the database "
-                             "replies as received, and the facts as CSV, JSON lines and SQLite."),
+                             "START_HERE.html explains every folder. provenance.html shows which sources each "
+                             "section rests on, down to each fact. Papers come with their passages highlighted, "
+                             "databases with their replies as received, and data/ holds the facts as CSV and "
+                             "SQLite, every column explained."),
              class_="small"),
         ui.input_switch("evidence_full_text", shell.with_help(
             "Full text of every paper",
