@@ -8,12 +8,13 @@ first one nobody wrote down (brackets, a value after a species name, "16,9 a
 28,5 °C"). So the AI marks every number that gives a condition (temperature,
 salinity, oxygen, nutrients, depth, time out of water, a dose, ...), copying
 from the quote the words that state it, the value and the unit as written, and
-saying what is measured and what the value is for the species (a role from the
-lists in vocab/tolerance.json, or "other" with a note). It never writes a number
-of its own. Marks are saved raw per paper (`tolerance_marks.json`), keyed by
-quote hash, and checked by code when the fact memory is built: the copied text
-must be in the quote and the value a number inside it; everything else only
-normalises.
+saying what is measured, what the value is for the species (a role from the
+lists in vocab/tolerance.json, or "other" with a note) and which species the
+value is for, as written. It never writes a number of its own. Marks are saved
+raw per paper (`tolerance_marks.json`), keyed by quote hash, and checked by code
+when the fact memory is built: the copied text must be in the quote and the
+value a number inside it; a value whose copied species is another species gets
+the role other_species; everything else only normalises.
 
 Runs after the passage tagger, on every kept passage whose marks are missing or
 were made by another prompt or model (`prompt_key`), so a better prompt reaches
@@ -34,7 +35,7 @@ from core.utils.json_io import write_json_atomic
 AGENT = "tolerance_assigner"
 MARKS_FILE = "tolerance_marks.json"
 TEXT_SLOTS = ("life_stage", "acclimation", "duration")
-FIELDS = ("text", "value", "unit", "variable", "role", "note", "setting", *TEXT_SLOTS)
+FIELDS = ("text", "value", "unit", "variable", "role", "note", "species", "setting", *TEXT_SLOTS)
 
 PROMPT = """You read quotes from scientific papers about the invasive aquatic species {species}.
 
@@ -57,18 +58,20 @@ For each value give:
   result; context is only for a condition with no result of its own. Check which species each value
   is for: a value for another species, also a related species named next to {species}, is other_species.
 - note: when role is "other", what the value is, in a few words; else "".
+- species: the scientific name of the species the value is for, copied from the quote ("D. polymorpha",
+  "Mytilopsis leucophaeata"), or "" when the quote gives no scientific name for it.
 - life_stage: the life stage or size it applies to, copied from the quote ("juveniles", "40-120 mm"), or "".
 - acclimation: the acclimation condition, copied from the quote, or "".
 - duration: how long the exposure lasted, copied from the quote ("2-3 days"), or "".
 - setting: one of {settings}.
 
 Rules:
-- text, value, unit, life_stage, acclimation and duration are copied EXACTLY from the quote, character
+- text, value, unit, species, life_stage, acclimation and duration are copied EXACTLY from the quote, character
   for character. Never write a number of your own and never convert a unit.
 - Go through EVERY quote, one by one. Most quotes hold no condition: they get "marks": [].
 
 Answer with only a JSON array with one entry per quote, in order:
-[{{"q": 1, "marks": []}}, {{"q": 2, "marks": [{{"text": "...", "value": "...", "unit": "...", "variable": "...", "role": "...", "note": "", "life_stage": "", "acclimation": "", "duration": "", "setting": "..."}}]}}]
+[{{"q": 1, "marks": []}}, {{"q": 2, "marks": [{{"text": "...", "value": "...", "unit": "...", "variable": "...", "role": "...", "note": "", "species": "", "life_stage": "", "acclimation": "", "duration": "", "setting": "..."}}]}}]
 
 Quotes:
 {quotes}"""

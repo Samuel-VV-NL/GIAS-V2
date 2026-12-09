@@ -32,7 +32,7 @@ from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 21
+BUILD_VERSION = 22
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -172,7 +172,8 @@ def _build(workspace: Path, universal_id: str, markdown: dict, approvals: dict) 
         workspace / "research_pdfs",
         markdown)
     evidence = db_evidence + lit_evidence
-    observations = database_observations(db_evidence) + passage_observations(lit_evidence, lit_sources)
+    names = resolution.get("synonym_list") or [resolution.get("corrected_name")]
+    observations = database_observations(db_evidence) + passage_observations(lit_evidence, lit_sources, names)
     n_judged = apply_place_judgements(observations, load_judgements(workspace, universal_id))
     apply_tags(evidence, observations)
     apply_entity_tags(evidence, observations)
