@@ -94,6 +94,18 @@ def get_binomial_name(full_string):
     return " ".join(full_string.split()[:2])
 
 
+def binomial_key(name: str) -> str:
+    """
+    Lowercase 'genus species' of a name in any written form, to count names alike (#177).
+
+    'procambarus (scapulicambarus) clarkii girard, 1852' (GBIF's verbatim names
+    come lowercased, with subgenus and authors) and 'Procambarus clarkii' give
+    the same key.
+    """
+    bare = " ".join(re.sub(r"\([^)]*\)", " ", name).split()).capitalize()
+    return get_binomial_name(bare).lower()
+
+
 def get_author_string(full_string: str) -> str:
     """
     Extracts the authorship string from a full scientific name.
