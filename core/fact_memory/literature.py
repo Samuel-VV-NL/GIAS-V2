@@ -22,7 +22,7 @@ from core.fact_memory.ids import fact_id, observation_id, paper_source_id, short
 from core.registries.vocab import lookup, table
 from core.services.gazetteer import clause_bounds, find_places, place_status, water_type, water_words
 from core.services.passage_tagger import PATHWAY_CATEGORIES, YEAR_ROLES, load_tags, quote_key
-from core.services.tolerance_assigner import TEXT_SLOTS, load_answers
+from core.services.tolerance_assigner import TEXT_SLOTS, load_marks
 
 # "<topic>_<YYYYMMDD>_<HHMMSS>_<micro>_extraction.json" and
 # "removed_fields_<topic>_<YYYYMMDD>_<HHMMSS>.json"
@@ -122,7 +122,7 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
             # Offsets would point into this copy's markdown, which the package does not show.
             markdown = None
         marks = load_tags(folder)  # the passage tagger's raw marks (#55), checked in passage_observations
-        roles = load_answers(folder)  # the tolerance assigner's raw answers (#143), checked there too
+        conditions = load_marks(folder)  # the tolerance marker's raw marks (#143), checked there too
 
         def add(topic: str, field: str, item: dict, status: str, reason: Optional[str]):
             quote = passage_text(item)
@@ -154,8 +154,9 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
                 # Raw AI marks, or None when the passage was never tagged; replaced by
                 # a summary of the checks in passage_observations.
                 "ai_marks": (marks.get(quote_key(quote)) or {}).get("tags") if quote and status == "kept" else None,
-                # Raw tolerance roles (#143), or None; folded into the ai_marks summary.
-                "tolerance_marks": (roles.get(quote_key(quote)) or {}).get("answers") if quote and status == "kept" else None,
+                # Raw tolerance marks (#143), or None; folded into the ai_marks summary.
+                "tolerance_marks": ((conditions.get(quote_key(quote)) or {}).get("marks")
+                                    if quote and status == "kept" else None),
             })
 
         for topic, path in sorted(kept_files.items()):
@@ -213,6 +214,11 @@ def _number(text: str) -> float:
                  else text.replace(",", "."))
 
 
+def _text_pattern(text: str) -> "re.Pattern":
+    """A copied text as a pattern: any run of whitespace, and any dash for a dash."""
+    return re.compile(r"\s+".join(_DASHES.sub("[-–—]", re.escape(w)) for w in text.split()))
+
+
 def _locate(quote: str, text: str, taken: set) -> Optional[Tuple[int, int]]:
     """Span of the marked text in the quote, ignoring runs of whitespace and which dash
     is used ("67-69%" marks "67–69%"); every other character must match.
@@ -221,8 +227,7 @@ def _locate(quote: str, text: str, taken: set) -> Optional[Tuple[int, int]]:
     """
     if not text.strip():
         return None
-    pattern = re.compile(r"\s+".join(_DASHES.sub("[-–—]", re.escape(w)) for w in text.split()))
-    for m in pattern.finditer(quote):
+    for m in _text_pattern(text).finditer(quote):
         if (m.start(), m.end()) not in taken:
             taken.add((m.start(), m.end()))
             return m.start(), m.end()
@@ -331,10 +336,11 @@ def passage_observations(evidence: List[dict], sources: List[dict] = ()) -> List
       linked to the nearest place in the same clause; citation years are dropped.
     - Measurements need a number and a unit from vocab/units.json.
     - Pathways keep the marked words; the category must be a CBD category.
-    - Tolerance values (#143): a code candidate the assigner gave a metric becomes
-      a `measure` row with variable, metric and context slots, merged into the
-      tagger's measure row on the same value. `sources` give each paper's own
-      citation key, for values the passage does not cite from another paper.
+    - Measured conditions (#143): every value the tolerance marker marked becomes a
+      `measure` row with variable, metric (role) and context slots (`_tolerance_rows`),
+      merged into the tagger's measure row on the same value; unknown variables and
+      units stay on the row as `unmapped`. `sources` give each paper's own citation
+      key, for values the passage does not cite from another paper.
 
     A rejected mark is dropped and its reason kept on the evidence record
     (`ai_marks.rejected`). Passages never tagged get code finds only, as before.
@@ -343,7 +349,7 @@ def passage_observations(evidence: List[dict], sources: List[dict] = ()) -> List
     own_keys = {s["source_id"]: citation_key(s.get("authors"), s.get("year")) or s["source_id"] for s in sources}
     for rec in evidence:
         raw = rec.pop("ai_marks", None)
-        roles = rec.pop("tolerance_marks", None)
+        conditions = rec.pop("tolerance_marks", None)
         if rec["source_type"] != "literature" or rec["status"] != "kept" or not rec.get("quote"):
             continue
         quote, fid = rec["quote"], rec["fact_id"]
@@ -357,11 +363,13 @@ def passage_observations(evidence: List[dict], sources: List[dict] = ()) -> List
 
         places = [{"place": p, "span": (p["start"], p["end"]), "found_by": ["gazetteer"]} for p in find_places(quote)]
         years, rows, summary = _sort_marks(quote, raw or [], places)
-        tolerance, rejected = _tolerance_rows(quote, roles or [], own_keys.get(rec["source_id"], rec["source_id"]))
+        tolerance, rejected = _tolerance_rows(quote, conditions or [], own_keys.get(rec["source_id"], rec["source_id"]))
         for slots in tolerance:
-            same = next((s for k, s in rows if k == "measure" and _overlap(s["span"], slots["span"])), None)
-            if same:  # the tagger marked this value too: its text and span stay, the roles join
-                same.update({k: v for k, v in slots.items() if k not in ("text", "span")})
+            # Not a tagger row that already took a value: "20 and 30 ppt" can be one tagger row.
+            same = next((s for k, s in rows if k == "measure" and "metric" not in s
+                         and _overlap(s["span"], slots["span"])), None)
+            if same:  # the tagger marked this value too: its text and span stay, the marker's slots join
+                same.update({k: v for k, v in slots.items() if k not in ("text", "span") and v not in (None, "", [])})
             else:
                 rows.append(("measure", slots))
         summary = {"accepted": summary["accepted"] + len(tolerance), "rejected": summary["rejected"] + rejected}
@@ -378,7 +386,7 @@ def passage_observations(evidence: List[dict], sources: List[dict] = ()) -> List
             add("introduction_event", slots, "ai_tag")
         for kind, slots in rows:
             add(kind, slots, "ai_tag")
-        if raw is not None or roles is not None:
+        if raw is not None or conditions is not None:
             rec["ai_marks"] = summary
     return out
 
@@ -437,28 +445,8 @@ def _nearest_place(quote: str, span: Tuple[int, int], place_rows: List[dict]) ->
 
 _TOLERANCE = table("tolerance")
 _SIGNED = rf"[-−]?(?:{_NUMBER})"
-# Numbers sharing one unit: "10 °C", "20-29 °C", "20 and 30 ppt". No commas: in
-# "Table 2, 30 ppt" or "pH 7, 20 °C" a comma joins numbers that do not belong together.
-_SEQ = rf"{_SIGNED}(?:\s*(?:-|–|—|to|and|or)\s*{_SIGNED})*"
-_SEQ_TOKEN = re.compile(rf"(?:^|(?P<sep>\s*(?:-|–|—|to|and|or)\s*))(?P<num>{_SIGNED})")
-_UNIT = r"[°º]\s?C|‰|ppt|psu"
-_RANGE_TWICE = re.compile(rf"(?<![\w.,−-])(?P<seq>{_SIGNED}\s*(?:{_UNIT})\s*(?:-|–|—|to)\s*{_SIGNED})\s*(?P<unit>{_UNIT})"
-                          r"(?![a-zA-Z])", re.I)
-_UNIT_AFTER = re.compile(
-    rf"(?<![\w.,−-])(?<!±)(?<!±\s)(?P<seq>{_SEQ}){_SPREAD}\s*(?P<unit>[°º]\s?C|‰|ppt|psu|ppm|m?g\s?(?:/\s?|·\s?|\s)L(?:-1|−1|⁻¹)?"
-    r"|hours?|h|days?|d|weeks?|months?)(?![a-zA-Z])", re.I)
-_PH = re.compile(rf"\bpH\s*\(?\s*(?:values?\s+)?(?:of\s+|=\s*|between\s+|from\s+)?(?P<seq>{_SEQ}){_SPREAD}(?![\w])")
-# Salinity is often written without a unit ("salinities from 10–34", "Salinity and oxygen
-# ranged from 31–35 and 5.6–7.6 mg L⁻¹, respectively"): a value or range shortly after the
-# word, not in a [citation] and not followed by another unit. Read before the unit rule, so
-# a "respectively" list does not give the salinity the next value's unit.
-_SALINITY = re.compile(
-    rf"\bsalinit(?:y|ies)\b[^.;()\[\]\d]{{0,60}}?(?<![\w.,−-])"
-    rf"(?P<seq>{_SIGNED}(?:\s*(?:-|–|—|to)\s*{_SIGNED}|\s+and\s+{_SIGNED}(?=\s*(?:PSU|psu|‰|ppt)?\s*[),.;]))?)"
-    rf"{_SPREAD}(?![\d.,]?\d)(?!\s*(?:[°º%µ]|mg|mm|cm|km|m\b|\]))", re.I)
-# "survive out of water for more than two days": durations written as words.
+# "survive out of water for more than two days": numbers written as words.
 _WORDS = {w: n for n, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
-_WORD_DURATION = re.compile(rf"\b(?P<word>{'|'.join(_WORDS)})\s+(?P<unit>hours?|days?|weeks?|months?)\b", re.I)
 # A full stop ends a sentence unless it closes an abbreviation ("et al.", "P. clarkii").
 _SENTENCE_END = re.compile(r"(?<!Fig)(?<!\bal)(?<!e\.g)(?<!i\.e)(?<!\bca)(?<!\bvs)(?<!\bsp)(?<!spp)(?<!\b[A-Z])"
                            r"[.!?](?=\s+[A-Z])")
@@ -475,126 +463,139 @@ def _signed(text: str) -> float:
     return -_number(text[1:]) if text[0] in "-−" else _number(text)
 
 
-def _seq_values(quote: str, m: "re.Match") -> List[Tuple[int, int, float, Optional[float]]]:
-    """(start, end, low, high) per value: '20-29' and 'between 20 and 30' are one range,
-    '20 and 30' are two values."""
-    base = m.start("seq")
-    tokens = [(base + t.start("num"), base + t.end("num"), (t["sep"] or "").strip(), _signed(t["num"]))
-              for t in _SEQ_TOKEN.finditer(m["seq"])]
-    between = re.search(r"\b(?:between|from)\s*$", quote[max(0, base - 10):base], re.I)
-    out, i = [], 0
-    while i < len(tokens):
-        start, end, _, low = tokens[i]
-        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
-        if nxt and (nxt[2] in ("-", "–", "—", "to") or (between and i == 0 and nxt[2] == "and")):
-            out.append((start, nxt[1], low, nxt[3]))
-            i += 2
-        else:
-            out.append((start, end, low, None))
-            i += 1
-    return out
+def _parse_value(text: str):
+    """The number(s) of a marked value -> (low, high or None), else the reason it is no value.
+
+    '10' -> (10, None); '20–29', '16,9 a 28,5', 'between 5 and 15' -> a range, low first
+    also when written high to low; '27.58 ± 0.62' -> the mean; '−2' -> -2 (a minus after
+    a digit is a range dash); 'two' -> 2. Two numbers joined by 'and', 'or' or a comma
+    without 'between'/'from' are a list, which the marker should have split.
+    """
+    text = text.split("±")[0]
+    nums = []
+    for m in re.finditer(rf"[-−]?(?:{_NUMBER})", text):
+        token = m.group(0)
+        if token[0] in "-−" and re.search(r"\d\s*$", text[:m.start()]):
+            token = token[1:]  # "20-29": the dash joins, it is no minus
+        nums.append((m.start(), m.end(), _signed(token)))
+    if not nums:
+        word = _WORDS.get(text.strip().lower())
+        return (float(word), None) if word else "no number in the value"
+    if len(nums) == 1:
+        return nums[0][2], None
+    if len(nums) > 2:
+        return "more than two numbers in one value"
+    joiner = text[nums[0][1]:nums[1][0]]
+    if re.search(r",|\band\b|\bor\b", joiner) and not re.search(r"\b(?:between|from)\b", text[:nums[0][0]], re.I):
+        return "a list, not one value"
+    low, high = sorted((nums[0][2], nums[1][2]))
+    return low, high
+
+
+def _value_span(quote: str, text: str, value: str, taken: set):
+    """Span of the value inside the marked text, at the first occurrence of that text whose
+    value is not taken by an earlier mark ("20 and 30 ppt" marked twice gives 20, then 30).
+    The value matches whole numbers only ("2" is not in "25"). Else the reason."""
+    if not text.strip():
+        return "no text"
+    texts = list(_text_pattern(text).finditer(quote))
+    if not texts:
+        return "text not in quote"
+    if not value.strip():
+        return "no value"
+    pattern = re.compile(rf"(?<![\d.,]){_text_pattern(value).pattern}(?![\d]|[.,]\d)")
+    found = False
+    for m in texts:
+        for v in pattern.finditer(m.group(0)):
+            found, span = True, (m.start() + v.start(), m.start() + v.end())
+            if span not in taken:
+                taken.add(span)
+                return span
+    return "value marked twice" if found else "value not in text"
+
+
+def _in_quote(quote: str, text: str) -> bool:
+    """The text appears in the quote, ignoring whitespace ("°C" in "20 ° C")."""
+    return re.sub(r"\s+", "", text) in re.sub(r"\s+", "", quote)
 
 
 def _tolerance_unit(text: str) -> Optional[dict]:
-    """'mg L-1' -> mg/L; '° C' -> °C; via vocab/units.json."""
+    """'mg L-1' -> mg/L; '° C' -> °C; via vocab/units.json. None when the table lacks it."""
     key = re.sub(r"\s+", "", text.lower())
     if "/" not in key:
         key = re.sub(r"·?l(?:-1|−1|⁻¹)?$", "/l", key) if re.match(r"m?g·?l", key) else key
     return lookup("units", "unit", key)[0]
 
 
-def _variable(sentence: str, unit: dict) -> Optional[str]:
-    """The variable a value measures: from its unit (°C, ‰, pH), or from an ambiguous
-    unit plus a keyword in the same sentence (mg/L + oxygen, days + out of water)."""
-    if unit["dimension"] in _TOLERANCE["by_dimension"]:
+def _variable(words: str, unit: Optional[dict]) -> Optional[str]:
+    """The variable a value measures: from its unit when the unit names one (°C, ‰, pH),
+    else from the marker's words ("dissolved oxygen" -> oxygen). None when nothing fits."""
+    if unit and unit["dimension"] in _TOLERANCE["by_dimension"]:
         return _TOLERANCE["by_dimension"][unit["dimension"]]
-    for variable, rule in _TOLERANCE["by_keyword"].items():
-        if unit["unit"] in rule["units"] and any(re.search(rf"\b{re.escape(k)}\b", sentence, re.I)
-                                                 for k in rule["keywords"]):
-            return variable
-    return None
+    return next((variable for variable, keys in _TOLERANCE["variable"].items()
+                 if any(re.search(rf"\b{re.escape(k)}\b", words, re.I) for k in keys)), None)
 
 
-def tolerance_candidates(quote: str) -> List[dict]:
-    """Values in a passage that may be a tolerance limit (#143), found by code.
+def _tolerance_rows(quote: str, marks: List[dict], own_key: str) -> Tuple[List[dict], List[dict]]:
+    """Measure slots for every condition the marker marked, and what code rejected.
 
-    Each is a number, range or list sharing a unit, whose unit names a variable
-    (°C, ‰/ppt/PSU, pH) or is ambiguous with a keyword for the variable in the
-    same sentence. No value is dropped for its size: a PCR step at 95 °C or hot
-    water at 60 °C reaches the assigner, which judges its role. A range written
-    high to low ("from 30 to 20 °C") keeps both ends, low first. Units are
-    normalised (PSU -> ‰, g/L salt -> ‰) and the unit as written is kept.
-    The assigner gives each value a role; it never writes a value.
+    Code checks only what it can prove: the marked text is in the quote and the
+    value a number inside it; a mark that fails is dropped with its reason. The
+    rest normalises and never drops a row:
+    - unit: as written, normalised by vocab/units.json; a unit the table lacks
+      stays as `unit_as_written` and is listed in `unmapped`. A unit not in the
+      quote is dropped (with its reason); salinity and pH without a unit get ‰ and
+      pH, g/L of salt is ‰.
+    - variable: from the unit or the marker's words (kept as `quantity`); none fits
+      -> `unmapped`.
+    - metric: a role from vocab/tolerance.json; anything else becomes "other"
+      with the marker's words as `note`, as does CTmax for a non-temperature.
+    - setting and copied context (life stage, acclimation, duration): dropped with
+      their reason when not in the list / not in the quote.
     """
-    out, taken = [], []
-    for m in [*_PH.finditer(quote), *_SALINITY.finditer(quote), *_RANGE_TWICE.finditer(quote), *_UNIT_AFTER.finditer(quote),
-              *_WORD_DURATION.finditer(quote)]:
-        unit = _tolerance_unit({_PH: "ph", _SALINITY: "‰"}.get(m.re) or m["unit"])
-        if not unit:
+    rows, rejected, taken = [], [], set()
+    roles = {**_TOLERANCE["metric"], **_TOLERANCE["role"]}
+    for mark in marks:
+        text, value = (mark.get("text") or "").strip(), (mark.get("value") or "").strip()
+        span = _value_span(quote, text, value, taken)
+        if isinstance(span, str):
+            rejected.append({"text": value or text, "tag": "tolerance", "reason": span})
             continue
-        variable = _variable(quote[slice(*_sentence(quote, m.start(), m.end()))], unit)
-        if not variable:
+        parsed = _parse_value(quote[span[0]:span[1]])
+        if isinstance(parsed, str):
+            rejected.append({"text": value, "tag": "tolerance", "reason": parsed})
             continue
-        if m.re is _SALINITY:  # unitless as a rule; a unit right after it is recorded as written
-            after = re.match(r"\s*(‰|ppt|psu|g\s?/\s?l)\b", quote[m.end():], re.I)
-            written = after.group(1) if after else ""
-        else:
-            written = "pH" if m.re is _PH else m["unit"]
-        if variable == "salinity" and unit["unit"] == "g/L":
+        written = (mark.get("unit") or "").strip()
+        if written and not _in_quote(quote, written):
+            rejected.append({"text": written, "tag": "tolerance", "reason": "unit not in quote"})
+            written = ""
+        unit = _tolerance_unit(written) if written else None
+        words = (mark.get("variable") or "").strip()
+        variable = _variable(words, unit)
+        if variable == "salinity" and unit and unit["unit"] == "g/L":
             unit = {"unit": "‰", "dimension": "salinity"}  # 1 g/L ≈ 1 ‰ in the brackish range; unit_as_written keeps g/L
-        values = ([(m.start("word"), m.end("word"), float(_WORDS[m["word"].lower()]), None)]
-                  if m.re is _WORD_DURATION else _seq_values(quote, m))
-        for start, end, low, high in values:
-            if any(start < e and s < end for s, e in taken):
-                continue  # the same digits, already read by an earlier pattern
-            taken.append((start, end))
-            text = quote[start:end]
-            label = {_PH: f"pH {text}", _SALINITY: f"salinity {text}"}.get(m.re) or f"{text} {m['unit']}"
-            if high is not None and high < low:
-                low, high = high, low
-            out.append({"span": [start, end], "text": text, "label": label,
-                        "value": low, "value_to": high, "unit": unit["unit"], "unit_as_written": written,
-                        "dimension": unit["dimension"], "variable": variable})
-    return sorted(out, key=lambda c: c["span"])
-
-
-def _tolerance_rows(quote: str, answers: List[dict], own_key: str) -> Tuple[List[dict], List[dict]]:
-    """Checked measure slots for the values the assigner gave a metric, and the rejected answers.
-
-    Code only: the value must still be a candidate (same span), the metric in the
-    list and fit the variable (CTmax needs temperature), the setting in the list.
-    A copied context text or a setting that fails is dropped with its reason; the row
-    stays. "none" leaves no row but is listed with its reason, so every value the
-    assigner saw is accounted for.
-    """
-    candidates = {tuple(c["span"]): c for c in tolerance_candidates(quote)}
-    rows, rejected = [], []
-    for answer in answers:
-        metric = answer.get("metric")
-        if metric in (None, "", "none"):
-            rejected.append({"text": answer.get("text"), "tag": "tolerance", "reason": "assigner: not a tolerance value"})
-            continue
-        value = candidates.get(tuple(answer.get("span") or ()))
-        reason = ("value no longer a candidate" if not value
-                  else f"metric not in list: {metric}" if metric not in _TOLERANCE["metric"]
-                  else f"{metric} is not for {value['variable']}"
-                  if value["variable"] not in _TOLERANCE["metric_variables"].get(metric, [value["variable"]])
-                  else None)
-        if reason:
-            rejected.append({"text": answer.get("text"), "tag": "tolerance", "reason": reason})
-            continue
-        setting = answer.get("setting") if answer.get("setting") in _TOLERANCE["setting"] else None
-        if answer.get("setting") and not setting:
-            rejected.append({"text": answer["setting"], "tag": "tolerance", "reason": "setting not in list"})
-        slots = {k: value[k] for k in ("value", "value_to", "unit", "unit_as_written", "dimension", "variable")}
-        slots.update(metric=metric, setting=setting, text=value["label"], span=value["span"],
-                     source_keys=_cited_keys(quote[slice(*_sentence(quote, *value["span"]))]) or [own_key])
+        if not written:
+            unit = _TOLERANCE["default_unit"].get(variable)  # salinity is unitless as a rule
+        metric, note = (mark.get("role") or "").strip(), (mark.get("note") or "").strip()
+        if metric not in roles:
+            metric, note = "other", note or metric or "no role"
+        elif variable not in _TOLERANCE["metric_variables"].get(metric, [variable]):
+            metric, note = "other", f"{metric} given for {variable or words}"
+        setting = mark.get("setting") if mark.get("setting") in _TOLERANCE["setting"] else None
+        if mark.get("setting") and not setting:
+            rejected.append({"text": mark["setting"], "tag": "tolerance", "reason": "setting not in list"})
+        slots = {"value": parsed[0], "value_to": parsed[1], "unit": unit and unit["unit"],
+                 "unit_as_written": written, "dimension": unit and unit["dimension"],
+                 "variable": variable, "quantity": words, "metric": metric, "note": note if metric == "other" else None,
+                 "setting": setting, "text": text, "span": list(span),
+                 "unmapped": [k for k, miss in (("variable", not variable), ("unit", written and not unit)) if miss],
+                 "source_keys": _cited_keys(quote[slice(*_sentence(quote, *span))]) or [own_key]}
         for slot in TEXT_SLOTS:
-            copied = (answer.get(slot) or "").strip()
-            span = _locate(quote, copied, set()) if copied else None
-            if copied and not span:
+            copied = (mark.get(slot) or "").strip()
+            located = _locate(quote, copied, set()) if copied else None
+            if copied and not located:
                 rejected.append({"text": copied, "tag": "tolerance", "reason": f"{slot} not in quote"})
-            slots[slot] = quote[span[0]:span[1]] if span else None
+            slots[slot] = quote[located[0]:located[1]] if located else None
         rows.append(slots)
     return rows, rejected
 

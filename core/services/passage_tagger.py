@@ -121,7 +121,7 @@ def tag_new_passages(species_dir: Path, species: str, generator=None) -> int:
 
     `species_dir` is `extracted_data/<uid>`. Never raises: the extraction must
     not fail on a tagging problem. Returns how many passages were tagged. Then
-    runs the tolerance assigner (#143) on the same papers.
+    runs the tolerance marker (#143) on the same papers.
     """
     species_dir = Path(species_dir)
     if not species_dir.is_dir():
@@ -147,8 +147,8 @@ def tag_new_passages(species_dir: Path, species: str, generator=None) -> int:
                     "passages": known})
         except Exception as exc:  # tagging is an extra: a failure leaves code-only rows
             print(f"  [passage_tagger] {folder.name} skipped: {type(exc).__name__}: {exc}")
-    # #143: the same passages' tolerance values get their roles here, so the extract
+    # #143: the same passages' measured conditions are marked here, so the extract
     # job needs no second hook. Never raises either.
-    from core.services.tolerance_assigner import assign_new_passages
-    assign_new_passages(species_dir, species)
+    from core.services.tolerance_assigner import mark_new_passages
+    mark_new_passages(species_dir, species)
     return n

@@ -16,6 +16,7 @@
     "kg": {"unit": "kg", "dimension": "mass"}, "t": {"unit": "t", "dimension": "mass"},
     "µg": {"unit": "µg", "dimension": "mass"},
     "°c": {"unit": "°C", "dimension": "temperature"}, "ºc": {"unit": "°C", "dimension": "temperature"},
+    "◦c": {"unit": "°C", "dimension": "temperature"}, "˚c": {"unit": "°C", "dimension": "temperature"},
     "°": {"unit": "°C", "dimension": "temperature"},
     "‰": {"unit": "‰", "dimension": "salinity"}, "ppt": {"unit": "‰", "dimension": "salinity"},
     "psu": {"unit": "‰", "dimension": "salinity"},
