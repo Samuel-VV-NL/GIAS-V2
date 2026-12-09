@@ -250,22 +250,6 @@ def openalex_pdf_urls(doi: str, timeout: int = 15) -> List[str]:
         return []
 
 
-def openalex_count_without(name: str, other: str, timeout: int = 10) -> int:
-    """Works with `name` and not `other` in title or abstract, as exact phrases (#177).
-
-    Tells how much literature a synonym adds beyond the accepted name. One try
-    only (an optional lookup). Raises requests.RequestException when OpenAlex
-    does not answer.
-    """
-    params: Dict[str, Any] = {"filter": f'title_and_abstract.search:"{name}" NOT "{other}"',
-                              "per-page": 1, "select": "id"}
-    if OPENALEX_EMAIL:
-        params["mailto"] = OPENALEX_EMAIL
-    response = http_get(_API_ENDPOINT, retry=False, params=params, timeout=timeout)
-    response.raise_for_status()
-    return response.json()["meta"]["count"]
-
-
 def _reconstruct_abstract(inv_index: Optional[Dict[str, List[int]]]) -> str:
     """
     Reconstruct a plain-text abstract from OpenAlex's inverted index format.

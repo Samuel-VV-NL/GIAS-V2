@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any, Optional
 
 from core.services.locality_blob_splitter import split_locality_blob
-from core.utils.species_name_utils import get_binomial_name, get_author_string
+from core.utils.species_name_utils import binomial_key, get_binomial_name, get_author_string
 from core.utils.config_loader import get_contact_email
 from core.utils.subrequest_failures import record_failure, submit_in_context
 
@@ -206,6 +206,27 @@ def get_vernacular_names(usage_key: int) -> list:
     except requests.exceptions.RequestException:
         record_failure("vernacular_names")
         return []
+
+def get_records_per_name(usage_key: int, names: list) -> Dict[str, int]:
+    """
+    Occurrence records of a taxon published under each of `names` (#177).
+
+    Shows which names data publishers actually use: Faxonius limosus has more
+    records under its synonym Orconectes limosus than under its own name. One
+    call; spellings, subgenus and authors of the same name count together.
+    Raises requests.RequestException when GBIF does not answer.
+    """
+    response = http_get(f"{GBIF_API_BASE}/occurrence/search", headers=HEADERS, timeout=REQUEST_TIMEOUT,
+                        params={"taxonKey": usage_key, "limit": 0,
+                                "facet": "verbatimScientificName", "facetLimit": 1000})
+    response.raise_for_status()
+    by_key: Dict[str, int] = {}
+    for facet in response.json().get("facets") or []:
+        for entry in facet.get("counts") or []:
+            key = binomial_key(entry.get("name") or "")
+            by_key[key] = by_key.get(key, 0) + entry.get("count", 0)
+    return {name: by_key.get(binomial_key(name), 0) for name in names}
+
 
 def get_occurrence_sample(usage_key: int, limit: int = 50) -> list:
     """Gets a sample of occurrence records with comprehensive data fields.
