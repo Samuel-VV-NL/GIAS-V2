@@ -279,6 +279,44 @@ def fetch_pdf_job(store, key: str, update) -> str:
     return status
 
 
+def paper_text(workspace: Path, universal_id: str, paper_id: str) -> dict | None:
+    """The paper's prepared text with every extracted passage highlighted (#102).
+
+    The text is what the extraction read; the passages and their exact positions
+    come from the fact memory, and the highlighting from the evidence package's
+    `highlight_html`, so the app and the export always show the same marks.
+    `paper_id` is the source's own id (source["id"]), which the text store and
+    the fact memory key papers by. `keys` joins the fact list to the marks:
+    {"topic|field": [fact ids]}.
+    None when the paper has no prepared text yet (before Analyze or Extract)."""
+    from core.fact_memory import load_memory
+    from core.fact_memory.evidence_package import highlight_html
+    from core.fact_memory.store import paper_markdown
+
+    markdown = paper_markdown(workspace).get(paper_id)
+    if not markdown:
+        return None
+    memory = load_memory(workspace, universal_id)
+    source = next((s for s in memory["sources"] if s.get("local_id") == paper_id), None)
+    passages = [e for e in memory["evidence"] if source and e["source_id"] == source["source_id"]]
+    placed = [e for e in passages if e.get("char_start") is not None]
+    keys: dict = {}
+    for e in passages:
+        keys.setdefault(f"{e['topic']}|{e['field']}", []).append(e["fact_id"])
+    return {
+        # Kept or removed only: in the app the fact list's ticks decide what is grey,
+        # in the browser, so ticking never redraws the text (shell.HEAD's script).
+        "html": highlight_html(markdown, [{"start": e["char_start"], "end": e["char_end"], "fact_id": e["fact_id"],
+                                           "status": "kept" if e["status"] == "kept" else "removed"}
+                                          for e in placed]),
+        "removed": [e["fact_id"] for e in passages if e["status"] != "kept"],
+        "keys": keys,
+        "placed": len(placed),
+        "unplaced": [{"field": e["field"], "topic": e["topic"], "text": e.get("quote") or e.get("value")}
+                     for e in passages if e.get("char_start") is None],
+    }
+
+
 def source_metadata(source: dict) -> dict:
     return {k: source.get(k) for k in ("id", "url", "title", "domain", "doi", "publication_year", "journal_name")} | {
         "authors": source.get("authors", [])}

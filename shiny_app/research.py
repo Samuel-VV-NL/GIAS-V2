@@ -11,6 +11,7 @@ workspace_snapshot.py), kept in its serialized form: PDFs are files
 the server logic stays in app.py.
 """
 
+import html
 import json
 from urllib.parse import quote
 from dataclasses import dataclass, field
@@ -330,11 +331,6 @@ def _pdf_section(view: StudyView):
         return ui.div(
             ui.div(ui.span(shell.icon("document"), " PDF attached", class_="small"), _button("Clear PDF", "clear_pdf", key),
                    class_="d-flex flex-wrap align-items-center gap-2"),
-            ui.tags.details(
-                ui.tags.summary(shell.icon("document"), " View source PDF", class_="btn btn-sm btn-outline-primary"),
-                ui.tags.iframe(src=view.pdf_src, title="Source PDF", loading="lazy", style="width:100%;height:75vh;border:0;"),
-                class_="mt-2",
-            ),
             class_="mb-3",
         )
     job = view.fetch_job
@@ -424,6 +420,7 @@ def _topic_facts(view: StudyView, topic: str, result: dict):
         value = fact.get("value", "") if isinstance(fact, dict) else fact
         page = fact.get("pdf_page_index") if isinstance(fact, dict) else None
         merged = bool(view.source.get("merged"))
+        has_text = bool(view.source.get("document"))
         rows.append(ui.div(
             ui.tags.label(
                 # After a merge the facts are history: listed, not tickable.
@@ -434,9 +431,12 @@ def _topic_facts(view: StudyView, topic: str, result: dict):
                 ui.strong(name.replace("_", " ").title() + ": "), _fact_value_text(value),
                 class_="form-check-label",
             ),
-            ui.tags.a(f"page {page} ", shell.icon("external", 12), href=f"{view.pdf_src}#page={page}", target="_blank", rel="noopener",
-                      class_="small ms-2", title="Open the PDF at this page") if page and view.pdf_src else None,
-            class_="gias-fact",
+            ui.span(f"p. {page}", class_="gias-muted small ms-2") if page else None,
+            # Scrolls the paper text below to this fact's highlight (#102); shell.HEAD's script.
+            ui.tags.a("show in text", href="#", class_="small ms-2", data_show_in_text=f"{topic}|{name}")
+            if has_text else None,
+            class_="gias-fact", data_key=f"{topic}|{name}",
+            data_unticked="1" if merged and name in rejected else None,
         ))
     hint = f"{len(data)} facts" + ("." if view.source.get("merged") else " — untick any that are wrong.")
     return ui.div(ui.p(hint, class_="gias-muted small"), *rows, class_="gias-fact-list")
@@ -619,6 +619,38 @@ def _provenance(source: dict, via: str):
         ui.div(f"Search relevance: {int(score * 100)}% ", shell.help_icon(
             f"Found via AI-powered web search on institutional sources ({institution}). The score reflects how closely "
             "this document matched the web search query for this topic."), class_="small gias-muted mb-2") if score > 0 else None,
+    )
+
+
+_TEXT_LEGEND = ui.p(
+    ui.tags.mark("blue"), " used · ", ui.tags.mark("grey", class_="unticked"), " unticked or not merged · ",
+    ui.tags.mark("red", class_="removed"), " removed by the verifier. Click a highlight to find its fact; "
+    "\"show in text\" on a fact finds its passage.", class_="gias-muted small")
+
+
+def paper_text_ui(data: dict | None, translated_from: str | None = None):
+    """The paper as the text the extraction read, every passage highlighted (#102).
+    Built by research_service.paper_text from the fact memory, with the evidence
+    package's highlighting, so the app and the export show the same marks."""
+    if not data:
+        return None
+    unplaced = data["unplaced"]
+    keys = html.escape(json.dumps(data["keys"]), quote=True)
+    removed = html.escape(json.dumps(data["removed"]), quote=True)
+    return ui.tags.details(
+        ui.tags.summary(shell.icon("document"), f" Paper text · {data['placed']} passage"
+                        f"{'s' if data['placed'] != 1 else ''} highlighted", class_="gias-paper-summary"),
+        _TEXT_LEGEND,
+        ui.p(f"Translated from {translated_from}: this is the English text the extraction read.",
+             class_="gias-muted small") if translated_from else None,
+        ui.HTML(f'<div class="gias-paper-text" data-keys="{keys}" data-removed="{removed}">{data["html"]}</div>'),
+        ui.div(
+            ui.p(f"Not placed in the text ({len(unplaced)}): the quote was not found word for word, or the value "
+                 "was read from a figure.", class_="gias-muted small mb-1"),
+            ui.tags.ul(*[ui.tags.li(ui.strong(u["field"].replace("_", " ") + ": "), str(u["text"] or "")[:300])
+                         for u in unplaced], class_="small"),
+            class_="mt-2") if unplaced else None,
+        open=True, class_="gias-paper mt-3",
     )
 
 
