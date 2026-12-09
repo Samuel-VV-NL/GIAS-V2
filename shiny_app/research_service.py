@@ -289,7 +289,7 @@ def paper_text(workspace: Path, universal_id: str, paper_id: str) -> dict | None
     {"topic|field": [fact ids]}.
     None when the paper has no prepared text yet (before Analyze or Extract)."""
     from core.fact_memory import load_memory
-    from core.fact_memory.evidence_package import highlight_html
+    from core.fact_memory.evidence_package import highlight_html, page_dividers, topic_tints
     from core.fact_memory.store import paper_markdown
 
     markdown = paper_markdown(workspace).get(paper_id)
@@ -299,15 +299,17 @@ def paper_text(workspace: Path, universal_id: str, paper_id: str) -> dict | None
     source = next((s for s in memory["sources"] if s.get("local_id") == paper_id), None)
     passages = [e for e in memory["evidence"] if source and e["source_id"] == source["source_id"]]
     placed = [e for e in passages if e.get("char_start") is not None]
+    tints = topic_tints(e["topic"] for e in passages)
     keys: dict = {}
     for e in passages:
         keys.setdefault(f"{e['topic']}|{e['field']}", []).append(e["fact_id"])
     return {
         # Kept or removed only: in the app the fact list's ticks decide what is grey,
         # in the browser, so ticking never redraws the text (shell.HEAD's script).
-        "html": highlight_html(markdown, [{"start": e["char_start"], "end": e["char_end"], "fact_id": e["fact_id"],
-                                           "status": "kept" if e["status"] == "kept" else "removed"}
-                                          for e in placed]),
+        "html": page_dividers(highlight_html(markdown, [
+            {"start": e["char_start"], "end": e["char_end"], "fact_id": e["fact_id"], "topic": e["topic"],
+             "status": "kept" if e["status"] == "kept" else "removed"} for e in placed], tints)),
+        "tints": tints,
         "removed": [e["fact_id"] for e in passages if e["status"] != "kept"],
         "keys": keys,
         "placed": len(placed),

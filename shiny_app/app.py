@@ -1225,8 +1225,13 @@ def server(input, output, session):
         if not key or not universal_id:
             return None
         ws = workspace_id()
-        data = await asyncio.to_thread(run_in_workspace, ws, lambda: research_service.paper_text(
-            get_session_cache_base(create=False), universal_id, key[0]))
+        try:
+            data = await asyncio.to_thread(run_in_workspace, ws, lambda: research_service.paper_text(
+                get_session_cache_base(create=False), universal_id, key[0]))
+        except Exception:  # e.g. built while an extraction is still writing; the panel stays usable
+            logger.exception("Paper text could not be built")
+            return ui.p("The paper text could not be shown right now; it appears again once the paper changes.",
+                        class_="gias-muted small mt-3")
         return research.paper_text_ui(data, key[1])
 
     @render.ui

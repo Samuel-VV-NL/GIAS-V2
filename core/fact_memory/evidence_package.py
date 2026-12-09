@@ -137,34 +137,80 @@ def highlight_status(e: dict) -> str:
     return "kept" if e.get("in_knowledge_base") else "unticked"
 
 
-def highlight_html(text: str, spans: List[dict]) -> str:
+# Topic tints for highlights (#102): the dataviz reference palette's eight
+# categorical hues in its fixed order (blue, orange, aqua, yellow, magenta, green,
+# violet, red), mixed 55 % toward white so dark text keeps >= 7:1 contrast. Pale
+# tints cannot tell topics apart on colour alone (the palette validator fails them
+# all-pairs), so every highlight also carries its topic's name (`hl-tag`).
+_TOPIC_TINTS = ["#9fc2ed", "#f6bba4", "#98dbc3", "#f7d58c", "#f5c4d6", "#8cc78c", "#b8b0ed", "#f2adad"]
+_OTHER_TINT = "#e3ded3"  # a ninth topic in one paper folds here; its tag still names it
+
+
+def topic_tints(topics) -> Dict[str, str]:
+    """Each topic in one paper gets a tint, in a fixed order: standard topics in
+    registry order, then custom topics alphabetically; past eight, a neutral tint.
+    The app and the package call this with the same paper's topics, so a paper
+    looks the same in both."""
+    order = StandardTopicRegistry.get_all_topic_keys()
+    ranked = sorted(set(topics), key=lambda t: (order.index(t) if t in order else len(order), t))
+    return {t: _TOPIC_TINTS[i] if i < len(_TOPIC_TINTS) else _OTHER_TINT for i, t in enumerate(ranked)}
+
+
+_STATUS_RANK = {"kept": 0, "unticked": 1, "removed": 2}
+
+
+def highlight_html(text: str, spans: List[dict], tints: Optional[Dict[str, str]] = None) -> str:
     """The text, escaped, with <mark> segments for the spans (start, end, fact_id,
-    status: kept, unticked or removed). A segment covered by several facts takes
-    the most used one's colour. Each fact gets an anchor at its start so `#F-...`
-    links land on it. Shared by the evidence package and the app (#102).
+    status: kept, unticked or removed; topic when `tints` is given). A segment
+    covered by several facts takes the most used one's status and topic. Each fact
+    gets an anchor at its start so `#F-...` links land on it, and with `tints` a
+    tag naming its topic. Shared by the evidence package and the app (#102).
     """
     bounds = sorted({0, len(text)} | {s["start"] for s in spans} | {s["end"] for s in spans})
-    starts: Dict[int, List[str]] = {}
+    starts: Dict[int, List[dict]] = {}
     for s in spans:
-        starts.setdefault(s["start"], []).append(s["fact_id"])
+        starts.setdefault(s["start"], []).append(s)
     out = []
     for a, b in zip(bounds, bounds[1:]):
-        out.extend(f'<span id="{html.escape(fid)}"></span>' for fid in starts.get(a, []))
+        tagged = set()
+        for s in starts.get(a, []):
+            out.append(f'<span id="{html.escape(s["fact_id"])}"></span>')
+            if tints is not None and s.get("topic") not in tagged:
+                tagged.add(s.get("topic"))
+                out.append(f'<span class="hl-tag" style="--hl:{tints.get(s.get("topic"), _OTHER_TINT)}">'
+                           f'{html.escape(_topic_label(s.get("topic") or ""))}</span>')
         segment = html.escape(text[a:b])
         covering = [s for s in spans if s["start"] <= a and s["end"] >= b]
         if covering:
             ids = " ".join(s["fact_id"] for s in covering)
-            statuses = {s["status"] for s in covering}
-            cls = "" if "kept" in statuses else ' class="unticked"' if "unticked" in statuses else ' class="removed"'
-            out.append(f'<mark{cls} title="{html.escape(ids)}" data-facts="{html.escape(ids)}">{segment}</mark>')
+            lead = min(covering, key=lambda s: _STATUS_RANK.get(s["status"], 2))
+            cls = {"kept": "", "unticked": ' class="unticked"'}.get(lead["status"], ' class="removed"')
+            style = (f' style="--hl:{tints.get(lead.get("topic"), _OTHER_TINT)}" data-topic="{html.escape(lead.get("topic") or "")}"'
+                     if tints is not None else "")
+            out.append(f'<mark{cls}{style} title="{html.escape(ids)}" data-facts="{html.escape(ids)}">{segment}</mark>')
         else:
             out.append(segment)
     return "".join(out)
 
 
+_PAGE_LINE = re.compile(r"(?m)^## Page (\d+)[ \t]*$")
+
+
+def page_dividers(highlighted: str) -> str:
+    """The OCR's "## Page N" lines (pdf_to_markdown) as visible page dividers, each
+    with an id (page-N) so links can jump to the start of a page. Applied to
+    highlight_html's escaped output; the text offsets are untouched."""
+    return _PAGE_LINE.sub(r'<span class="hl-page" id="page-\1" data-page="\1">Page \1</span>', highlighted)
+
+
 _PAGE_CSS = """:root{color-scheme:light}body{background:#fff;font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#102A38}
-pre{white-space:pre-wrap;font-family:inherit;line-height:1.5}mark{background:#CFEAF0}
-mark.removed{background:#F6DEDB}mark.unticked{background:#E6E9EB;color:#6A828F}table{border-collapse:collapse;width:100%;font-size:.85rem}
+pre{white-space:pre-wrap;font-family:inherit;line-height:1.5}
+mark{background:var(--hl,#CFEAF0);color:inherit;padding:0 1px;border-radius:2px}mark.unticked{opacity:.45}
+mark.removed{opacity:.55;text-decoration:line-through;text-decoration-color:#C0392B;text-decoration-thickness:1.5px}
+.hl-tag{display:inline-block;font:600 .68rem system-ui,sans-serif;background:var(--hl,#CFEAF0);color:#102A38;
+border:1px solid rgba(16,42,56,.25);border-radius:3px;padding:0 .3rem;margin-right:3px;vertical-align:1px;white-space:nowrap}
+.hl-page{display:block;margin:1rem 0 .4rem;padding-top:.3rem;border-top:1px solid #DBE6EA;color:#6A828F;
+font:600 .75rem system-ui,sans-serif}table{border-collapse:collapse;width:100%;font-size:.85rem}
 td,th{border:1px solid #DBE6EA;padding:.3rem .4rem;vertical-align:top;text-align:left}
 .muted{color:#6A828F}.wide{overflow-x:auto}.num{text-align:right}
 .report{display:inline-block;margin:.5rem 0 1rem;padding:.5rem 1rem;border-radius:6px;background:#102A38;color:#fff;
@@ -191,6 +237,16 @@ def _passage_text(p: dict) -> str:
     return p.get("quote") or ""
 
 
+def _highlight_legend(tints: Dict[str, str]) -> str:
+    """Which colour is which topic on this paper, and what faded and struck mean."""
+    if not tints:
+        return ""
+    topics = "".join(f'<span class="hl-tag" style="--hl:{tint}">{html.escape(_topic_label(t))}</span>'
+                     for t, tint in tints.items())
+    return (f"<p class='muted'>{topics} · <mark class='unticked'>faded</mark> not used · "
+            "<mark class='removed'>struck</mark> removed by the verifier</p>")
+
+
 def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_text: bool):
     """(html, md) for one paper: full text with highlights when allowed, else passages only."""
     include_full = bool(markdown) and (full_text or src.get("user_upload"))
@@ -199,10 +255,13 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
     if src.get("user_upload"):
         head += "<p class='muted'>Provided by the user (upload).</p>"
     md_lines = [f"# {src.get('label') or src['source_id']}", "", _citation(src), ""]
+    tints = topic_tints(p["topic"] for p in passages)
+    head += _highlight_legend(tints)
     if include_full:
         spans = [{"start": p["char_start"], "end": p["char_end"], "fact_id": p["fact_id"],
-                  "status": highlight_status(p)} for p in passages if p.get("char_start") is not None]
-        body = head + f"<pre>{highlight_html(markdown, spans)}</pre>"
+                  "status": highlight_status(p), "topic": p["topic"]}
+                 for p in passages if p.get("char_start") is not None]
+        body = head + f"<pre>{page_dividers(highlight_html(markdown, spans, tints))}</pre>"
         md_lines += [markdown, ""]
     else:
         body = head + ("<p class='muted'>Full text not included (licence unknown). "
@@ -210,7 +269,10 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
     unplaced = [p for p in passages if not include_full or p.get("char_start") is None]
     for p in unplaced:
         cls = {"kept": "", "unticked": ' class="unticked"', "removed": ' class="removed"'}[highlight_status(p)]
-        body += (f'<p id="{html.escape(p["fact_id"])}"><mark{cls}>{html.escape(_passage_text(p))}</mark>'
+        tint = tints.get(p["topic"], _OTHER_TINT)
+        body += (f'<p id="{html.escape(p["fact_id"])}"><span class="hl-tag" style="--hl:{tint}">'
+                 f'{html.escape(_topic_label(p["topic"]))}</span><mark{cls} style="--hl:{tint}">'
+                 f'{html.escape(_passage_text(p))}</mark>'
                  f' <span class="muted">— page {p.get("page")}, {p["topic"]}, {p["status"]}</span></p>')
     # Back into the package: each fact to its highlight on this page, or its row in START_HERE.
     rows = "".join(f"<tr><td><a href='#{html.escape(p['fact_id'])}'>{html.escape(p['fact_id'])}</a></td>"
@@ -700,9 +762,10 @@ _HOW_TO_READ = """<h2>How to read this package</h2>
 merged that paper and left the passage ticked. <em>removed</em>: a paper passage the verifier rejected.
 <em>dropped</em>: a database record that is empty, a duplicate or a code default. Removed and dropped facts are
 listed so nothing is hidden; <code>in_knowledge_base</code> in data/facts.csv says which facts count.</li>
-<li><strong>Highlights.</strong> Blue marks a passage used in the knowledge base, grey one that was not used
-(unticked, or its paper was never merged), red one the verifier removed. Code places them from stored character
-positions; it never searches the text again.</li>
+<li><strong>Highlights.</strong> Each passage is coloured by its topic and starts with a tag naming it (the
+colours are per paper, see its legend). Faded: not used (unticked, or its paper was never merged). Faded and struck
+through in red: removed by the verifier. Code places them from stored character positions; it never searches the
+text again.</li>
 <li><strong>Licences.</strong> GIAS does not yet know the licence of a paper, so {licence}</li>
 </ul>
 <table>{folders}</table>"""
