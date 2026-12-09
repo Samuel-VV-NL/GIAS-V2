@@ -106,6 +106,7 @@
     "context": "a condition of the study that is no limit for the species: acclimation, holding, a water sample, a method step",
     "area_condition": "a condition of a sea, lake, river, canal or region in general, not measured where or when the species was found",
     "other_species": "a value for another species",
+    "difference": "a difference or change between two conditions or groups (\"0.6 °C higher\", \"raised by 3.2 °C\"), not a condition itself",
     "other": "anything else; say what in note"
   },
   "metric_variables": {
