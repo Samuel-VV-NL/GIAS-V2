@@ -33,7 +33,7 @@ from functionalities.source_finding.api.tavily_search import (
     _EXCLUDE_FROM_TAVILY,
 )
 from functionalities.source_finding.api.semantic_scholar_search import semantic_scholar_search_json
-from functionalities.source_finding.api._common import extract_domain
+from functionalities.source_finding.api._common import extract_domain, names_query, species_label
 from functionalities.source_finding.api.europe_pmc_search import europe_pmc_search_json
 from functionalities.source_finding.api.openalex_search import openalex_search_json
 from functionalities.source_finding.api.doaj_search import doaj_search_json
@@ -100,10 +100,14 @@ _GS_TERM_CAP = 2
 _GS_RESULT_CAP = 5
 
 
-def _search_one_api(api: str, search_term: str, species_name: str,
+def _search_one_api(api: str, search_term: str, names: List[str],
                     research_topic: str, filters: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """One search call to one API; returns its results tagged with the query, [] on failure."""
-    full_query = f'"{species_name}" {search_term}'
+    """One search call to one API; returns its results tagged with the query, [] on failure.
+
+    `names`: the accepted name, then the synonyms in use, OR'd in one query
+    (#177). Google Scholar (credit-metered, OR not checked) gets the accepted
+    name only."""
+    full_query = names_query(names[:1] if api == "google_scholar" else names, search_term)
     year_min, year_max = filters.get("year_min"), filters.get("year_max")
     include_grey = filters.get("include_grey_literature", True)
     with _API_SLOTS[api]:
@@ -138,7 +142,7 @@ def _search_one_api(api: str, search_term: str, species_name: str,
     for r in results:
         r["search_term_used"] = search_term
         r["full_query_used"] = full_query
-        r["species_context"] = species_name
+        r["species_context"] = names[0]
     return results
 
 
@@ -176,6 +180,7 @@ class SearchExecutorComponent:
         species_name: str,
         research_topic: str = "",
         search_filters: Optional[Dict[str, Any]] = None,
+        synonyms: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Execute search terms across every API (see the class docstring), deduplicate, and cache.
@@ -183,6 +188,7 @@ class SearchExecutorComponent:
         Args:
             search_terms:    List of search terms to execute
             species_name:    Species name for context and query construction
+            synonyms:        Synonyms in use, searched with the name in the same query (#177)
             research_topic:  Research topic for metadata/caching
             search_filters:  Optional filter dict with keys:
                                year_min, year_max, min_citations,
@@ -192,6 +198,7 @@ class SearchExecutorComponent:
             Dict with search_results, total_results, cache_filepath, api_breakdown
         """
         filters = search_filters or {}
+        names = [species_name, *(synonyms or [])]
 
         # Resolve topic priority tier for DOAJ guard (management-core only)
         topic_def = StandardTopicRegistry.get_topic(research_topic)
@@ -209,7 +216,7 @@ class SearchExecutorComponent:
         # copy_context: workers keep the job's workspace and run id (#125).
         with ThreadPoolExecutor(max_workers=len(terms_by_api) + 1) as apis:
             futures = {
-                api: apis.submit(copy_context().run, self._search_api, api, terms, species_name, research_topic,
+                api: apis.submit(copy_context().run, self._search_api, api, terms, names, research_topic,
                                  filters, started, is_management_core)
                 for api, terms in terms_by_api.items()
             }
@@ -280,12 +287,12 @@ class SearchExecutorComponent:
     _CREDIT_API_CAP = 5
     _SCORE_POOL = 8
 
-    def _search_api(self, api: str, terms: List[str], species_name: str, research_topic: str,
+    def _search_api(self, api: str, terms: List[str], names: List[str], research_topic: str,
                     filters: Dict[str, Any], started: float, is_management_core: bool) -> List[Dict[str, Any]]:
         """Run one API's search terms, then filter, score and cap its results and
         report them through on_api_results."""
         pool = ThreadPoolExecutor(max_workers=_API_CONCURRENCY[api])
-        calls = [pool.submit(copy_context().run, _search_one_api, api, term, species_name, research_topic, filters)
+        calls = [pool.submit(copy_context().run, _search_one_api, api, term, names, research_topic, filters)
                  for term in terms]
         deadline = _API_DEADLINE_S.get(api)
         timeout = None if deadline is None else max(0.0, started + deadline - time.monotonic())
@@ -301,7 +308,7 @@ class SearchExecutorComponent:
         if api in ("semantic_scholar", "europe_pmc", "openalex"):
             candidates.sort(key=lambda r: r.get("citation_count") or 0, reverse=True)
         candidates = candidates[:self._CREDIT_API_CAP if credit_metered else self._SCORE_POOL]
-        self._score(candidates, species_name, research_topic)
+        self._score(candidates, species_label(names[:1] if api == "google_scholar" else names), research_topic)
         # Stable sort: relevant first, citation order kept within each group.
         results = sorted(candidates, key=lambda r: bool(r.get("is_low_confidence")))
         results = results[:self._CREDIT_API_CAP if credit_metered else self._FREE_API_CAP]
@@ -544,6 +551,7 @@ def run_source_finding_pipeline(
     enable_caching: bool = True,
     search_filters: Optional[Dict[str, Any]] = None,
     on_api_results: Optional[Callable[[str, List[Dict[str, Any]]], None]] = None,
+    synonyms: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Convenience function to run the source finding pipeline with predefined search terms.
@@ -562,6 +570,8 @@ def run_source_finding_pipeline(
         on_api_results:  Optional callback(api, results), called from a worker
                          thread as each API finishes (#104), with that API's
                          results before cross-API deduplication.
+        synonyms:        Synonyms in use (#177), searched in the same query as
+                         the species name; see species_resolver.research_synonyms.
 
     Returns:
         Dict with search_results, total_results and api_breakdown.
@@ -576,4 +586,5 @@ def run_source_finding_pipeline(
     executor = SearchExecutorComponent(enable_caching=enable_caching)
     executor.on_api_results = on_api_results
     return executor.run(search_terms=search_terms, species_name=species_name,
-                        research_topic=research_topic, search_filters=search_filters or {})
+                        research_topic=research_topic, search_filters=search_filters or {},
+                        synonyms=synonyms)

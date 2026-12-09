@@ -24,6 +24,7 @@ from pathlib import Path
 from core.registries.topic_registry import StandardTopicRegistry
 from core.cache_layer.workspace_snapshot import DOC_SUBDIR, PDF_SUBDIR, load_document, remove_document_files
 from core.research_state import initialize_research_state_with_dcp_sources
+from core.services.species_resolver import research_synonyms
 from core.utils.json_io import write_json_atomic
 from core.utils.session_context import get_session_id
 from core.utils.species_name_utils import standardize_species_name
@@ -181,7 +182,7 @@ def run_research_round(store, species_name: str, universal_id: str, synonyms: li
                 update(apis_done=list(apis_done), new_sources=totals["new"])
 
             result = run_source_finding_pipeline(
-                research_topic=topic, species_name=name, search_terms=terms,
+                research_topic=topic, species_name=name, search_terms=terms, synonyms=research_synonyms(universal_id),
                 enable_caching=enable_caching, search_filters=filters, on_api_results=on_api,
             )
             # Idempotent catch-all: merges anything not already reported per API.
@@ -676,7 +677,8 @@ def find_more_job(store, species_name: str, filters: dict, update) -> dict:
     for i, topic in enumerate(topics):
         update(topic=topic, topic_index=i + 1, topic_count=len(topics), new_sources=total)
         try:
-            result = fetch_next_batch(topic=topic, species_name=name, search_filters=filters,
+            result = fetch_next_batch(topic=topic, species_name=name, synonyms=research_synonyms(state.get("universal_id")),
+                                      search_filters=filters,
                                       existing_sources=state["all_sources"], research_state=state,
                                       batch_size=8, per_api_limit=2)
         except Exception:

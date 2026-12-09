@@ -71,9 +71,7 @@ def resolve_species(
             - research_names: corrected_name + the synonyms the literature search
               also uses (#177); name_records: {name: GBIF records under it}, None if GBIF failed
     """
-    cache_manager = get_cache_manager(session_id=session_id)
-    cache_dir = cache_manager.species_context_dir()
-    cache_file = cache_dir / f"{universal_id}_species_resolution.json"
+    cache_file = _resolution_file(universal_id, session_id)
 
     if cache_file.exists():
         print(f"  [species_resolver] Loading from cache: {cache_file.name}")
@@ -86,6 +84,24 @@ def resolve_species(
     write_json_atomic(cache_file, result, ensure_ascii=True)
 
     return result
+
+
+def _resolution_file(universal_id: str, session_id: Optional[str] = None):
+    """Where a species' resolution is cached in the (given or current) workspace."""
+    return get_cache_manager(session_id=session_id).species_context_dir() / f"{universal_id}_species_resolution.json"
+
+
+def research_synonyms(universal_id: Optional[str]) -> List[str]:
+    """
+    The synonyms the literature search uses with the species name (#177).
+
+    Read from the resolution cached in the current workspace; [] when there
+    is none, or for a search resolved before #177 (accepted name only).
+    """
+    if not universal_id or not _resolution_file(universal_id).exists():
+        return []
+    with open(_resolution_file(universal_id), "r", encoding="utf-8") as f:
+        return json.load(f).get("research_names", [])[1:]
 
 
 _SPECIES_RANKS = {"SPECIES", "SUBSPECIES", "VARIETY", "FORM"}
