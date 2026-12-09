@@ -1,13 +1,55 @@
 {
-  "_about": "Tolerance values in paper passages (#143): which measured values can be a limit of the conditions a species lives in, and the closed lists the assigner answers from. Written once for all species. A value is a candidate when its unit names the variable (by_dimension, from units.json), or when its unit is ambiguous and a keyword for the variable is in the same sentence (by_keyword). A value outside its variable's plausible range is no candidate (a year before '°C').",
-  "by_dimension": {"temperature": "temperature", "salinity": "salinity", "acidity": "pH"},
-  "by_keyword": {
-    "oxygen": {"units": ["mg/L"], "keywords": ["oxygen", "hypoxia", "hypoxic", "anoxia", "anoxic"]},
-    "salinity": {"units": ["g/L"], "keywords": ["salinity", "saline", "salt", "NaCl", "brackish", "seawater", "sea water"]},
-    "desiccation": {"units": ["h", "days", "weeks", "months"],
-                    "keywords": ["desiccation", "drought", "air exposure", "exposed to air", "out of water", "emersion", "emersed"]}
+  "_about": "Tolerance values in paper passages (#143): which measured values can be a limit of the conditions a species lives in, and the closed lists the assigner answers from. Written once for all species. A value is a candidate when its unit names the variable (by_dimension, from units.json), or when its unit is ambiguous and a keyword for the variable is in the same sentence (by_keyword).",
+  "by_dimension": {
+    "temperature": "temperature",
+    "salinity": "salinity",
+    "acidity": "pH"
   },
-  "plausible": {"temperature": [-10, 50], "salinity": [0, 100], "pH": [0, 14], "oxygen": [0, 50]},
+  "by_keyword": {
+    "oxygen": {
+      "units": [
+        "mg/L"
+      ],
+      "keywords": [
+        "oxygen",
+        "hypoxia",
+        "hypoxic",
+        "anoxia",
+        "anoxic"
+      ]
+    },
+    "salinity": {
+      "units": [
+        "g/L"
+      ],
+      "keywords": [
+        "salinity",
+        "saline",
+        "salt",
+        "NaCl",
+        "brackish",
+        "seawater",
+        "sea water"
+      ]
+    },
+    "desiccation": {
+      "units": [
+        "h",
+        "days",
+        "weeks",
+        "months"
+      ],
+      "keywords": [
+        "desiccation",
+        "drought",
+        "air exposure",
+        "exposed to air",
+        "out of water",
+        "emersion",
+        "emersed"
+      ]
+    }
+  },
   "metric": {
     "preferred": "chosen by the animals in a gradient (preferendum)",
     "optimum_growth": "best growth or reproduction",
@@ -20,7 +62,14 @@
     "embryo_limit": "limit for egg or embryo development",
     "field_observed": "measured where the species was found in the wild"
   },
-  "metric_variables": {"CTmax": ["temperature"], "CTmin": ["temperature"]},
+  "metric_variables": {
+    "CTmax": [
+      "temperature"
+    ],
+    "CTmin": [
+      "temperature"
+    ]
+  },
   "setting": {
     "lab": "an experiment",
     "field": "measured in the wild",
