@@ -17,6 +17,8 @@ work after unzipping; open START_HERE.html):
     sources/papers/<title>.md    the same as markdown, highlights as Obsidian ^block ids
     sources/databases/<DB>/<name>.json  the API replies as received, with timestamps
     sources/uploads/      user-uploaded PDFs only (see licence policy)
+    notes/                Obsidian notes: Report.md, topics/, databases/; with the
+                          papers' .md they form a vault whose graph is the provenance
     data/                 the machine-readable layer, with its own README.txt
                           (quick start and every column explained):
         facts.csv / .jsonl, observations.csv / .jsonl (fact memory, #53),
@@ -70,6 +72,15 @@ def _unique(name: str, used: set) -> str:
         candidate, n = f"{name}_{n}", n + 1
     used.add(candidate)
     return candidate
+
+
+def paper_pages(memory: dict) -> Dict[str, str]:
+    """Each paper's page in the package, without extension (sources/papers/<title>),
+    named after its title. The report links to these too (#104), so both read the
+    names from here and never disagree."""
+    used: set = set()
+    return {src["source_id"]: f"{_PAPERS}/{_unique(_slug(src.get('label') or src['source_id']), used)}"
+            for src in memory["sources"] if src["source_type"] == "literature"}
 
 
 def _topic_label(key: str) -> str:
@@ -191,11 +202,101 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
         cls = "" if p["status"] == "kept" else ' class="removed"'
         body += (f'<p id="{html.escape(p["fact_id"])}"><mark{cls}>{html.escape(_passage_text(p))}</mark>'
                  f' <span class="muted">— page {p.get("page")}, {p["topic"]}, {p["status"]}</span></p>')
+    # Back into the package: each fact to its highlight on this page, or its row in START_HERE.
+    rows = "".join(f"<tr><td><a href='#{html.escape(p['fact_id'])}'>{html.escape(p['fact_id'])}</a></td>"
+                   f"<td>{html.escape(_topic_label(p['topic']))}</td><td>{html.escape(p['status'])}</td>"
+                   f"<td><a href='../../START_HERE.html#{html.escape(p['fact_id'])}'>row in START_HERE</a></td></tr>"
+                   for p in passages)
+    if rows:
+        body += f"<h2>Facts from this paper</h2><table>{rows}</table>"
     md_lines += ["## Highlights", ""]
     for p in passages:
         quote = _passage_text(p).replace("\n", " ")
         md_lines += [f"> {quote}", f"> — page {p.get('page')}, {p['topic']}, {p['status']} ^{p['fact_id']}", ""]
     return _page(src.get("label") or src["source_id"], body), "\n".join(md_lines)
+
+
+_NOTES = "notes"
+_NOTE_UNSAFE = re.compile(r'[\\/:*?"<>|#^\[\]]+')
+
+
+def _note_name(text: str) -> str:
+    """A title safe as an Obsidian note name and link target."""
+    return _NOTE_UNSAFE.sub(" ", text).strip()[:100] or "note"
+
+
+def _wikilink(target: str, alias: str) -> str:
+    return f"[[{target}|{alias.replace('|', '/').replace(']', ')')}]]"
+
+
+def _obsidian_notes(memory: dict, links: Dict[str, str], report_topics: Optional[List[str]],
+                    has_report: bool) -> tuple:
+    """Obsidian notes (#104): open the package folder as a vault and its graph view
+    shows what provenance.html shows. Papers and databases link to the topics they
+    feed, topics link to the report note, and each fact links to its highlighted
+    block in the paper's .md (^fact-id). Returns ({path: text} for notes/, and
+    {source_id: "Feeds: ..." line} for each paper's .md)."""
+    p = provenance(memory)
+    rows = p["rows"]
+    in_report = set(report_topics) if report_topics is not None else {r["topic"] for r in rows}
+    names, labels = _source_names(memory), source_labels(memory)
+    kind = {s["source_id"]: s["source_type"] for s in memory["sources"]}
+    used: set = set()
+    topic_note = {r["topic"]: f"{_NOTES}/topics/{_unique(_note_name(_topic_label(r['topic'])), used)}" for r in rows}
+    target = {}  # source_id -> what a link to the source opens
+    for s in p["sources"]:
+        sid = s["source_id"]
+        if kind.get(sid) == "literature" and sid in links:
+            target[sid] = links[sid].removesuffix(".html")
+        else:
+            target[sid] = f"{_NOTES}/databases/{_unique(_note_name(labels.get(sid, sid)), used)}"
+    by_pair = defaultdict(list)
+    for e in facts(memory):
+        by_pair[(e["topic"], e["source_id"])].append(e)
+    species = memory["build_log"].get("species_name") or memory["build_log"]["universal_id"]
+    report = f"{_NOTES}/Report"
+    notes = {}
+
+    def topic_line(r: dict) -> str:
+        return (f"- {_wikilink(topic_note[r['topic']], _topic_label(r['topic']))} · "
+                f"{_count(r['total'], 'fact')} from {_count(r['n_sources'], 'source')}")
+
+    notes[f"{report}.md"] = "\n".join(
+        [f"# Report · {species}", "",
+         ("[[report.pdf|Open the report (PDF)]] · " if has_report else "")
+         + f"Built by GIAS on {memory['build_log'].get('built_at', '')[:10]}.", "",
+         "Open the graph view: papers and databases feed the topics, and the topics feed this report.", "",
+         "## Topics in the report", *[topic_line(r) for r in rows if r["topic"] in in_report], ""]
+        + (["## Not in this report", *[topic_line(r) for r in rows if r["topic"] not in in_report], ""]
+           if any(r["topic"] not in in_report for r in rows) else []))
+    for r in rows:
+        lines = [f"# {_topic_label(r['topic'])}", "",
+                 (f"Part of {_wikilink(report, 'the report')}." if r["topic"] in in_report
+                  else "Not in this report."),
+                 f"{_count(r['total'], 'fact')} from {_count(r['n_sources'], 'source')}.", ""]
+        for s in p["sources"]:
+            group = by_pair[(r["topic"], s["source_id"])]
+            if not group:
+                continue
+            lines += [f"## {_wikilink(target[s['source_id']], names[s['source_id']])} · {_count(len(group), 'fact')}"]
+            for e in group:
+                ref = (_wikilink(f"{target[e['source_id']]}#^{e['fact_id']}", e["fact_id"])
+                       if e["source_type"] == "literature" else e["fact_id"])
+                lines.append(f"- {ref} {e['field'] or ''}: {_short(_value_text(e['value']), 200)}")
+            lines.append("")
+        notes[f"{topic_note[r['topic']]}.md"] = "\n".join(lines)
+    feeds = {}
+    for s in p["sources"]:
+        sid = s["source_id"]
+        fed = [r for r in rows if r["counts"].get(sid)]
+        line = "Feeds: " + ", ".join(_wikilink(topic_note[r["topic"]], _topic_label(r["topic"])) for r in fed)
+        if kind.get(sid) == "literature":
+            feeds[sid] = line
+        else:
+            reply = f"[{links[sid].rsplit('/', 1)[-1]}](../../{links[sid]})" if sid in links else "not kept"
+            notes[f"{target[sid]}.md"] = "\n".join(
+                [f"# {labels.get(sid, sid)}", "", f"Database reply as received: {reply}", "", line, ""])
+    return notes, feeds
 
 
 def _provenance_table(memory: dict) -> str:
@@ -553,7 +654,11 @@ the paper, or the database reply exactly as GIAS received it.</li>
 <code>in_knowledge_base</code> = True: those are the facts the knowledge base and the report count.
 <code>data/README.txt</code> explains every column.</li>
 <li><strong>Share it:</strong> keep the folder together. Links between files are relative, so they work
-anywhere once unzipped, without a network.</li>
+anywhere once unzipped, without a network. In report.pdf, the &#9656; links open the highlighted passage when the
+PDF is opened from this folder.</li>
+<li><strong>Explore it in Obsidian</strong> (optional): open this folder as a vault and start at
+<code>notes/Report.md</code>. Its graph view shows the papers and databases feeding the topics, and the topics
+feeding the report; every fact links to its highlighted passage.</li>
 </ol>"""
 
 _HOW_TO_READ = """<h2>How to read this package</h2>
@@ -578,6 +683,7 @@ _FOLDER_GUIDE = [
     (_DATABASES, f"{_DATABASES}/", "the database replies as received, with their timestamps"),
     (_UPLOADS, f"{_UPLOADS}/", "the PDFs the user uploaded"),
     (_DATA, f"{_DATA}/", "the same facts for software: CSV, JSON lines and one SQLite database (see data/README.txt)"),
+    (_NOTES, f"{_NOTES}/", "linked notes for Obsidian: the report, each topic and each database (start at notes/Report.md)"),
 ]
 
 
@@ -793,7 +899,7 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
     markdown = paper_markdown(workspace)
     links: Dict[str, str] = {}  # source_id -> its file, relative to the package folder
     raw_bodies: Dict[str, tuple] = {}
-    used: set = set()
+    pages = paper_pages(memory)
     root = out_path.stem
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique temp file: two tabs building the same package never write one file.
@@ -803,7 +909,12 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
         def put(path: str, data) -> None:
             z.writestr(f"{root}/{path}", data)
 
+        has_report = bool(report_pdf) and Path(report_pdf).is_file()
+        nav = ("<p class='muted'><a href='../../START_HERE.html'>← START_HERE</a> · "
+               "<a href='../../provenance.html'>provenance graph</a>"
+               + (" · <a href='../../report.pdf'>report (PDF)</a>" if has_report else "") + "</p>")
         raw_dir = workspace / "raw_api_data" / universal_id
+        paper_md: Dict[str, str] = {}  # written once the notes know which topics each paper feeds
         for src in memory["sources"]:
             if src["source_type"] == "database":
                 rel = src["file"].split(f"{universal_id}/", 1)[1]
@@ -814,18 +925,23 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
                                                     (raw_dir / rel).read_text(encoding="utf-8"))
                 continue
             # Named after the paper's title (#105 gives uploads their real one).
-            name = _unique(_slug(src.get("label") or src["source_id"]), used)
+            page = pages[src["source_id"]]
             passages = [e for e in memory["evidence"] if e["source_id"] == src["source_id"]]
-            page_html, page_md = _paper_files(src, passages, markdown.get(src["local_id"]), full_text)
-            put(f"{_PAPERS}/{name}.html", page_html)
-            put(f"{_PAPERS}/{name}.md", page_md)
-            links[src["source_id"]] = f"{_PAPERS}/{name}.html"
+            page_html, paper_md[src["source_id"]] = _paper_files(src, passages, markdown.get(src["local_id"]),
+                                                                 full_text)
+            put(f"{page}.html", page_html.replace("<body>", "<body>" + nav, 1))
+            links[src["source_id"]] = f"{page}.html"
             pdf = workspace / "research_pdfs" / f"{src['local_id']}.pdf"
             if src.get("user_upload") and pdf.is_file():
                 z.write(pdf, f"{root}/{_UPLOADS}/{_slug(src.get('upload_name') or src['local_id'])}")
-        has_report = bool(report_pdf) and Path(report_pdf).is_file()
         if has_report:
             z.write(report_pdf, f"{root}/report.pdf")
+        notes, feeds = _obsidian_notes(memory, links, report_topics, has_report)
+        for path, text in notes.items():
+            put(path, text)
+        for sid, text in paper_md.items():
+            title, rest = text.split("\n", 1)
+            put(f"{pages[sid]}.md", f"{title}\n\n{feeds.get(sid, '')}\n{rest}")
         put("provenance.html", _provenance_page(memory, links, has_report, report_topics))
         species = memory["build_log"].get("species_name") or universal_id
         put("README.txt", _README.format(species=species))

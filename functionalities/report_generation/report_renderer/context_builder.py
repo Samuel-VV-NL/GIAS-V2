@@ -132,6 +132,8 @@ def build_report_context(
     references = builder.build_references(
         species_name, universal_id, all_sources, reference_style
     )
+    if universal_id:
+        builder.link_paper_pages(references, universal_id)
 
     return {
         "species": species,
