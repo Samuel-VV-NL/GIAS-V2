@@ -22,9 +22,8 @@ author strings and returns an empty list.
 import re
 from typing import Dict, List, Any
 
-# Leading binomial: capitalized genus, optional (Subgenus), lowercase species epithet.
-# Anything after (author/year) is ignored and dropped.
-_BINOMIAL_RE = re.compile(r"^([A-Z][a-z-]+)\s+(?:\(([A-Z][a-z-]+)\)\s+)?([a-z-]+)\b")
+from core.services.species_resolver import SCIENTIFIC_NAME
+
 # After the epithet, a rank marker or another lowercase word starts an infraspecific
 # name; authors start with a capital, "(" or one of these lowercase particles.
 _INFRA_MARKER_RE = re.compile(r"^\s+(?:var|subsp|ssp|f|forma|morpha|ab)\.?\s")
@@ -80,8 +79,10 @@ class SynonymCleanerAgent:
         if ":" in candidate:
             return ""
 
-        match = _BINOMIAL_RE.match(candidate)
-        if not match or _is_infraspecific(candidate[match.end():]):
+        # Leading binomial; anything after (author/year) is dropped. An abbreviated
+        # genus ("D. polymorpha") is no search name.
+        match = SCIENTIFIC_NAME.match(candidate)
+        if not match or match["genus"].endswith(".") or _is_infraspecific(candidate[match.end():]):
             return ""
 
         genus, subgenus, species = match.groups()

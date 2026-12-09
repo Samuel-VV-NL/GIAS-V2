@@ -34,9 +34,17 @@ Usage:
 """
 
 import json
+import re
 from typing import Callable, Dict, List, Any, Optional
 from core.utils.cache_manager import get_cache_manager
 from core.utils.json_io import write_json_atomic
+
+# A scientific name: genus (or "D." as papers abbreviate it), optional "(Subgenus)",
+# epithet ("novae-angliae"). One pattern for the synonym cleaner (full names from
+# GBIF/WoRMS, which rejects the abbreviation) and the fact memory (names in paper text).
+# "Dreissena spp." / "Dreissena sp." name a genus: no epithet, no match.
+SCIENTIFIC_NAME = re.compile(r"\b(?P<genus>[A-Z][a-z-]+|[A-Z][a-z]?\.)\s+(?:\((?P<subgenus>[A-Z][a-z-]+)\)\s+)?"
+                             r"(?!spp?\b)(?P<epithet>[a-z][a-z-]+)\b")
 
 
 def resolve_species(

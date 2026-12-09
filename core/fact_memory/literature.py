@@ -23,6 +23,7 @@ from core.fact_memory.ids import fact_id, observation_id, paper_source_id, short
 from core.registries.vocab import lookup, table
 from core.services.gazetteer import clause_bounds, find_places, place_status, water_type, water_words
 from core.services.passage_tagger import PATHWAY_CATEGORIES, YEAR_ROLES, load_tags, quote_key
+from core.services.species_resolver import SCIENTIFIC_NAME
 from core.services.tolerance_assigner import TEXT_SLOTS, load_marks
 
 # "<topic>_<YYYYMMDD>_<HHMMSS>_<micro>_extraction.json" and
@@ -579,14 +580,9 @@ def _tolerance_unit(text: str) -> Optional[dict]:
     return lookup("units", "unit", key)[0]
 
 
-# "Dreissena polymorpha", "D. polymorpha", "Procambarus (Scapulicambarus) clarkii": group 1 is the epithet.
-# "Dreissena spp." names the genus, so it has none.
-_BINOMIAL = re.compile(r"\b[A-Z][a-z]*\.?\s+(?:\([A-Z][a-z]+\)\s+)?(?!spp?\b)([a-z]{3,})\b")
-
-
 def _epithets(names: List[str]) -> set:
     """The epithets of the species' accepted name and synonyms ('Cambarus clarkii' -> 'clarkii')."""
-    return {m.group(1) for name in names for m in _BINOMIAL.finditer(name or "")}
+    return {m["epithet"] for name in names for m in SCIENTIFIC_NAME.finditer(name or "")}
 
 
 def _other_species(copied: str, epithets: set) -> bool:
@@ -597,7 +593,7 @@ def _other_species(copied: str, epithets: set) -> bool:
     name with no epithet ('crayfish', 'Dreissena') is never another species, nor
     is anything when the species' names are unknown.
     """
-    found = [m.group(1) for m in _BINOMIAL.finditer(copied)]
+    found = [m["epithet"] for m in SCIENTIFIC_NAME.finditer(copied)]
     return bool(found and epithets) and not any(
         SequenceMatcher(None, e, ours).ratio() >= 0.85 for e in found for ours in epithets)
 
