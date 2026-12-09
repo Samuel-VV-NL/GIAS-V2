@@ -198,7 +198,9 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
 
 _YEAR = re.compile(r"(?<![\d.])(1[5-9]\d\d|20\d\d)(?![\d])")
 _NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?"
-_MEASURE = re.compile(rf"(?P<lo>{_NUMBER})(?:\s*(?:-|–|to)\s*(?P<hi>{_NUMBER}))?\s*-?(?P<unit>[^\s\d,;:()]+)?")
+# "27.58 ± 0.62 °C", "11.0 (± 0.1) °C": the mean is the value; the spread after ± is skipped.
+_SPREAD = rf"(?:\s*\(?\s*±\s*(?:{_NUMBER})\s*\)?)?"
+_MEASURE = re.compile(rf"(?P<lo>{_NUMBER})(?:\s*(?:-|–|to)\s*(?P<hi>{_NUMBER}))?{_SPREAD}\s*-?(?P<unit>[^\s\d,;:()]+)?")
 # Unnamed water bodies ("fish ponds") -> habitat axes, by their water word.
 _HABITAT_WATER = table("habitat")["water_word"]
 _DASHES = re.compile(r"\\-|[–—]")  # a dash as re.escape writes it, or an en/em dash
@@ -438,13 +440,25 @@ _SIGNED = rf"[-−]?(?:{_NUMBER})"
 # Numbers sharing one unit: "10 °C", "20-29 °C", "20 and 30 ppt". No commas: in
 # "Table 2, 30 ppt" or "pH 7, 20 °C" a comma joins numbers that do not belong together.
 _SEQ = rf"{_SIGNED}(?:\s*(?:-|–|—|to|and|or)\s*{_SIGNED})*"
-_SEQ_TOKEN = re.compile(rf"(?P<sep>\s*(?:-|–|—|to|and|or)\s*)?(?P<num>{_SIGNED})")
-# "27.58 ± 0.62 °C": the mean is the value; the spread after ± is skipped.
-_SPREAD = rf"(?:\s*±\s*(?:{_NUMBER}))?"
+_SEQ_TOKEN = re.compile(rf"(?:^|(?P<sep>\s*(?:-|–|—|to|and|or)\s*))(?P<num>{_SIGNED})")
+_UNIT = r"[°º]\s?C|‰|ppt|psu"
+_RANGE_TWICE = re.compile(rf"(?<![\w.,−-])(?P<seq>{_SIGNED}\s*(?:{_UNIT})\s*(?:-|–|—|to)\s*{_SIGNED})\s*(?P<unit>{_UNIT})"
+                          r"(?![a-zA-Z])", re.I)
 _UNIT_AFTER = re.compile(
-    rf"(?<![\w.,−-])(?<!±)(?<!±\s)(?P<seq>{_SEQ}){_SPREAD}\s*(?P<unit>[°º]\s?C|‰|ppt|psu|m?g\s?(?:/\s?|·\s?|\s)L(?:-1|−1|⁻¹)?"
+    rf"(?<![\w.,−-])(?<!±)(?<!±\s)(?P<seq>{_SEQ}){_SPREAD}\s*(?P<unit>[°º]\s?C|‰|ppt|psu|ppm|m?g\s?(?:/\s?|·\s?|\s)L(?:-1|−1|⁻¹)?"
     r"|hours?|h|days?|d|weeks?|months?)(?![a-zA-Z])", re.I)
-_PH = re.compile(rf"\bpH\s*(?:values?\s+)?(?:of\s+|=\s*|between\s+|from\s+)?(?P<seq>{_SEQ}){_SPREAD}(?![\w])")
+_PH = re.compile(rf"\bpH\s*\(?\s*(?:values?\s+)?(?:of\s+|=\s*|between\s+|from\s+)?(?P<seq>{_SEQ}){_SPREAD}(?![\w])")
+# Salinity is often written without a unit ("salinities from 10–34", "Salinity and oxygen
+# ranged from 31–35 and 5.6–7.6 mg L⁻¹, respectively"): a value or range shortly after the
+# word, not in a [citation] and not followed by another unit. Read before the unit rule, so
+# a "respectively" list does not give the salinity the next value's unit.
+_SALINITY = re.compile(
+    rf"\bsalinit(?:y|ies)\b[^.;()\[\]\d]{{0,60}}?(?<![\w.,−-])"
+    rf"(?P<seq>{_SIGNED}(?:\s*(?:-|–|—|to)\s*{_SIGNED}|\s+and\s+{_SIGNED}(?=\s*(?:PSU|psu|‰|ppt)?\s*[),.;]))?)"
+    rf"{_SPREAD}(?![\d.,]?\d)(?!\s*(?:[°º%µ]|mg|mm|cm|km|m\b|\]))", re.I)
+# "survive out of water for more than two days": durations written as words.
+_WORDS = {w: n for n, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
+_WORD_DURATION = re.compile(rf"\b(?P<word>{'|'.join(_WORDS)})\s+(?P<unit>hours?|days?|weeks?|months?)\b", re.I)
 # A full stop ends a sentence unless it closes an abbreviation ("et al.", "P. clarkii").
 _SENTENCE_END = re.compile(r"(?<!Fig)(?<!\bal)(?<!e\.g)(?<!i\.e)(?<!\bca)(?<!\bvs)(?<!\bsp)(?<!spp)(?<!\b[A-Z])"
                            r"[.!?](?=\s+[A-Z])")
@@ -511,9 +525,9 @@ def tolerance_candidates(quote: str) -> List[dict]:
     it never writes a value.
     """
     out, taken = [], []
-    for m in [*_PH.finditer(quote), *_UNIT_AFTER.finditer(quote)]:
-        is_ph = m.re is _PH
-        unit = _tolerance_unit("ph" if is_ph else m["unit"])
+    for m in [*_PH.finditer(quote), *_SALINITY.finditer(quote), *_RANGE_TWICE.finditer(quote), *_UNIT_AFTER.finditer(quote),
+              *_WORD_DURATION.finditer(quote)]:
+        unit = _tolerance_unit({_PH: "ph", _SALINITY: "‰"}.get(m.re) or m["unit"])
         if not unit:
             continue
         variable = _variable(quote[slice(*_sentence(quote, m.start(), m.end()))], unit)
@@ -522,14 +536,17 @@ def tolerance_candidates(quote: str) -> List[dict]:
         if variable == "salinity" and unit["unit"] == "g/L":
             unit = {"unit": "‰", "dimension": "salinity"}  # 1 g/L ≈ 1 ‰ in the brackish range; text keeps g/L
         bounds = _TOLERANCE["plausible"].get(variable)
-        for start, end, low, high in _seq_values(quote, m):
+        values = ([(m.start("word"), m.end("word"), float(_WORDS[m["word"].lower()]), None)]
+                  if m.re is _WORD_DURATION else _seq_values(quote, m))
+        for start, end, low, high in values:
             top = low if high is None else high
             if top < low or (bounds and not bounds[0] <= low <= top <= bounds[1]) \
                     or any(start < e and s < end for s, e in taken):
                 continue
             taken.append((start, end))
             text = quote[start:end]
-            out.append({"span": [start, end], "text": text, "label": f"pH {text}" if is_ph else f"{text} {m['unit']}",
+            label = {_PH: f"pH {text}", _SALINITY: f"salinity {text}"}.get(m.re) or f"{text} {m['unit']}"
+            out.append({"span": [start, end], "text": text, "label": label,
                         "value": low, "value_to": high, "unit": unit["unit"], "dimension": unit["dimension"],
                         "variable": variable})
     return sorted(out, key=lambda c: c["span"])

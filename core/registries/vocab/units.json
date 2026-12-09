@@ -23,6 +23,7 @@
     "ph": {"unit": "pH", "dimension": "acidity"},
     "mg/l": {"unit": "mg/L", "dimension": "concentration"},
     "g/l": {"unit": "g/L", "dimension": "concentration"},
+    "ppm": {"unit": "mg/L", "dimension": "concentration"},
     "ind/m²": {"unit": "ind/m²", "dimension": "density"}, "ind/m2": {"unit": "ind/m²", "dimension": "density"},
     "ind./m²": {"unit": "ind/m²", "dimension": "density"}, "ind./m2": {"unit": "ind/m²", "dimension": "density"},
     "individuals/m²": {"unit": "ind/m²", "dimension": "density"}, "individuals/m2": {"unit": "ind/m²", "dimension": "density"},

@@ -7,7 +7,7 @@
     "desiccation": {"units": ["h", "days", "weeks", "months"],
                     "keywords": ["desiccation", "drought", "air exposure", "exposed to air", "out of water", "emersion", "emersed"]}
   },
-  "plausible": {"temperature": [-10, 60], "salinity": [0, 100], "pH": [0, 14], "oxygen": [0, 50]},
+  "plausible": {"temperature": [-10, 50], "salinity": [0, 100], "pH": [0, 14], "oxygen": [0, 50]},
   "metric": {
     "preferred": "chosen by the animals in a gradient (preferendum)",
     "optimum_growth": "best growth or reproduction",
