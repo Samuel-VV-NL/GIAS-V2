@@ -59,6 +59,9 @@ _WORMS_ENDPOINTS = {
 # Endpoints that return "no_<type>" status instead of "not_found" for 204 responses
 _ENDPOINTS_WITH_NO_STATUS = {'distributions', 'classification', 'synonyms', 'vernacular', 'children', 'attributes', 'sources'}
 
+# Ranks kept from a WoRMS classification, each under its own name.
+_CLASSIFICATION_RANKS = {'kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species'}
+
 
 def _build_worms_url(endpoint_type: str, identifier: str, marine_only: Optional[bool] = None) -> Optional[str]:
     """Build WoRMS API URL for the given endpoint type.
@@ -382,28 +385,16 @@ def process_classification_data(classification_response: Dict[str, Any]) -> Dict
     
     classification = classification_response.get('classification', {})
     taxonomy = {}
-    
+
+    # Each rank fills only its own field. Sub/super ranks are dropped: walking
+    # down the tree they overwrote the real rank (subclass Eumalacostraca over
+    # class Malacostraca), a database conflict our own code created (#134).
     current = classification
     while current:
         rank = current.get('rank', '').lower()
         name = current.get('scientificname')
-        
-        if rank and name:
-            if rank == 'kingdom':
-                taxonomy['kingdom'] = name
-            elif rank == 'phylum':
-                taxonomy['phylum'] = name
-            elif rank in ['class', 'subclass']:
-                taxonomy['class'] = name
-            elif rank in ['order', 'suborder', 'superorder']:
-                taxonomy['order'] = name
-            elif rank in ['family', 'subfamily', 'superfamily']:
-                taxonomy['family'] = name
-            elif rank == 'genus':
-                taxonomy['genus'] = name
-            elif rank == 'species':
-                taxonomy['species'] = name
-        
+        if name and rank in _CLASSIFICATION_RANKS:
+            taxonomy[rank] = name
         current = current.get('child')
     
     return taxonomy
