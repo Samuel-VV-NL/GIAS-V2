@@ -142,7 +142,7 @@ def name_verdict(user_input: str, chosen: str, input_match: Optional[Dict[str, A
         return verdict("low_confidence", "check",
                        f"GBIF matched {chosen} with low confidence ({chosen_match.get('confidence')}): check manually.")
     if chosen_match.get("status") in _SYNONYM_STATUSES:
-        return verdict("synonym", "info", f"{chosen} is a synonym in GBIF; accepted name {accepted}.")
+        return verdict("synonym", "info", f"{chosen} is a synonym in GBIF; searched under the accepted name {accepted}.")
     if typed.lower() == chosen.lower():
         if chosen_match.get("matchType") == "VARIANT":
             return verdict("spelling", "info", f"GBIF reads it as {accepted} (spelling variant).")
@@ -201,6 +201,12 @@ def _build_resolution(user_input: str, on_step: Callable[[str], None]) -> Dict[s
                          f"level ({gbif_match.get('canonicalName')}). Check the spelling or enter another species name.")
     name_match = name_verdict(user_input, corrected_name, input_match, gbif_match, confidence)
     print(f"  Name: {name_match['message']}")
+    # A synonym GBIF files under one accepted name, with no doubt flagged, is
+    # searched under that name; the typed name stays in the list (#160).
+    # Ambiguous or doubtful synonyms keep the typed name for the user to check.
+    typed_synonym = None
+    if name_match["category"] == "synonym":
+        typed_synonym, corrected_name = corrected_name, name_match["accepted_name"]
     # Anchor on the accepted record: a synonym's key has no synonyms of its own, and
     # the #112 check would then turn away the accepted name's data.
     gbif_key = gbif_match.get("acceptedUsageKey") or gbif_match["usageKey"]
@@ -220,10 +226,10 @@ def _build_resolution(user_input: str, on_step: Callable[[str], None]) -> Dict[s
     else:
         cleaned_synonyms = []
 
-    # Step 5: Build deduplicated list — corrected name is always first
+    # Step 5: Build deduplicated list — corrected name is always first, then the typed synonym
     synonym_list = [corrected_name]
     seen = {corrected_name.lower().strip()}
-    for syn in cleaned_synonyms:
+    for syn in ([typed_synonym] if typed_synonym else []) + cleaned_synonyms:
         key = syn.lower().strip()
         if key not in seen:
             seen.add(key)
