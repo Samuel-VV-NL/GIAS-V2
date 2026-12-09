@@ -8,13 +8,16 @@ habitat details, distribution records, and a sample of occurrence records
 from the GBIF API. Wrapped for Haystack integration.
 """
 
+import io
 import os
 import re
 
 import requests
 from core.utils.http_client import http_get
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Tuple
+
+from PIL import Image
 
 from core.services.locality_blob_splitter import split_locality_blob
 from core.utils.species_name_utils import binomial_key, get_binomial_name, get_author_string
@@ -314,6 +317,85 @@ def get_occurrence_sample(usage_key: int, limit: int = 50) -> list:
         record_failure("occurrence_sample")
         return []
 
+
+def get_occurrence_summary(usage_key: int, top: int = 5) -> dict:
+    """GBIF's count of every occurrence record of the species, from one facet call (#175).
+
+    The numbers beside the map's density layer: all records, records per
+    country (map hover), and the datasets holding most of them, by name. The
+    names show how much is citizen science (iNaturalist, Observation.org);
+    GBIF's metadata does not flag that reliably, so we do not label it.
+    Test mode: nothing (a request the recordings do not hold).
+    """
+    if TEST_MODE:
+        return {}
+    try:
+        params = [("taxonKey", usage_key), ("limit", 0), ("occurrenceStatus", "PRESENT"),
+                  ("facet", "country"), ("facet", "datasetKey"), ("facetLimit", 300)]
+        response = http_get(f"{GBIF_API_BASE}/occurrence/search", params=params,
+                            headers=HEADERS, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        data = response.json()
+        facets = {f["field"]: f["counts"] for f in data.get("facets", [])}
+        datasets = []
+        for count in facets.get("DATASET_KEY", [])[:top]:
+            dataset = http_get(f"{GBIF_API_BASE}/dataset/{count['name']}", headers=HEADERS, timeout=REQUEST_TIMEOUT)
+            dataset.raise_for_status()
+            datasets.append({"title": dataset.json().get("title"), "records": count["count"],
+                             "url": f"https://www.gbif.org/dataset/{count['name']}"})
+        return {
+            "taxon_key": usage_key,  # the density tiles' taxonKey
+            "records": data.get("count", 0),
+            "by_country": {c["name"]: c["count"] for c in facets.get("COUNTRY", [])},
+            "top_datasets": datasets,
+            "url": f"https://www.gbif.org/occurrence/search?taxon_key={usage_key}&occurrence_status=present",
+        }
+    except requests.exceptions.RequestException:
+        record_failure("occurrence_summary")
+        return {}
+
+
+# GBIF Maps API v2 in plate carrée (EPSG:4326): zoom z has 2^(z+1) x 2^z tiles of
+# 180/2^z degrees each, TILE_PX pixels at @2x.
+MAPS_API = "https://api.gbif.org/v2/map/occurrence/density"
+TILE_PX = 1024
+
+
+def get_density_image(taxon_key: int, lon: Tuple[float, float], lat: Tuple[float, float],
+                      zoom: int) -> Optional[bytes]:
+    """PNG of every georeferenced GBIF occurrence record in a lon/lat box (#175).
+
+    GBIF draws the records itself (Maps API density tiles), so the map shows all
+    of them, not a sample. Style `blueHeat.point`: unbinned points, blue as the
+    map's GBIF colour. The tiles are stitched and cropped to the box. None in
+    test mode or when GBIF does not answer.
+    """
+    if TEST_MODE:
+        return None
+    deg = 180 / 2 ** zoom
+    xs = range(int((lon[0] + 180) // deg), int((lon[1] + 180 - 1e-9) // deg) + 1)
+    ys = range(int((90 - lat[1]) // deg), int((90 - lat[0] - 1e-9) // deg) + 1)
+    canvas = Image.new("RGBA", (len(xs) * TILE_PX, len(ys) * TILE_PX))
+    try:
+        for i, x in enumerate(xs):
+            for j, y in enumerate(ys):
+                response = http_get(f"{MAPS_API}/{zoom}/{x}/{y}@2x.png",
+                                    params={"srs": "EPSG:4326", "taxonKey": taxon_key, "style": "blueHeat.point"},
+                                    headers=HEADERS, timeout=REQUEST_TIMEOUT)
+                response.raise_for_status()
+                canvas.paste(Image.open(io.BytesIO(response.content)).convert("RGBA"), (i * TILE_PX, j * TILE_PX))
+    except requests.exceptions.RequestException:
+        record_failure("density_map")
+        return None
+    px = TILE_PX / deg  # pixels per degree
+    west, north = xs[0] * deg - 180, 90 - ys[0] * deg
+    box = (round((lon[0] - west) * px), round((north - lat[1]) * px),
+           round((lon[1] - west) * px), round((north - lat[0]) * px))
+    out = io.BytesIO()
+    canvas.crop(box).save(out, format="PNG")
+    return out.getvalue()
+
+
 def get_species_descriptions(usage_key: int) -> list:
     """Fetches taxonomic and biological descriptions for a species.
 
@@ -445,7 +527,7 @@ def get_core_species_data(species_name: str, accepted_key: Optional[int] = None)
     descriptions, media, references, type specimens, children taxa, and occurrence samples.
 
     Phase 1 (sequential): resolve species match → usage_key
-    Phase 2 (parallel): all 10 endpoint calls fire concurrently via ThreadPoolExecutor
+    Phase 2 (parallel): all 11 endpoint calls fire concurrently via ThreadPoolExecutor
 
     With accepted_key (the resolved species), a name GBIF files under another
     taxon returns no data (#112).
@@ -463,7 +545,7 @@ def get_core_species_data(species_name: str, accepted_key: Optional[int] = None)
     gbif_url = f"https://www.gbif.org/species/{usage_key}" if usage_key else None
     raw_scientific_name = match_data.get('scientificName', '')
 
-    # All 10 data-fetch calls are independent — run in parallel
+    # All 11 data-fetch calls are independent — run in parallel
     fetch_tasks = {
         'distribution_records': (get_species_distributions, usage_key),
         'habitat':              (get_habitat_from_profiles, usage_key),
@@ -475,6 +557,7 @@ def get_core_species_data(species_name: str, accepted_key: Optional[int] = None)
         'type_specimens':       (get_type_specimens, usage_key),
         'children_taxa':        (get_species_children, usage_key),
         'occurrence_sample':    (get_occurrence_sample, usage_key),
+        'occurrence_summary':   (get_occurrence_summary, usage_key),
     }
 
     results = {}
@@ -490,7 +573,8 @@ def get_core_species_data(species_name: str, accepted_key: Optional[int] = None)
                 results[key] = future.result()
             except Exception:
                 record_failure(key)
-                results[key] = [] if key != 'habitat' else "Could not fetch habitat details."
+                results[key] = {'habitat': "Could not fetch habitat details.",
+                                'occurrence_summary': {}}.get(key, [])
 
     return {
         'species_name': get_binomial_name(raw_scientific_name) if raw_scientific_name else raw_scientific_name,
@@ -512,6 +596,7 @@ def get_core_species_data(species_name: str, accepted_key: Optional[int] = None)
         'type_specimens':       results.get('type_specimens', []),
         'children_taxa':        results.get('children_taxa', []),
         'occurrence_sample':    results.get('occurrence_sample', []),
+        'occurrence_summary':   results.get('occurrence_summary', {}),
         'metadata': {
             'gbif_key': usage_key,
             'gbif_url': gbif_url,

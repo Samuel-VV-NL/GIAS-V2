@@ -47,8 +47,9 @@ CODE_DEFAULT = {"is_established", "invasion_status", "risk_level"}
 # pathways, habitats and source regions.
 DERIVED = {"pathways_aquanis", "pathways_easin", "habitat_types", "source_regions"}
 
-# Point records for the map (GBIF `occurrence_sample`): kept, not counted as facts.
-MAP_LAYER = {"occurrence_sample"}
+# Map layers, kept, not counted as facts: GBIF's point sample, and its count of
+# every occurrence record beside the density layer (`occurrence_summary`, #175).
+MAP_LAYER = {"occurrence_sample", "occurrence_summary"}
 
 
 def field_kind(field: str) -> str:

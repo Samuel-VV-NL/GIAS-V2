@@ -23,5 +23,7 @@ rapidfuzz>=3.0.0
 jinja2>=3.1.0
 markdown>=3.5
 weasyprint>=66.0
+# Already installed with WeasyPrint; gbif.py stitches GBIF's map tiles with it (#175).
+Pillow>=9.1
 # WeasyPrint needs Pango/Cairo system libs (already present on Linux desktop):
 #   apt-get install libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf2.0-0 libffi-dev
