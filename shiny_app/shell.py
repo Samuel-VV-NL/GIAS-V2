@@ -75,9 +75,18 @@ HEAD = ui.head_content(
       var box = row.querySelector('input[type=checkbox]');
       if ((box && !box.checked) || row.hasAttribute('data-unticked')) (k[row.dataset.key] || []).forEach(function (f) { off[f] = 1; });
     });
-    // Grey when every fact under the highlight is unticked or removed; red stays red.
+    // Faded when every fact under the highlight is unticked or removed; struck stays struck.
     t.querySelectorAll('mark[data-facts]:not(.removed)').forEach(function (m) {
       m.classList.toggle('unticked', m.dataset.facts.split(' ').every(function (f) { return off[f]; }));
+    });
+    // Each results tab wears its topic's colour, read from the text so they always match.
+    var tints = JSON.parse(t.getAttribute('data-tints') || '{}');
+    Object.keys(tints).forEach(function (topic) {
+      document.querySelectorAll('[data-bs-toggle="tab"][data-value="' + topic + '"]').forEach(function (a) {
+        var dot = a.querySelector('.gias-topic-dot');
+        if (!dot) { dot = document.createElement('span'); dot.className = 'gias-topic-dot'; a.prepend(dot); }
+        dot.style.background = tints[topic];
+      });
     });
   }
   var queued = false;
@@ -85,6 +94,16 @@ HEAD = ui.head_content(
   document.addEventListener('change', function (e) { if (e.target.closest('.gias-fact[data-key]')) sync(); });
   new MutationObserver(later).observe(document.documentElement, {childList: true, subtree: true});
   document.addEventListener('click', function (e) {
+    var page = e.target.closest('[data-show-page]');
+    if (page) {
+      e.preventDefault();
+      var start = document.querySelector('.gias-paper-text [data-page="' + page.getAttribute('data-show-page') + '"]');
+      if (!start) { flash(page); return; }
+      var box = start.closest('details'); if (box) box.open = true;
+      start.scrollIntoView({block: 'start', behavior: 'smooth'});
+      flash(start);
+      return;
+    }
     var show = e.target.closest('[data-show-in-text]');
     if (show) {
       e.preventDefault();

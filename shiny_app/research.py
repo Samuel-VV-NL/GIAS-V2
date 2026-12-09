@@ -431,7 +431,8 @@ def _topic_facts(view: StudyView, topic: str, result: dict):
                 ui.strong(name.replace("_", " ").title() + ": "), _fact_value_text(value),
                 class_="form-check-label",
             ),
-            ui.span(f"p. {page}", class_="gias-muted small ms-2") if page else None,
+            (ui.tags.a(f"p. {page}", href="#", class_="small ms-2", data_show_page=str(page)) if has_text
+             else ui.span(f"p. {page}", class_="gias-muted small ms-2")) if page else None,
             # Scrolls the paper text below to this fact's highlight (#102); shell.HEAD's script.
             ui.tags.a("show in text", href="#", class_="small ms-2", data_show_in_text=f"{topic}|{name}")
             if has_text else None,
@@ -622,10 +623,13 @@ def _provenance(source: dict, via: str):
     )
 
 
-_TEXT_LEGEND = ui.p(
-    ui.tags.mark("blue"), " used · ", ui.tags.mark("grey", class_="unticked"), " unticked or not merged · ",
-    ui.tags.mark("red", class_="removed"), " removed by the verifier. Click a highlight to find its fact; "
-    "\"show in text\" on a fact finds its passage.", class_="gias-muted small")
+def _text_legend(tints: dict):
+    """Which colour is which topic in this paper, and what faded and struck mean."""
+    return ui.p(
+        *[ui.span(topic_label(t), class_="hl-tag", style=f"--hl:{tint}") for t, tint in tints.items()],
+        " · ", ui.tags.mark("faded", class_="unticked"), " unticked or not merged · ",
+        ui.tags.mark("struck", class_="removed"), " removed by the verifier. Click a highlight to find its fact; "
+        "\"show in text\" or \"p. N\" on a fact jumps into the text.", class_="gias-muted small")
 
 
 def paper_text_ui(data: dict | None, translated_from: str | None = None):
@@ -637,13 +641,15 @@ def paper_text_ui(data: dict | None, translated_from: str | None = None):
     unplaced = data["unplaced"]
     keys = html.escape(json.dumps(data["keys"]), quote=True)
     removed = html.escape(json.dumps(data["removed"]), quote=True)
+    tints = html.escape(json.dumps(data["tints"]), quote=True)
     return ui.tags.details(
         ui.tags.summary(shell.icon("document"), f" Paper text · {data['placed']} passage"
                         f"{'s' if data['placed'] != 1 else ''} highlighted", class_="gias-paper-summary"),
-        _TEXT_LEGEND,
+        _text_legend(data["tints"]),
         ui.p(f"Translated from {translated_from}: this is the English text the extraction read.",
              class_="gias-muted small") if translated_from else None,
-        ui.HTML(f'<div class="gias-paper-text" data-keys="{keys}" data-removed="{removed}">{data["html"]}</div>'),
+        ui.HTML(f'<div class="gias-paper-text" data-keys="{keys}" data-removed="{removed}" data-tints="{tints}">'
+                f'{data["html"]}</div>'),
         ui.div(
             ui.p(f"Not placed in the text ({len(unplaced)}): the quote was not found word for word, or the value "
                  "was read from a figure.", class_="gias-muted small mb-1"),
