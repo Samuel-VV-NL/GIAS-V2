@@ -217,37 +217,19 @@ def provenance_ui(p: dict):
     )
 
 
-def package_ui(action):
-    """Evidence package (#57) controls for the Report sidebar (#75); `action` is the
-    output holding the button and link, so rebuilding it does not reset the full-text switch."""
+def package_ui():
+    """Evidence package (#57, #104) option on the Report sidebar: the package is
+    built with every report; only the full-text choice is the user's."""
     return ui.div(
-        ui.p(shell.with_help("Every fact with its source, and the report if built. Unzip, then open index.html.",
-                             "A table of facts and typed observations (CSV and JSONL), the database replies as "
-                             "received, each paper with its extracted passages highlighted, and the report PDF."),
+        ui.p(shell.with_help("Built with the report: one zip with the report, every fact and its source. "
+                             "Unzip, then open START_HERE.html.",
+                             "The report PDF, each paper with its extracted passages highlighted, the database "
+                             "replies as received, and the facts as CSV, JSON lines and SQLite."),
              class_="small"),
         ui.input_switch("evidence_full_text", shell.with_help(
             "Full text of every paper",
             "For your own use. Off: full text only for papers you uploaded; for other papers the package holds "
             "the citation, page and extracted passages, because GIAS does not know their licence yet."), value=False),
-        action,
-    )
-
-
-def package_action_ui(ready: str | None, route: str | None, busy: bool, error: str | None):
-    from urllib.parse import quote
-    link = None
-    if ready and route:
-        # download + new tab: a same-tab click closes the session (and this route) first (#95).
-        link = ui.tags.a("⬇ Download evidence package", href=f"{route}&file={quote(ready)}&download=1",
-                         download=ready, target="_blank", class_="btn btn-primary btn-sm")
-    return ui.div(
-        ui.div(
-            ui.input_action_button("build_evidence", "Building…" if busy else "Build evidence package",
-                                   class_="btn-outline-primary btn-sm", disabled=busy),
-            link,
-            class_="d-flex flex-wrap gap-2 align-items-center",
-        ),
-        ui.p(error, class_="text-danger small mt-2") if error else None,
     )
 
 
