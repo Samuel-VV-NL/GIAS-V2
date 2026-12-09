@@ -520,9 +520,11 @@ def tolerance_candidates(quote: str) -> List[dict]:
 
     Each is a number, range or list sharing a unit, whose unit names a variable
     (°C, ‰/ppt/PSU, pH) or is ambiguous with a keyword for the variable in the
-    same sentence. A value outside the variable's plausible range, or a range
-    ending below its start, is no candidate. The assigner gives each one a role;
-    it never writes a value.
+    same sentence. No value is dropped for its size: a PCR step at 95 °C or hot
+    water at 60 °C reaches the assigner, which judges its role. A range written
+    high to low ("from 30 to 20 °C") keeps both ends, low first. Units are
+    normalised (PSU -> ‰, g/L salt -> ‰) and the unit as written is kept.
+    The assigner gives each value a role; it never writes a value.
     """
     out, taken = [], []
     for m in [*_PH.finditer(quote), *_SALINITY.finditer(quote), *_RANGE_TWICE.finditer(quote), *_UNIT_AFTER.finditer(quote),
@@ -533,22 +535,26 @@ def tolerance_candidates(quote: str) -> List[dict]:
         variable = _variable(quote[slice(*_sentence(quote, m.start(), m.end()))], unit)
         if not variable:
             continue
+        if m.re is _SALINITY:  # unitless as a rule; a unit right after it is recorded as written
+            after = re.match(r"\s*(‰|ppt|psu|g\s?/\s?l)\b", quote[m.end():], re.I)
+            written = after.group(1) if after else ""
+        else:
+            written = "pH" if m.re is _PH else m["unit"]
         if variable == "salinity" and unit["unit"] == "g/L":
-            unit = {"unit": "‰", "dimension": "salinity"}  # 1 g/L ≈ 1 ‰ in the brackish range; text keeps g/L
-        bounds = _TOLERANCE["plausible"].get(variable)
+            unit = {"unit": "‰", "dimension": "salinity"}  # 1 g/L ≈ 1 ‰ in the brackish range; unit_as_written keeps g/L
         values = ([(m.start("word"), m.end("word"), float(_WORDS[m["word"].lower()]), None)]
                   if m.re is _WORD_DURATION else _seq_values(quote, m))
         for start, end, low, high in values:
-            top = low if high is None else high
-            if top < low or (bounds and not bounds[0] <= low <= top <= bounds[1]) \
-                    or any(start < e and s < end for s, e in taken):
-                continue
+            if any(start < e and s < end for s, e in taken):
+                continue  # the same digits, already read by an earlier pattern
             taken.append((start, end))
             text = quote[start:end]
             label = {_PH: f"pH {text}", _SALINITY: f"salinity {text}"}.get(m.re) or f"{text} {m['unit']}"
+            if high is not None and high < low:
+                low, high = high, low
             out.append({"span": [start, end], "text": text, "label": label,
-                        "value": low, "value_to": high, "unit": unit["unit"], "dimension": unit["dimension"],
-                        "variable": variable})
+                        "value": low, "value_to": high, "unit": unit["unit"], "unit_as_written": written,
+                        "dimension": unit["dimension"], "variable": variable})
     return sorted(out, key=lambda c: c["span"])
 
 
@@ -557,14 +563,16 @@ def _tolerance_rows(quote: str, answers: List[dict], own_key: str) -> Tuple[List
 
     Code only: the value must still be a candidate (same span), the metric in the
     list and fit the variable (CTmax needs temperature), the setting in the list.
-    A copied context text not in the quote is dropped with its reason; the row stays.
-    "none" is a normal answer and leaves no row.
+    A copied context text or a setting that fails is dropped with its reason; the row
+    stays. "none" leaves no row but is listed with its reason, so every value the
+    assigner saw is accounted for.
     """
     candidates = {tuple(c["span"]): c for c in tolerance_candidates(quote)}
     rows, rejected = [], []
     for answer in answers:
         metric = answer.get("metric")
         if metric in (None, "", "none"):
+            rejected.append({"text": answer.get("text"), "tag": "tolerance", "reason": "assigner: not a tolerance value"})
             continue
         value = candidates.get(tuple(answer.get("span") or ()))
         reason = ("value no longer a candidate" if not value
@@ -576,7 +584,9 @@ def _tolerance_rows(quote: str, answers: List[dict], own_key: str) -> Tuple[List
             rejected.append({"text": answer.get("text"), "tag": "tolerance", "reason": reason})
             continue
         setting = answer.get("setting") if answer.get("setting") in _TOLERANCE["setting"] else None
-        slots = {k: value[k] for k in ("value", "value_to", "unit", "dimension", "variable")}
+        if answer.get("setting") and not setting:
+            rejected.append({"text": answer["setting"], "tag": "tolerance", "reason": "setting not in list"})
+        slots = {k: value[k] for k in ("value", "value_to", "unit", "unit_as_written", "dimension", "variable")}
         slots.update(metric=metric, setting=setting, text=value["label"], span=value["span"],
                      source_keys=_cited_keys(quote[slice(*_sentence(quote, *value["span"]))]) or [own_key])
         for slot in TEXT_SLOTS:
