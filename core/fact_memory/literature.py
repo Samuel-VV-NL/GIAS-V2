@@ -15,6 +15,7 @@ import json
 import re
 import unicodedata
 from datetime import date
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -324,7 +325,7 @@ def _occurrence_slots(quote: str, place: Optional[dict], span: Tuple[int, int], 
     return slots
 
 
-def passage_observations(evidence: List[dict], sources: List[dict] = ()) -> List[dict]:
+def passage_observations(evidence: List[dict], sources: List[dict] = (), names: List[str] = ()) -> List[dict]:
     """Typed rows from kept paper passages: code finds plus the AI's marks, each checked by code.
 
     - Places: the gazetteer finds what its lists know; an AI place or water body
@@ -340,13 +341,16 @@ def passage_observations(evidence: List[dict], sources: List[dict] = ()) -> List
       `measure` row with variable, metric (role) and context slots (`_tolerance_rows`),
       merged into the tagger's measure row on the same value; unknown variables and
       units stay on the row as `unmapped`. `sources` give each paper's own citation
-      key, for values the passage does not cite from another paper.
+      key, for values the passage does not cite from another paper. `names` (the
+      species' accepted name and synonyms) tell a limit of another species named in
+      the passage (`_other_species`).
 
     A rejected mark is dropped and its reason kept on the evidence record
     (`ai_marks.rejected`). Passages never tagged get code finds only, as before.
     """
     out = []
     own_keys = {s["source_id"]: citation_key(s.get("authors"), s.get("year")) or s["source_id"] for s in sources}
+    epithets = _epithets(names)
     for rec in evidence:
         raw = rec.pop("ai_marks", None)
         conditions = rec.pop("tolerance_marks", None)
@@ -363,7 +367,8 @@ def passage_observations(evidence: List[dict], sources: List[dict] = ()) -> List
 
         places = [{"place": p, "span": (p["start"], p["end"]), "found_by": ["gazetteer"]} for p in find_places(quote)]
         years, rows, summary = _sort_marks(quote, raw or [], places)
-        tolerance, rejected = _tolerance_rows(quote, conditions or [], own_keys.get(rec["source_id"], rec["source_id"]))
+        tolerance, rejected = _tolerance_rows(quote, conditions or [], own_keys.get(rec["source_id"], rec["source_id"]),
+                                              epithets)
         for slots in tolerance:
             # Not a tagger row that already took a value: "20 and 30 ppt" can be one tagger row.
             same = next((s for k, s in rows if k == "measure" and "metric" not in s
@@ -574,6 +579,28 @@ def _tolerance_unit(text: str) -> Optional[dict]:
     return lookup("units", "unit", key)[0]
 
 
+# "Dreissena polymorpha", "D. polymorpha", "Procambarus (Scapulicambarus) clarkii": group 1 is the epithet.
+_BINOMIAL = re.compile(r"\b[A-Z][a-z]*\.?\s+(?:\([A-Z][a-z]+\)\s+)?([a-z]{3,})\b")
+
+
+def _epithets(names: List[str]) -> set:
+    """The epithets of the species' accepted name and synonyms ('Cambarus clarkii' -> 'clarkii')."""
+    return {m.group(1) for name in names for m in _BINOMIAL.finditer(name or "")}
+
+
+def _other_species(copied: str, epithets: set) -> bool:
+    """The species the marker copied for a value is a scientific name, and not the species'.
+
+    Compared by epithet only, a letter off allowed ('P. clarki'): a genus the
+    synonym list lacks never turns the species' own value into another's. A
+    name with no epithet ('crayfish', 'Dreissena') is never another species, nor
+    is anything when the species' names are unknown.
+    """
+    found = [m.group(1) for m in _BINOMIAL.finditer(copied)]
+    return bool(found and epithets) and not any(
+        SequenceMatcher(None, e, ours).ratio() >= 0.85 for e in found for ours in epithets)
+
+
 def _variable(words: str, unit: Optional[dict]) -> Optional[str]:
     """The variable a value measures: from its unit when the unit names one (°C, ‰, pH),
     else from the marker's words ("dissolved oxygen" -> oxygen). None when nothing fits."""
@@ -583,7 +610,8 @@ def _variable(words: str, unit: Optional[dict]) -> Optional[str]:
                  if any(re.search(rf"\b{re.escape(k)}\b", words, re.I) for k in keys)), None)
 
 
-def _tolerance_rows(quote: str, marks: List[dict], own_key: str) -> Tuple[List[dict], List[dict]]:
+def _tolerance_rows(quote: str, marks: List[dict], own_key: str, epithets: set = frozenset()
+                    ) -> Tuple[List[dict], List[dict]]:
     """Measure slots for every condition the marker marked, and what code rejected.
 
     Code checks only what it can prove: the value's numbers are in the quote,
@@ -598,7 +626,9 @@ def _tolerance_rows(quote: str, marks: List[dict], own_key: str) -> Tuple[List[d
     - variable: from the unit or the marker's words (kept as `quantity`); none fits
       -> `unmapped`.
     - metric: a role from vocab/tolerance.json; anything else becomes "other"
-      with the marker's words as `note`, as does CTmax for a non-temperature.
+      with the marker's words as `note`, as does CTmax for a non-temperature. A
+      limit for another species the marker named (`for_species`, copied from the
+      quote) becomes "other_species", the marked limit kept in `note`.
     - setting and copied context (life stage, acclimation, duration): dropped with
       their reason when not in the list / not in the quote.
     """
@@ -627,12 +657,21 @@ def _tolerance_rows(quote: str, marks: List[dict], own_key: str) -> Tuple[List[d
             metric, note = "other", note or metric or "no role"
         elif variable not in _TOLERANCE["metric_variables"].get(metric, [variable]):
             metric, note = "other", f"{metric} given for {variable or words}"
+        species = (mark.get("species") or "").strip()
+        if species and not _in_quote(quote, species):
+            rejected.append({"text": species, "tag": "tolerance", "reason": "species not in quote"})
+            species = ""
+        if metric in _TOLERANCE["metric"] and _other_species(species, epithets):
+            # The marker named another species and still gave a limit: van der Gaag's
+            # Mytilopsis ranges came as D. polymorpha's "survived" (live, 2026-12-09).
+            metric, note = "other_species", f"{metric} for {species}"
         setting = mark.get("setting") if mark.get("setting") in _TOLERANCE["setting"] else None
         if mark.get("setting") and not setting:
             rejected.append({"text": mark["setting"], "tag": "tolerance", "reason": "setting not in list"})
         common = {"unit": unit and unit["unit"], "unit_as_written": written, "dimension": unit and unit["dimension"],
                   "variable": variable, "quantity": words, "metric": metric,
-                  "note": note if metric == "other" else None, "setting": setting, "text": text,
+                  "note": note if metric in ("other", "other_species") else None, "for_species": species,
+                  "setting": setting, "text": text,
                   "unmapped": [k for k, miss in (("variable", not variable), ("unit", written and not unit)) if miss],
                   "source_keys": _cited_keys(quote[slice(*_sentence(quote, *span))]) or [own_key]}
         for slot in TEXT_SLOTS:
