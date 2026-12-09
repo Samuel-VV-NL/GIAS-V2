@@ -13,6 +13,7 @@ the passage gets exact character offsets in it, which the evidence package
 
 import json
 import re
+import unicodedata
 from datetime import date
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -21,6 +22,7 @@ from core.fact_memory.ids import fact_id, observation_id, paper_source_id, short
 from core.registries.vocab import lookup, table
 from core.services.gazetteer import clause_bounds, find_places, place_status, water_type, water_words
 from core.services.passage_tagger import PATHWAY_CATEGORIES, YEAR_ROLES, load_tags, quote_key
+from core.services.tolerance_assigner import TEXT_SLOTS, load_answers
 
 # "<topic>_<YYYYMMDD>_<HHMMSS>_<micro>_extraction.json" and
 # "removed_fields_<topic>_<YYYYMMDD>_<HHMMSS>.json"
@@ -120,6 +122,7 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
             # Offsets would point into this copy's markdown, which the package does not show.
             markdown = None
         marks = load_tags(folder)  # the passage tagger's raw marks (#55), checked in passage_observations
+        roles = load_answers(folder)  # the tolerance assigner's raw answers (#143), checked there too
 
         def add(topic: str, field: str, item: dict, status: str, reason: Optional[str]):
             quote = passage_text(item)
@@ -151,6 +154,8 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
                 # Raw AI marks, or None when the passage was never tagged; replaced by
                 # a summary of the checks in passage_observations.
                 "ai_marks": (marks.get(quote_key(quote)) or {}).get("tags") if quote and status == "kept" else None,
+                # Raw tolerance roles (#143), or None; folded into the ai_marks summary.
+                "tolerance_marks": (roles.get(quote_key(quote)) or {}).get("answers") if quote and status == "kept" else None,
             })
 
         for topic, path in sorted(kept_files.items()):
@@ -312,7 +317,7 @@ def _occurrence_slots(quote: str, place: Optional[dict], span: Tuple[int, int], 
     return slots
 
 
-def passage_observations(evidence: List[dict]) -> List[dict]:
+def passage_observations(evidence: List[dict], sources: List[dict] = ()) -> List[dict]:
     """Typed rows from kept paper passages: code finds plus the AI's marks, each checked by code.
 
     - Places: the gazetteer finds what its lists know; an AI place or water body
@@ -324,13 +329,19 @@ def passage_observations(evidence: List[dict]) -> List[dict]:
       linked to the nearest place in the same clause; citation years are dropped.
     - Measurements need a number and a unit from vocab/units.json.
     - Pathways keep the marked words; the category must be a CBD category.
+    - Tolerance values (#143): a code candidate the assigner gave a metric becomes
+      a `measure` row with variable, metric and context slots, merged into the
+      tagger's measure row on the same value. `sources` give each paper's own
+      citation key, for values the passage does not cite from another paper.
 
     A rejected mark is dropped and its reason kept on the evidence record
     (`ai_marks.rejected`). Passages never tagged get code finds only, as before.
     """
     out = []
+    own_keys = {s["source_id"]: citation_key(s.get("authors"), s.get("year")) or s["source_id"] for s in sources}
     for rec in evidence:
         raw = rec.pop("ai_marks", None)
+        roles = rec.pop("tolerance_marks", None)
         if rec["source_type"] != "literature" or rec["status"] != "kept" or not rec.get("quote"):
             continue
         quote, fid = rec["quote"], rec["fact_id"]
@@ -344,6 +355,14 @@ def passage_observations(evidence: List[dict]) -> List[dict]:
 
         places = [{"place": p, "span": (p["start"], p["end"]), "found_by": ["gazetteer"]} for p in find_places(quote)]
         years, rows, summary = _sort_marks(quote, raw or [], places)
+        tolerance, rejected = _tolerance_rows(quote, roles or [], own_keys.get(rec["source_id"], rec["source_id"]))
+        for slots in tolerance:
+            same = next((s for k, s in rows if k == "measure" and _overlap(s["span"], slots["span"])), None)
+            if same:  # the tagger marked this value too: its text and span stay, the roles join
+                same.update({k: v for k, v in slots.items() if k not in ("text", "span")})
+            else:
+                rows.append(("measure", slots))
+        summary = {"accepted": summary["accepted"] + len(tolerance), "rejected": summary["rejected"] + rejected}
         place_rows = [add("occurrence", _occurrence_slots(quote, p["place"], p["span"], quote[slice(*p["span"])]),
                           "gazetteer" if "gazetteer" in p["found_by"] else "ai_tag", found_by=p["found_by"])
                       for p in sorted(places, key=lambda p: p["span"])]
@@ -357,9 +376,13 @@ def passage_observations(evidence: List[dict]) -> List[dict]:
             add("introduction_event", slots, "ai_tag")
         for kind, slots in rows:
             add(kind, slots, "ai_tag")
-        if raw is not None:
+        if raw is not None or roles is not None:
             rec["ai_marks"] = summary
     return out
+
+
+def _overlap(a: List[int], b: List[int]) -> bool:
+    return a[0] < b[1] and b[0] < a[1]
 
 
 def _sort_marks(quote: str, marks: List[dict], places: List[dict]) -> Tuple[list, list, dict]:
@@ -416,10 +439,12 @@ _SIGNED = rf"[-−]?(?:{_NUMBER})"
 # "Table 2, 30 ppt" or "pH 7, 20 °C" a comma joins numbers that do not belong together.
 _SEQ = rf"{_SIGNED}(?:\s*(?:-|–|—|to|and|or)\s*{_SIGNED})*"
 _SEQ_TOKEN = re.compile(rf"(?P<sep>\s*(?:-|–|—|to|and|or)\s*)?(?P<num>{_SIGNED})")
+# "27.58 ± 0.62 °C": the mean is the value; the spread after ± is skipped.
+_SPREAD = rf"(?:\s*±\s*(?:{_NUMBER}))?"
 _UNIT_AFTER = re.compile(
-    rf"(?<![\w.,−-])(?P<seq>{_SEQ})\s*(?P<unit>[°º]\s?C|‰|ppt|psu|m?g\s?(?:/\s?|·\s?|\s)L(?:-1|−1|⁻¹)?"
+    rf"(?<![\w.,−-])(?<!±)(?<!±\s)(?P<seq>{_SEQ}){_SPREAD}\s*(?P<unit>[°º]\s?C|‰|ppt|psu|m?g\s?(?:/\s?|·\s?|\s)L(?:-1|−1|⁻¹)?"
     r"|hours?|h|days?|d|weeks?|months?)(?![a-zA-Z])", re.I)
-_PH = re.compile(rf"\bpH\s*(?:values?\s+)?(?:of\s+|=\s*|between\s+|from\s+)?(?P<seq>{_SEQ})(?![\w])")
+_PH = re.compile(rf"\bpH\s*(?:values?\s+)?(?:of\s+|=\s*|between\s+|from\s+)?(?P<seq>{_SEQ}){_SPREAD}(?![\w])")
 # A full stop ends a sentence unless it closes an abbreviation ("et al.", "P. clarkii").
 _SENTENCE_END = re.compile(r"(?<!Fig)(?<!\bal)(?<!e\.g)(?<!i\.e)(?<!\bca)(?<!\bvs)(?<!\bsp)(?<!spp)(?<!\b[A-Z])"
                            r"[.!?](?=\s+[A-Z])")
@@ -495,7 +520,7 @@ def tolerance_candidates(quote: str) -> List[dict]:
         if not variable:
             continue
         if variable == "salinity" and unit["unit"] == "g/L":
-            unit = {**unit, "unit": "‰"}  # 1 g/L ≈ 1 ‰ in the brackish range; the text keeps the original
+            unit = {"unit": "‰", "dimension": "salinity"}  # 1 g/L ≈ 1 ‰ in the brackish range; text keeps g/L
         bounds = _TOLERANCE["plausible"].get(variable)
         for start, end, low, high in _seq_values(quote, m):
             top = low if high is None else high
@@ -505,5 +530,84 @@ def tolerance_candidates(quote: str) -> List[dict]:
             taken.append((start, end))
             text = quote[start:end]
             out.append({"span": [start, end], "text": text, "label": f"pH {text}" if is_ph else f"{text} {m['unit']}",
-                        "value": low, "value_to": high, "unit": unit["unit"], "variable": variable})
+                        "value": low, "value_to": high, "unit": unit["unit"], "dimension": unit["dimension"],
+                        "variable": variable})
     return sorted(out, key=lambda c: c["span"])
+
+
+def _tolerance_rows(quote: str, answers: List[dict], own_key: str) -> Tuple[List[dict], List[dict]]:
+    """Checked measure slots for the values the assigner gave a metric, and the rejected answers.
+
+    Code only: the value must still be a candidate (same span), the metric in the
+    list and fit the variable (CTmax needs temperature), the setting in the list.
+    A copied context text not in the quote is dropped with its reason; the row stays.
+    "none" is a normal answer and leaves no row.
+    """
+    candidates = {tuple(c["span"]): c for c in tolerance_candidates(quote)}
+    rows, rejected = [], []
+    for answer in answers:
+        metric = answer.get("metric")
+        if metric in (None, "", "none"):
+            continue
+        value = candidates.get(tuple(answer.get("span") or ()))
+        reason = ("value no longer a candidate" if not value
+                  else f"metric not in list: {metric}" if metric not in _TOLERANCE["metric"]
+                  else f"{metric} is not for {value['variable']}"
+                  if value["variable"] not in _TOLERANCE["metric_variables"].get(metric, [value["variable"]])
+                  else None)
+        if reason:
+            rejected.append({"text": answer.get("text"), "tag": "tolerance", "reason": reason})
+            continue
+        setting = answer.get("setting") if answer.get("setting") in _TOLERANCE["setting"] else None
+        slots = {k: value[k] for k in ("value", "value_to", "unit", "dimension", "variable")}
+        slots.update(metric=metric, setting=setting, text=value["label"], span=value["span"],
+                     source_keys=_cited_keys(quote[slice(*_sentence(quote, *value["span"]))]) or [own_key])
+        for slot in TEXT_SLOTS:
+            copied = (answer.get(slot) or "").strip()
+            span = _locate(quote, copied, set()) if copied else None
+            if copied and not span:
+                rejected.append({"text": copied, "tag": "tolerance", "reason": f"{slot} not in quote"})
+            slots[slot] = quote[span[0]:span[1]] if span else None
+        rows.append(slots)
+    return rows, rejected
+
+
+# "(Sukô, 1953)", "(Hobbs et al., 1989; Gherardi, 2006)", "Penn (1943)", "Holdich and Lowery (1988)"
+_NAME = r"[A-Z][^\W\d_][\w'’-]*"
+_CITED = re.compile(rf"(?P<name>{_NAME})(?:\s+et\s+al\.?|\s+(?:and|&)\s+{_NAME})?"
+                    r"(?:,?\s+|\s*\()(?P<year>1[5-9]\d\d|20\d\d)[a-z]?\b")
+
+
+def _fold(name: str) -> str:
+    """'Sukô' -> 'suko'; 'Gutiérrez-Yurrita' -> 'gutierrezyurrita'."""
+    return re.sub(r"[^a-z]", "", unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower())
+
+
+def _cited_keys(sentence: str) -> List[str]:
+    """Citation keys of the works a sentence cites: the source a review repeats (#143).
+
+    Only inside parentheses or right before a bracketed year, so "introduced in
+    Spain in 1973" cites nothing.
+    """
+    keys = []
+    for group in re.findall(r"\(([^()]*)\)", sentence):
+        keys += [_fold(m["name"]) + m["year"] for m in _CITED.finditer(group)]
+    keys += [_fold(m["name"]) + m["year"] for m in _CITED.finditer(sentence)
+             if sentence[m.end("name"):m.start("year")].rstrip().endswith("(")]
+    return list(dict.fromkeys(keys))
+
+
+def citation_key(authors: Optional[List[str]], year) -> Optional[str]:
+    """First author's surname plus year ('Becker, Y. M.' / 'Shen N' / 'Tânia G. Loureiro'),
+    the same form as a citation to it, so a review repeating a value and the paper
+    it repeats share one key. None without both."""
+    if not authors or not year or not str(authors[0]).strip():
+        return None
+    name = str(authors[0]).strip()
+    if "," in name:
+        surname = name.split(",")[0]
+    else:
+        words = name.split()
+        initials = len(words) > 1 and re.fullmatch(r"(?:[A-Z]\.?){1,3}", words[-1])
+        surname = words[0] if initials else words[-1]
+    return (_fold(surname) + str(year)[:4]) or None
