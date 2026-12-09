@@ -307,7 +307,11 @@ def _button(label: str, action: str, key: str, primary: bool = False, disabled: 
                             class_="btn btn-sm " + ("btn-primary" if primary else "btn-outline-secondary"),
                             onclick=action_js(action, key))
     # Disabled buttons get no pointer events, so the tooltip sits on a wrapper.
-    return ui.tooltip(ui.span(button, class_="d-inline-block", tabindex="0"), tip) if tip else button
+    # No fade: a click often redraws the panel and removes the button while its
+    # tooltip fades, and Bootstrap's fade callback then throws on the disposed
+    # tooltip (#171).
+    return ui.tooltip(ui.span(button, class_="d-inline-block", tabindex="0"), tip,
+                      options={"animation": False}) if tip else button
 
 
 def _pdf_section(view: StudyView):
