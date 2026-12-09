@@ -33,6 +33,10 @@ HEADERS = {
 }
 # Standard timeout for all API requests to prevent hanging
 REQUEST_TIMEOUT = 15
+# GBIF species endpoints send 20 records per call unless asked; 1000 is their
+# largest page. Five pages bound the loop (no species seen so far needs two).
+PAGE_SIZE = 1000
+MAX_PAGES = 5
 
 # ============================================================================
 # INTERNAL HELPER FUNCTIONS
@@ -96,6 +100,24 @@ def points_to(match_data: Dict[str, Any], accepted_key: int) -> bool:
     caspia) points elsewhere, and its data is not about our species.
     """
     return accepted_key in (match_data.get("usageKey"), match_data.get("acceptedUsageKey"))
+
+
+def _all_results(url: str) -> list:
+    """Every record a GBIF species endpoint holds, page by page (#130).
+
+    Without paging GBIF sends its first 20: Leucaena leucocephala has 92
+    descriptions, and the 20 are in no useful order.
+    """
+    results = []
+    for offset in range(0, PAGE_SIZE * MAX_PAGES, PAGE_SIZE):
+        response = http_get(url, params={"limit": PAGE_SIZE, "offset": offset},
+                            headers=HEADERS, timeout=REQUEST_TIMEOUT)
+        response.raise_for_status()
+        page = response.json()
+        results.extend(page.get("results", []))
+        if page.get("endOfRecords", True) or not page.get("results"):
+            break
+    return results
 
 # ============================================================================
 # RELIABLE DATA-FETCHING SUB-FUNCTIONS
@@ -288,12 +310,14 @@ def get_occurrence_sample(usage_key: int, limit: int = 50) -> list:
         return []
 
 def get_species_descriptions(usage_key: int) -> list:
-    """Fetches taxonomic and biological descriptions for a species."""
+    """Fetches taxonomic and biological descriptions for a species.
+
+    `source` is the title of the dataset that wrote the text (a checklist or a
+    Plazi treatment); `source_url` is that dataset's own record of the taxon
+    on gbif.org (its `sourceTaxonKey`), the page to cite (#130).
+    """
     try:
-        descriptions_url = f"{GBIF_API_BASE}/species/{usage_key}/descriptions"
-        descriptions_response = http_get(descriptions_url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
-        descriptions_response.raise_for_status()
-        descriptions_data = descriptions_response.json().get("results", [])
+        descriptions_data = _all_results(f"{GBIF_API_BASE}/species/{usage_key}/descriptions")
 
         descriptions = []
         for desc in descriptions_data:
@@ -303,7 +327,9 @@ def get_species_descriptions(usage_key: int) -> list:
                     'description': description_text,
                     'type': desc.get('type'),
                     'language': desc.get('language'),
-                    'source': desc.get('source')
+                    'source': desc.get('source'),
+                    'source_url': (f"https://www.gbif.org/species/{desc['sourceTaxonKey']}"
+                                   if desc.get('sourceTaxonKey') else None),
                 })
         return descriptions
 
