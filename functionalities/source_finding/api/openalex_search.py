@@ -25,6 +25,13 @@ _API_ENDPOINT = "https://api.openalex.org/works"
 # Set OPENALEX_EMAIL in .streamlit/secrets.toml.
 OPENALEX_EMAIL: str = get_secret("OPENALEX_EMAIL") or ""
 
+# Free key (openalex.org/settings/api-key). Without it only the first page of a
+# search works: cursor paging past it answers 401, so Find more got nothing (#88).
+# Sent as a bearer header, never in the URL: a failed request's error message
+# carries the URL, and that message is logged.
+OPENALEX_API_KEY: str = get_secret("OPENALEX_API_KEY") or ""
+_HEADERS: Dict[str, str] = {"Authorization": f"Bearer {OPENALEX_API_KEY}"} if OPENALEX_API_KEY else {}
+
 # OpenAlex topic IDs that best match each standard research topic.
 # Filter uses topics.id with pipe-separated IDs for OR logic.
 # IDs discovered via https://api.openalex.org/topics?search=<term>
@@ -122,7 +129,7 @@ def openalex_search_json(
         params["filter"] = f"{existing_filter},{year_filter}" if existing_filter else year_filter
 
     try:
-        response = http_get(_API_ENDPOINT, params=params, timeout=15)
+        response = http_get(_API_ENDPOINT, params=params, headers=_HEADERS, timeout=15)
         response.raise_for_status()
         data = response.json()
     except requests.exceptions.RequestException as e:
@@ -239,7 +246,7 @@ def _work_by_doi(doi: str, select: str, timeout: int) -> Optional[Dict[str, Any]
     if OPENALEX_EMAIL:
         params["mailto"] = OPENALEX_EMAIL
     try:
-        response = http_get(f"{_API_ENDPOINT}/doi:{doi}", params=params, timeout=timeout)
+        response = http_get(f"{_API_ENDPOINT}/doi:{doi}", params=params, headers=_HEADERS, timeout=timeout)
         return response.json() if response.status_code == 200 else None
     except Exception as e:
         import logging
