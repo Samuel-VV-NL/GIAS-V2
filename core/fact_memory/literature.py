@@ -406,3 +406,104 @@ def _nearest_place(quote: str, span: Tuple[int, int], place_rows: List[dict]) ->
         return max(before, key=lambda r: r["slots"]["span"][1])
     after = [r for r in inside if r["slots"]["span"][0] >= span[1]]
     return min(after, key=lambda r: r["slots"]["span"][0]) if after else None
+
+
+# ── Tolerance values (#143) ─────────────────────────────────────────────────
+
+_TOLERANCE = table("tolerance")
+_SIGNED = rf"[-−]?(?:{_NUMBER})"
+# Numbers sharing one unit: "10 °C", "20-29 °C", "20 and 30 ppt". No commas: in
+# "Table 2, 30 ppt" or "pH 7, 20 °C" a comma joins numbers that do not belong together.
+_SEQ = rf"{_SIGNED}(?:\s*(?:-|–|—|to|and|or)\s*{_SIGNED})*"
+_SEQ_TOKEN = re.compile(rf"(?P<sep>\s*(?:-|–|—|to|and|or)\s*)?(?P<num>{_SIGNED})")
+_UNIT_AFTER = re.compile(
+    rf"(?<![\w.,−-])(?P<seq>{_SEQ})\s*(?P<unit>[°º]\s?C|‰|ppt|psu|m?g\s?(?:/\s?|·\s?|\s)L(?:-1|−1|⁻¹)?"
+    r"|hours?|h|days?|d|weeks?|months?)(?![a-zA-Z])", re.I)
+_PH = re.compile(rf"\bpH\s*(?:values?\s+)?(?:of\s+|=\s*|between\s+|from\s+)?(?P<seq>{_SEQ})(?![\w])")
+# A full stop ends a sentence unless it closes an abbreviation ("et al.", "P. clarkii").
+_SENTENCE_END = re.compile(r"(?<!Fig)(?<!\bal)(?<!e\.g)(?<!i\.e)(?<!\bca)(?<!\bvs)(?<!\bsp)(?<!spp)(?<!\b[A-Z])"
+                           r"[.!?](?=\s+[A-Z])")
+
+
+def _sentence(text: str, start: int, end: int) -> Tuple[int, int]:
+    """Start and end of the sentence holding text[start:end]."""
+    ends = [m.end() for m in _SENTENCE_END.finditer(text)]
+    return (max((e for e in ends if e <= start), default=0),
+            min((e for e in ends if e >= end), default=len(text)))
+
+
+def _signed(text: str) -> float:
+    return -_number(text[1:]) if text[0] in "-−" else _number(text)
+
+
+def _seq_values(quote: str, m: "re.Match") -> List[Tuple[int, int, float, Optional[float]]]:
+    """(start, end, low, high) per value: '20-29' and 'between 20 and 30' are one range,
+    '20 and 30' are two values."""
+    base = m.start("seq")
+    tokens = [(base + t.start("num"), base + t.end("num"), (t["sep"] or "").strip(), _signed(t["num"]))
+              for t in _SEQ_TOKEN.finditer(m["seq"])]
+    between = re.search(r"\b(?:between|from)\s*$", quote[max(0, base - 10):base], re.I)
+    out, i = [], 0
+    while i < len(tokens):
+        start, end, _, low = tokens[i]
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+        if nxt and (nxt[2] in ("-", "–", "—", "to") or (between and i == 0 and nxt[2] == "and")):
+            out.append((start, nxt[1], low, nxt[3]))
+            i += 2
+        else:
+            out.append((start, end, low, None))
+            i += 1
+    return out
+
+
+def _tolerance_unit(text: str) -> Optional[dict]:
+    """'mg L-1' -> mg/L; '° C' -> °C; via vocab/units.json."""
+    key = re.sub(r"\s+", "", text.lower())
+    if "/" not in key:
+        key = re.sub(r"·?l(?:-1|−1|⁻¹)?$", "/l", key) if re.match(r"m?g·?l", key) else key
+    return lookup("units", "unit", key)[0]
+
+
+def _variable(sentence: str, unit: dict) -> Optional[str]:
+    """The variable a value measures: from its unit (°C, ‰, pH), or from an ambiguous
+    unit plus a keyword in the same sentence (mg/L + oxygen, days + out of water)."""
+    if unit["dimension"] in _TOLERANCE["by_dimension"]:
+        return _TOLERANCE["by_dimension"][unit["dimension"]]
+    for variable, rule in _TOLERANCE["by_keyword"].items():
+        if unit["unit"] in rule["units"] and any(re.search(rf"\b{re.escape(k)}\b", sentence, re.I)
+                                                 for k in rule["keywords"]):
+            return variable
+    return None
+
+
+def tolerance_candidates(quote: str) -> List[dict]:
+    """Values in a passage that may be a tolerance limit (#143), found by code.
+
+    Each is a number, range or list sharing a unit, whose unit names a variable
+    (°C, ‰/ppt/PSU, pH) or is ambiguous with a keyword for the variable in the
+    same sentence. A value outside the variable's plausible range, or a range
+    ending below its start, is no candidate. The assigner gives each one a role;
+    it never writes a value.
+    """
+    out, taken = [], []
+    for m in [*_PH.finditer(quote), *_UNIT_AFTER.finditer(quote)]:
+        is_ph = m.re is _PH
+        unit = _tolerance_unit("ph" if is_ph else m["unit"])
+        if not unit:
+            continue
+        variable = _variable(quote[slice(*_sentence(quote, m.start(), m.end()))], unit)
+        if not variable:
+            continue
+        if variable == "salinity" and unit["unit"] == "g/L":
+            unit = {**unit, "unit": "‰"}  # 1 g/L ≈ 1 ‰ in the brackish range; the text keeps the original
+        bounds = _TOLERANCE["plausible"].get(variable)
+        for start, end, low, high in _seq_values(quote, m):
+            top = low if high is None else high
+            if top < low or (bounds and not bounds[0] <= low <= top <= bounds[1]) \
+                    or any(start < e and s < end for s, e in taken):
+                continue
+            taken.append((start, end))
+            text = quote[start:end]
+            out.append({"span": [start, end], "text": text, "label": f"pH {text}" if is_ph else f"{text} {m['unit']}",
+                        "value": low, "value_to": high, "unit": unit["unit"], "variable": variable})
+    return sorted(out, key=lambda c: c["span"])
