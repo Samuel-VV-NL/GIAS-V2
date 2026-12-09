@@ -71,7 +71,8 @@ def load_tags(folder: Path) -> Dict[str, dict]:
         return json.load(f).get("passages") or {}
 
 
-def _parse(reply: str) -> list:
+def parse_reply(reply: str) -> list:
+    """The JSON array in a model reply (code fences stripped); [] when there is none."""
     text = re.sub(r"^```(?:json)?|```$", "", reply.strip(), flags=re.M).strip()
     match = re.search(r"\[.*\]", text, re.S)
     answers = json.loads(match.group(0)) if match else []
@@ -90,7 +91,7 @@ def tag_quotes(generator, species: str, quotes: List[str]) -> Dict[str, dict]:
                            pathways=", ".join(PATHWAY_CATEGORIES), quotes=listing)
     reply = generator.run(messages=[ChatMessage.from_user(prompt)])["replies"][0].text
     out = {quote_key(q): {"tags": []} for q in quotes}
-    for mark in _parse(reply):
+    for mark in parse_reply(reply):
         if not isinstance(mark, dict):
             continue
         i, text, tag = mark.get("q"), mark.get("text"), mark.get("tag")
@@ -119,7 +120,8 @@ def tag_new_passages(species_dir: Path, species: str, generator=None) -> int:
     """Tag the kept passages of every paper of one species that have no marks yet.
 
     `species_dir` is `extracted_data/<uid>`. Never raises: the extraction must
-    not fail on a tagging problem. Returns how many passages were tagged.
+    not fail on a tagging problem. Returns how many passages were tagged. Then
+    runs the tolerance assigner (#143) on the same papers.
     """
     species_dir = Path(species_dir)
     if not species_dir.is_dir():
@@ -145,4 +147,8 @@ def tag_new_passages(species_dir: Path, species: str, generator=None) -> int:
                     "passages": known})
         except Exception as exc:  # tagging is an extra: a failure leaves code-only rows
             print(f"  [passage_tagger] {folder.name} skipped: {type(exc).__name__}: {exc}")
+    # #143: the same passages' tolerance values get their roles here, so the extract
+    # job needs no second hook. Never raises either.
+    from core.services.tolerance_assigner import assign_new_passages
+    assign_new_passages(species_dir, species)
     return n
