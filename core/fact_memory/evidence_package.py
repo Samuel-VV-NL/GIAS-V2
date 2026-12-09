@@ -45,7 +45,7 @@ import re
 import sqlite3
 import tempfile
 import zipfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -141,7 +141,7 @@ def highlight_html(text: str, spans: List[dict]) -> str:
     return "".join(out)
 
 
-_PAGE_CSS = """body{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#102A38}
+_PAGE_CSS = """:root{color-scheme:light}body{background:#fff;font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#102A38}
 pre{white-space:pre-wrap;font-family:inherit;line-height:1.5}mark{background:#CFEAF0}
 mark.removed{background:#F6DEDB}table{border-collapse:collapse;width:100%;font-size:.85rem}
 td,th{border:1px solid #DBE6EA;padding:.3rem .4rem;vertical-align:top;text-align:left}
@@ -199,22 +199,27 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
 
 
 def _provenance_table(memory: dict) -> str:
-    """The section x source table (#59) as plain HTML. The Shiny page draws the
-    same view (insights.provenance_ui); core cannot import Shiny code."""
+    """Which sources each report section rests on (#59), as plain HTML: one row per
+    source and one column per section, so any number of papers grows the table
+    down, not across. The Shiny page draws the same view (insights.provenance_ui);
+    core cannot import Shiny code."""
     p = provenance(memory)
     if not p["rows"]:
         return "<p class='muted'>No facts in any section yet.</p>"
-    sources = [s for s in p["sources"] if s["facts"]]
-    head = "".join(f"<th>{html.escape(s['label'])}</th>" for s in sources)
-    rows = "".join(
-        f"<tr><th>{html.escape(_topic_label(r['topic']))}</th>"
-        + "".join(f"<td class='num'>{r['counts'].get(s['source_id'], '')}</td>" for s in sources)
-        + f"<td class='num'><strong>{r['total']}</strong></td></tr>"
-        for r in p["rows"])
+    names, kind = _source_names(memory), {s["source_id"]: s["source_type"] for s in memory["sources"]}
+    mark = {"database": "◆ ", "literature": "¶ "}
+    head = "".join(f"<th>{html.escape(_topic_label(r['topic']))}</th>" for r in p["rows"])
+    body = "".join(
+        f"<tr><th title='{html.escape(s['label'])}'>{html.escape(mark.get(kind.get(s['source_id']), '') + names[s['source_id']])}</th>"
+        + "".join(f"<td class='num'>{r['counts'].get(s['source_id'], '')}</td>" for r in p["rows"])
+        + f"<td class='num'><strong>{s['facts']}</strong></td></tr>"
+        for s in p["sources"] if s["facts"])
+    totals = "".join(f"<td class='num'><strong>{r['total']}</strong></td>" for r in p["rows"])
     note = (f"<p class='muted'>Sections resting on one source: "
             f"{html.escape(', '.join(_topic_label(t) for t in p['single_source_sections']))}.</p>"
             if p["single_source_sections"] else "")
-    return (f"<div class='wide'><table><tr><th>Section</th>{head}<th>Total</th></tr>{rows}</table></div>{note}")
+    return (f"<div class='wide'><table><tr><th>Source</th>{head}<th>Total</th></tr>{body}"
+            f"<tr><th>Total</th>{totals}<td></td></tr></table></div>{note}")
 
 
 _GRAPH_CSS = """svg{width:100%;height:auto;font:13px system-ui,sans-serif}
@@ -250,8 +255,9 @@ svg.net.focus .gnode{opacity:.25}svg.net.focus .gnode.on{opacity:1}
 .legend span{display:inline-block;width:.7rem;height:.7rem;border-radius:50%;margin:0 .3rem 0 .9rem;vertical-align:-1px}"""
 
 # An Obsidian-style graph with the report pinned in the middle: dots push apart,
-# lines pull linked dots together, and each kind keeps its distance from the
-# middle (topics on an inner ring, sources outside); it settles in a second or two.
+# lines pull linked dots together, and every step nudges each dot back onto its
+# ring (topics inside, sources outside), so a topic fed from all sides cannot be
+# pulled into the middle; it slides around its ring towards its sources instead.
 # Drag a dot, Ctrl/Cmd+scroll or pinch to zoom (plain scroll moves the page), drag
 # the background to pan. Hover follows the
 # arrows: a paper lights the topics it feeds and the report; a topic its sources
@@ -273,8 +279,8 @@ function tick(){nodes.forEach(a=>nodes.forEach(b=>{if(a===b)return;const dx=a.x-
   gap=a.r+b.r+34,f=7000/(d*d)+(d<gap?(gap-d)*.25:0);a.vx+=dx/d*f;a.vy+=dy/d*f;}));
  links.forEach(k=>{const dx=k.b.x-k.a.x,dy=k.b.y-k.a.y,d=Math.hypot(dx,dy)||.1,f=(d-k.len)*.012;
   k.a.vx+=dx/d*f;k.a.vy+=dy/d*f;k.b.vx-=dx/d*f;k.b.vy-=dy/d*f;});
- nodes.forEach(n=>{const dx=n.x-W/2,dy=n.y-H/2,d=Math.hypot(dx,dy)||.1,f=(n.ring-d)*.06;n.vx+=dx/d*f;n.vy+=dy/d*f;
-  if(n!==drag&&!n.fixed){n.x+=n.vx*heat;n.y+=n.vy*heat;}
+ nodes.forEach(n=>{if(n!==drag&&!n.fixed){n.x+=n.vx*heat;n.y+=n.vy*heat;
+   const dx=n.x-W/2,dy=n.y-H/2,d=Math.hypot(dx,dy)||.1,k=1+(n.ring/d-1)*.3;n.x=W/2+dx*k;n.y=H/2+dy*k;}
   n.vx*=.55;n.vy*=.55;});
  draw();heat*=.98;if(heat>.02)requestAnimationFrame(tick);else running=false;}
 function warm(h){heat=Math.max(heat,h);if(!running){running=true;requestAnimationFrame(tick);}}
@@ -315,30 +321,63 @@ def _source_name(src: Optional[dict], label: str) -> str:
     return f"{who} {src['year']}" if src.get("year") else who
 
 
-_TOPIC_RING, _SOURCE_RING = 190, 325  # distance from the report, in graph units
+def _source_names(memory: dict) -> Dict[str, str]:
+    """Every source's short name, unique within the package: two papers that both
+    read "Smith et al. 2020" become 2020a and 2020b, as in a reference list."""
+    labels = source_labels(memory)
+    meta = {s["source_id"]: s for s in memory["sources"]}
+    base = {sid: _source_name(meta[sid], label) for sid, label in labels.items()}
+    clashes, seen, names = Counter(base.values()), Counter(), {}
+    for sid, name in base.items():
+        if clashes[name] > 1:
+            seen[name] += 1
+            n = seen[name]
+            year = str(meta[sid].get("year") or "")
+            name = f"{name}{chr(96 + n)}" if year and name.endswith(year) and n <= 26 else f"{name} ({n})"
+        names[sid] = name
+    return names
 
 
-def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], links: Dict[str, str],
-                 in_report: set, has_report: bool) -> str:
+# Smallest distances from the report, in graph units; the rings grow when their
+# dots need more room, so any number of papers fits without overlapping.
+_TOPIC_RING, _SOURCE_RING, _RING_GAP = 190, 325, 30
+
+
+def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], names: Dict[str, str],
+                 links: Dict[str, str], in_report: set, has_report: bool) -> str:
     """The graph's SVG: the report pinned in the middle, the topics around it
     (each topic in the report pointing into it), and the papers and databases on
-    the outside, pointing into the topics they feed. Bigger dots hold more facts."""
-    width, height = 960, 720
-    cx, cy = width / 2, height / 2
-
-    def ring(i: int, n: int, radius: float) -> tuple:
-        angle = 2 * math.pi * i / max(n, 1) - math.pi / 2
-        return round(cx + radius * math.cos(angle), 1), round(cy + radius * math.sin(angle), 1)
-
+    the outside, pointing into the topics they feed. Bigger dots hold more facts.
+    Each ring gives every dot room in proportion to its size and grows as needed."""
     def size(n_facts: int) -> float:
         return round(5 + 2.2 * math.sqrt(n_facts), 1)
 
-    pos = {"report": (cx, cy)}
     radii = {"report": 26.0}
-    for i, r in enumerate(rows):
-        pos[f"t{i}"], radii[f"t{i}"] = ring(i, len(rows), _TOPIC_RING), size(r["total"])
-    for j, s in enumerate(sources):
-        pos[f"s{j}"], radii[f"s{j}"] = ring(j, len(sources), _SOURCE_RING), size(s["facts"])
+    topic_ids, source_ids = [f"t{i}" for i in range(len(rows))], [f"s{j}" for j in range(len(sources))]
+    radii.update({t: size(r["total"]) for t, r in zip(topic_ids, rows)})
+    radii.update({sid: size(s["facts"]) for sid, s in zip(source_ids, sources)})
+
+    def arcs(ids: List[str]) -> List[float]:
+        return [2 * radii[i] + _RING_GAP for i in ids]
+
+    topic_ring = max(_TOPIC_RING, sum(arcs(topic_ids)) / (2 * math.pi))
+    source_ring = max(_SOURCE_RING, topic_ring + 135, sum(arcs(source_ids)) / (2 * math.pi))
+    width, height = max(960, 2 * (source_ring + 90)), max(720, 2 * (source_ring + 90))
+    cx, cy = width / 2, height / 2
+    pos = {"report": (cx, cy)}
+
+    def place(ids: List[str], radius: float) -> None:
+        """Around the ring, each dot taking a share of the circle in proportion to its size."""
+        widths = arcs(ids)
+        angle, scale = -math.pi / 2, 2 * math.pi / (sum(widths) or 1)
+        for node_id, arc in zip(ids, widths):
+            mid = angle + arc * scale / 2
+            pos[node_id] = (round(cx + radius * math.cos(mid), 1), round(cy + radius * math.sin(mid), 1))
+            angle += arc * scale
+
+    place(topic_ids, topic_ring)
+    place(source_ids, source_ring)
+    orbit = {"report": 0, **{t: topic_ring for t in topic_ids}, **{sid: source_ring for sid in source_ids}}
 
     def line(a: str, b: str, cls: str, rest: int, weight: float, title: str) -> str:
         (x1, y1), (x2, y2) = pos[a], pos[b]
@@ -354,16 +393,15 @@ def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], l
         for j, s in enumerate(sources):
             n = r["counts"].get(s["source_id"])
             if n:
-                lines.append(line(f"s{j}", f"t{i}", "", 130, 1 + math.log2(1 + n),
+                lines.append(line(f"s{j}", f"t{i}", "", round(source_ring - topic_ring), 1 + math.log2(1 + n),
                                   f"{html.escape(s['label'])} → {topic}: {_count(n, 'fact')}"))
         if r["topic"] in in_report:
-            lines.append(line(f"t{i}", "report", "to-report", 150, 2.5, f"{topic} → the report"))
+            lines.append(line(f"t{i}", "report", "to-report", round(topic_ring), 2.5, f"{topic} → the report"))
 
     def dot(node_id: str, cls: str, label: str, title: str, href: str, fixed: bool = False) -> str:
         x, y = pos[node_id]
-        orbit = 0 if fixed else _TOPIC_RING if node_id[0] == "t" else _SOURCE_RING
         return (f'<g class="gnode {cls}" data-id="{node_id}" data-x="{x}" data-y="{y}" data-r="{radii[node_id]}" '
-                f'data-ring="{orbit}" '
+                f'data-ring="{round(orbit[node_id])}" '
                 f'data-fixed="{1 if fixed else 0}" data-href="{html.escape(href)}" tabindex="0" '
                 f'transform="translate({x},{y})"><title>{html.escape(title)}</title><circle r="{radii[node_id]}"/>'
                 f'<text y="{radii[node_id] + 13}">{html.escape(_short(label, 28))}</text></g>')
@@ -377,11 +415,11 @@ def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], l
                         f"{label}: {_count(r['total'], 'fact')}" + (" (not in this report)" if out else ""), f"#t{i}"))
     for j, s in enumerate(sources):
         src = meta.get(s["source_id"])
-        dots.append(dot(f"s{j}", f"g-{(src or {}).get('source_type', 'database')}", _source_name(src, s["label"]),
+        dots.append(dot(f"s{j}", f"g-{(src or {}).get('source_type', 'database')}", names[s["source_id"]],
                         f"{s['label']}: {_count(s['facts'], 'fact')}", links.get(s["source_id"], "")))
     arrow = ('<defs><marker id="net-arrow" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="7" markerHeight="7" '
              'markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#6A828F"/></marker></defs>')
-    return (f'<svg class="net" viewBox="0 0 {width} {height}" role="img" aria-label="Graph: sources feed topics, '
+    return (f'<svg class="net" viewBox="0 0 {width:.0f} {height:.0f}" role="img" aria-label="Graph: sources feed topics, '
             f'topics feed the report">{arrow}{"".join(lines)}{"".join(dots)}</svg>')
 
 
@@ -418,6 +456,7 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
     if not rows:
         return _page(f"Provenance · {species}", head + "<p class='muted'>No facts in any section yet.</p>")
     meta = {s["source_id"]: s for s in memory["sources"]}
+    names = _source_names(memory)
     kind = {sid: s["source_type"] for sid, s in meta.items()}
     in_report = set(report_topics) if report_topics is not None else {r["topic"] for r in rows}
     mark = {"database": "◆ ", "literature": "¶ "}
@@ -453,7 +492,7 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
             f'width="{sec_w}" height="{box_h}" rx="6"/><text x="{sec_x + 10}" y="{y(i, len(rows))}">'
             f'{html.escape(_short(label, 30))} · {r["total"]}</text></g>')
     for j, s in enumerate(sources):
-        text = mark.get(kind.get(s["source_id"]), "") + _source_name(meta.get(s["source_id"]), s["label"])
+        text = mark.get(kind.get(s["source_id"]), "") + names[s["source_id"]]
         nodes.append(
             f'<g class="node" data-node="s{j}" tabindex="0"><title>{html.escape(s["label"])}: '
             f'{_count(s["facts"], "fact")}</title><rect x="0" y="{y(j, len(sources)) - box_h / 2}" width="{src_w}" '
@@ -494,7 +533,7 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
             "paper and database points into the topics it feeds. Drag a dot, Ctrl+scroll (or pinch) to zoom, drag the "
             "background to move around. Point at a paper to follow its arrows through the topics to the report; click a paper to "
             "read its highlighted passages, a topic to list its facts below, or the report to open it.</p>"
-            f"{legend}{_network_svg(rows, sources, meta, links, in_report, has_report)}"
+            f"{legend}{_network_svg(rows, sources, meta, names, links, in_report, has_report)}"
             "<h2>Flow into the report</h2><p>The same links in rows: sources (left) feed the topics they support "
             "(middle), which make up the report (right). A thicker line means more facts. ◆ marks a database, ¶ a "
             "paper. Point at a box to see only its lines; click a topic to open its facts below.</p>"
