@@ -58,6 +58,64 @@ HEAD = ui.head_content(
   window.addEventListener('load', draw);
 })();
 """),
+    # Paper text (#102): a fact and its highlights find each other through
+    # `data-keys` ({"topic|field": [fact ids]}) on .gias-paper-text. Ticking a fact
+    # recolours its highlights here, in the browser: the text is never redrawn for
+    # a tick. Reads data attributes only, never writes HTML.
+    ui.tags.script("""
+(function () {
+  function textEl() { return document.querySelector('.gias-paper-text[data-keys]'); }
+  function keys() { var t = textEl(); return t ? JSON.parse(t.getAttribute('data-keys')) : {}; }
+  function flash(el) { el.classList.remove('gias-flash'); void el.offsetWidth; el.classList.add('gias-flash'); }
+  function sync() {
+    var t = textEl(); if (!t) return;
+    var k = keys(), off = {};
+    JSON.parse(t.getAttribute('data-removed') || '[]').forEach(function (f) { off[f] = 1; });
+    document.querySelectorAll('.gias-fact[data-key]').forEach(function (row) {
+      var box = row.querySelector('input[type=checkbox]');
+      if ((box && !box.checked) || row.hasAttribute('data-unticked')) (k[row.dataset.key] || []).forEach(function (f) { off[f] = 1; });
+    });
+    // Grey when every fact under the highlight is unticked or removed; red stays red.
+    t.querySelectorAll('mark[data-facts]:not(.removed)').forEach(function (m) {
+      m.classList.toggle('unticked', m.dataset.facts.split(' ').every(function (f) { return off[f]; }));
+    });
+  }
+  var queued = false;
+  function later() { if (!queued) { queued = true; requestAnimationFrame(function () { queued = false; sync(); }); } }
+  document.addEventListener('change', function (e) { if (e.target.closest('.gias-fact[data-key]')) sync(); });
+  new MutationObserver(later).observe(document.documentElement, {childList: true, subtree: true});
+  document.addEventListener('click', function (e) {
+    var show = e.target.closest('[data-show-in-text]');
+    if (show) {
+      e.preventDefault();
+      var t = textEl(); if (!t) return;
+      var ids = keys()[show.getAttribute('data-show-in-text')] || [], anchor = null;
+      for (var i = 0; i < ids.length && !anchor; i++) anchor = document.getElementById(ids[i]);
+      if (!anchor) { flash(show); return; }  // not placed in the text
+      var mark = anchor;
+      while (mark && mark.tagName !== 'MARK') mark = mark.nextElementSibling;
+      var details = t.closest('details'); if (details) details.open = true;
+      (mark || anchor).scrollIntoView({block: 'center', behavior: 'smooth'});
+      if (mark) flash(mark);
+      return;
+    }
+    var hit = e.target.closest('.gias-paper-text mark[data-facts]');
+    if (hit) {
+      var k = keys(), ids2 = hit.dataset.facts.split(' ');
+      var key = Object.keys(k).find(function (x) { return k[x].some(function (f) { return ids2.indexOf(f) >= 0; }); });
+      var row = key && Array.prototype.find.call(document.querySelectorAll('.gias-fact[data-key]'),
+                                                 function (r) { return r.dataset.key === key; });
+      if (!row) return;
+      var pane = row.closest('.tab-pane');
+      if (pane && !pane.classList.contains('active')) {
+        var tab = document.querySelector('[data-bs-toggle="tab"][data-bs-target="#' + pane.id + '"], [data-bs-toggle="tab"][href="#' + pane.id + '"]');
+        if (tab) tab.click();
+      }
+      setTimeout(function () { row.scrollIntoView({block: 'center', behavior: 'smooth'}); flash(row); }, 150);
+    }
+  });
+})();
+"""),
     # Opening another workspace (#91) is a full page load. Behind nginx the
     # workspace id in the path picks the app copy, so the path changes too.
     ui.tags.script("""

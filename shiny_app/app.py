@@ -341,7 +341,10 @@ app_ui = ui.page_sidebar(
                                 ),
                                 ui.output_ui("find_more_status"),
                             ),
-                            ui.card(ui.output_ui("study_panel"), full_screen=True, class_="gias-study-card"),
+                            # The paper text has its own output: the panel redraws on its jobs'
+                            # progress, the text only when the paper's facts change (#102).
+                            ui.card(ui.output_ui("study_panel"), ui.output_ui("paper_text"), full_screen=True,
+                                    class_="gias-study-card"),
                             col_widths={"sm": (12, 12), "lg": (5, 7)},
                         ),
                     ),
@@ -1199,6 +1202,32 @@ def server(input, output, session):
     @render.ui
     def study_panel():
         return research.study_panel_ui(study_view())
+
+    # What the paper text shows: redrawn when the open paper, its prepared text, its
+    # extracted topics or its merge change, never on job ticks or fact ticks (#102, #167).
+    paper_text_key = reactive.value(None)
+
+    @reactive.effect
+    def _follow_paper_text():
+        view = study_view()
+        if view is None or not view.source.get("document"):
+            _set_changed(paper_text_key, None)
+            return
+        results = view.source.get("extraction_results") or {}
+        _set_changed(paper_text_key, (view.source.get("id", view.key), view.source.get("translated_from"),
+                                      tuple(sorted((t, (r or {}).get("extraction_status")) for t, r in results.items())),
+                                      bool(view.source.get("merged"))))
+
+    @render.ui
+    async def paper_text():
+        key = paper_text_key()
+        universal_id = selection()[0]
+        if not key or not universal_id:
+            return None
+        ws = workspace_id()
+        data = await asyncio.to_thread(run_in_workspace, ws, lambda: research_service.paper_text(
+            get_session_cache_base(create=False), universal_id, key[0]))
+        return research.paper_text_ui(data, key[1])
 
     @render.ui
     def study_extract_button():

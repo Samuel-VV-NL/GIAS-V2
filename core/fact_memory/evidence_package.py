@@ -128,10 +128,20 @@ def _export_facts(memory: dict) -> List[dict]:
             for e in memory["evidence"]]
 
 
-def highlight_html(text: str, spans: List[dict]) -> str:
-    """The text, escaped, with <mark> segments for the spans (start, end, fact_id, status).
+def highlight_status(e: dict) -> str:
+    """A passage's highlight: kept (used in the knowledge base), unticked (kept by
+    the verifier but not used: unticked, or its paper not merged) or removed (by
+    the verifier). The app and the package colour them the same (#102, #173)."""
+    if e["status"] != "kept":
+        return "removed"
+    return "kept" if e.get("in_knowledge_base") else "unticked"
 
-    Each fact gets an anchor at its start so `#F-...` links land on it.
+
+def highlight_html(text: str, spans: List[dict]) -> str:
+    """The text, escaped, with <mark> segments for the spans (start, end, fact_id,
+    status: kept, unticked or removed). A segment covered by several facts takes
+    the most used one's colour. Each fact gets an anchor at its start so `#F-...`
+    links land on it. Shared by the evidence package and the app (#102).
     """
     bounds = sorted({0, len(text)} | {s["start"] for s in spans} | {s["end"] for s in spans})
     starts: Dict[int, List[str]] = {}
@@ -144,8 +154,8 @@ def highlight_html(text: str, spans: List[dict]) -> str:
         covering = [s for s in spans if s["start"] <= a and s["end"] >= b]
         if covering:
             ids = " ".join(s["fact_id"] for s in covering)
-            removed = all(s["status"] != "kept" for s in covering)
-            cls = ' class="removed"' if removed else ""
+            statuses = {s["status"] for s in covering}
+            cls = "" if "kept" in statuses else ' class="unticked"' if "unticked" in statuses else ' class="removed"'
             out.append(f'<mark{cls} title="{html.escape(ids)}" data-facts="{html.escape(ids)}">{segment}</mark>')
         else:
             out.append(segment)
@@ -154,7 +164,7 @@ def highlight_html(text: str, spans: List[dict]) -> str:
 
 _PAGE_CSS = """:root{color-scheme:light}body{background:#fff;font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#102A38}
 pre{white-space:pre-wrap;font-family:inherit;line-height:1.5}mark{background:#CFEAF0}
-mark.removed{background:#F6DEDB}table{border-collapse:collapse;width:100%;font-size:.85rem}
+mark.removed{background:#F6DEDB}mark.unticked{background:#E6E9EB;color:#6A828F}table{border-collapse:collapse;width:100%;font-size:.85rem}
 td,th{border:1px solid #DBE6EA;padding:.3rem .4rem;vertical-align:top;text-align:left}
 .muted{color:#6A828F}.wide{overflow-x:auto}.num{text-align:right}
 .report{display:inline-block;margin:.5rem 0 1rem;padding:.5rem 1rem;border-radius:6px;background:#102A38;color:#fff;
@@ -190,8 +200,8 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
         head += "<p class='muted'>Provided by the user (upload).</p>"
     md_lines = [f"# {src.get('label') or src['source_id']}", "", _citation(src), ""]
     if include_full:
-        spans = [{"start": p["char_start"], "end": p["char_end"], "fact_id": p["fact_id"], "status": p["status"]}
-                 for p in passages if p.get("char_start") is not None]
+        spans = [{"start": p["char_start"], "end": p["char_end"], "fact_id": p["fact_id"],
+                  "status": highlight_status(p)} for p in passages if p.get("char_start") is not None]
         body = head + f"<pre>{highlight_html(markdown, spans)}</pre>"
         md_lines += [markdown, ""]
     else:
@@ -199,7 +209,7 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
                        "Extracted passages, with page:</p>")
     unplaced = [p for p in passages if not include_full or p.get("char_start") is None]
     for p in unplaced:
-        cls = "" if p["status"] == "kept" else ' class="removed"'
+        cls = {"kept": "", "unticked": ' class="unticked"', "removed": ' class="removed"'}[highlight_status(p)]
         body += (f'<p id="{html.escape(p["fact_id"])}"><mark{cls}>{html.escape(_passage_text(p))}</mark>'
                  f' <span class="muted">— page {p.get("page")}, {p["topic"]}, {p["status"]}</span></p>')
     # Back into the package: each fact to its highlight on this page, or its row in START_HERE.
@@ -690,8 +700,9 @@ _HOW_TO_READ = """<h2>How to read this package</h2>
 merged that paper and left the passage ticked. <em>removed</em>: a paper passage the verifier rejected.
 <em>dropped</em>: a database record that is empty, a duplicate or a code default. Removed and dropped facts are
 listed so nothing is hidden; <code>in_knowledge_base</code> in data/facts.csv says which facts count.</li>
-<li><strong>Highlights.</strong> Blue marks a kept passage, red a removed one. Code places them from stored
-character positions; it never searches the text again.</li>
+<li><strong>Highlights.</strong> Blue marks a passage used in the knowledge base, grey one that was not used
+(unticked, or its paper was never merged), red one the verifier removed. Code places them from stored character
+positions; it never searches the text again.</li>
 <li><strong>Licences.</strong> GIAS does not yet know the licence of a paper, so {licence}</li>
 </ul>
 <table>{folders}</table>"""

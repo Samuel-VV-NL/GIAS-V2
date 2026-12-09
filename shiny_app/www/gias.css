@@ -451,3 +451,17 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-chart .vega-embed summary{ display:none; } /* no actions menu */
 .gias-chart-table{ margin-top:.5rem; }
 .gias-chart-table > summary{ font-size:.85rem; color:var(--slate); cursor:pointer; }
+
+/* Paper text with highlights (#102): the colours match the evidence package's pages (#173). */
+.gias-paper{ border-top:1px solid var(--line); padding-top:.75rem; }
+.gias-paper-summary{ cursor:pointer; font-weight:600; color:var(--ink); }
+.gias-paper-text{
+  white-space:pre-wrap; overflow-wrap:anywhere; font-size:.9rem; line-height:1.6; color:var(--ink);
+  max-height:70vh; overflow:auto; padding:.75rem 1rem; border:1px solid var(--line); border-radius:9px; background:#fff;
+}
+.gias-paper-text mark, .gias-paper mark{ background:#CFEAF0; color:inherit; padding:0 1px; border-radius:2px; }
+.gias-paper-text mark{ cursor:pointer; }
+.gias-paper-text mark.unticked, .gias-paper mark.unticked{ background:#E6E9EB; color:var(--slate); }
+.gias-paper-text mark.removed, .gias-paper mark.removed{ background:#F6DEDB; }
+.gias-flash{ animation:gias-flash 1.6s ease-out; }
+@keyframes gias-flash{ 0%{ box-shadow:0 0 0 3px #DDA033; } 100%{ box-shadow:0 0 0 3px transparent; } }
