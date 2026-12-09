@@ -22,7 +22,6 @@
         "data.children_taxa": "taxonomic_identity",
         "data.habitat": "habitat_ecology",
         "data.distribution_records": "distribution_and_status",
-        "data.occurrence_sample": "distribution_and_status",
         "data.references": "data_metadata",
         "data.media": "data_metadata"
       },
@@ -88,12 +87,6 @@
         "data.descriptions": {
           "condition": "type == 'Introduced species remark' OR type == 'Notes'",
           "action": "map_to_impacts"
-        },
-        "data.occurrence_sample": {
-          "action": "Do not map individual records. Aggregate Lat/Lon data for 'distribution_and_status' heatmaps.",
-          "sub_field_mapping": {
-            "basisOfRecord": "detection_monitoring"
-          }
         }
       },
       "missing_categories": [
