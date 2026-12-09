@@ -10,7 +10,8 @@ original word always stays in the evidence record the observation points to.
 Tables: status (origin / establishment / invasiveness words), habitat (each
 scheme's habitat terms -> water_body / salinity), place_codes (database place
 codes that are not ISO, e.g. EASIN "8B" = Black Sea), water_words (words that
-make a name a water body), units (units of paper measurements, #55). `decode_tool` lets an AI
+make a name a water body), units (units of paper measurements, #55), tolerance
+(which values can be a tolerance limit and the assigner's closed lists, #143). `decode_tool` lets an AI
 agent read any of them instead of guessing what a code means.
 """
 
