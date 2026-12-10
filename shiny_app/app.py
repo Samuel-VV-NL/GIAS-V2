@@ -884,6 +884,22 @@ def server(input, output, session):
         active_source.set(None)
         ui.update_navset("view", selected="knowledge_base")
 
+    @reactive.effect
+    @reactive.event(input.delete_search)
+    def _delete_search():
+        target = input.delete_search()
+        ws = workspace_id()
+        folder = run_in_workspace(ws, get_session_cache_base)
+        if target == selection()[0] or not searches.is_search(folder, target):
+            return  # the open search, or not one of this workspace's
+        report = (STATE.get(ws).get("reports") or {}).get(target) or {}
+        searches.delete_search(folder, target, [report.get("filename"), report.get("package")])
+        if report:
+            STATE.mutate(ws, lambda s: s["reports"].pop(target, None))
+        rows, silhouettes = searches_view()
+        _set_changed(searches_view, ([r for r in rows if r["universal_id"] != target], silhouettes))
+        ui.notification_show("Search deleted.", type="message")
+
     @reactive.calc
     async def species_extras():
         """Silhouette and EU flag for the context bar (network/disk: in a thread)."""

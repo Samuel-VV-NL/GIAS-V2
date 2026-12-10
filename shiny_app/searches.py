@@ -14,8 +14,10 @@ made before this list existed:
 Once accounts exist (#76) the same list shows everything a user searched.
 """
 
+import glob
 import json
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 
@@ -82,6 +84,23 @@ def selection_for(folder: Path, universal_id: str) -> dict:
     }
 
 
+def delete_search(folder: Path, universal_id: str, report_files: list[str | None]) -> None:
+    """Deletes a past search: everything in the workspace named by its id (raw data,
+    topics, extractions, fact memory, research, species context) and its report files.
+
+    Papers' PDFs and texts stay: they are filed by source, not by search."""
+    if not is_plain_id(universal_id):
+        return
+    for sub in (p for p in folder.iterdir() if p.is_dir()):
+        for path in [sub / universal_id, *sub.glob(glob.escape(universal_id) + "[._]*")]:
+            if path.is_dir():
+                shutil.rmtree(path)
+            elif path.exists():
+                path.unlink()
+    for name in filter(None, report_files):
+        (folder / "shiny_reports" / Path(name).name).unlink(missing_ok=True)
+
+
 def list_searches(folder: Path, current_uid: str | None, research_state: dict, reports: dict) -> list[dict]:
     """One row per search, newest first. Runs inside the workspace (file reads)."""
     rows = []
@@ -119,9 +138,16 @@ def searches_ui(rows: list[dict], silhouettes: dict[str, str | None]):
             if row["merged"] else None,
             ui.span("report ✓", class_="badge rounded-pill text-bg-success fw-normal") if row["report"] else None,
         ]
-        action = (ui.span("open now", class_="badge text-bg-primary fw-normal") if row["current"] else
-                  ui.tags.button("Open", type="button", class_="btn btn-sm btn-outline-primary",
-                                 onclick=set_input_js("open_search", row["universal_id"])))
+        # The open search has no Delete: the app would be left showing nothing.
+        confirm = json.dumps(f"Delete the {row['species']} search from {when}? "
+                             "Its facts, research and report are removed. This cannot be undone.")
+        action = (ui.span("open now", class_="badge text-bg-primary fw-normal",
+                          title="Open another search to delete this one") if row["current"] else
+                  ui.div(ui.tags.button("Open", type="button", class_="btn btn-sm btn-outline-primary",
+                                        onclick=set_input_js("open_search", row["universal_id"])),
+                         ui.tags.button("Delete", type="button", class_="btn btn-sm btn-outline-danger",
+                                        onclick=f"if(confirm({confirm})){{{set_input_js('delete_search', row['universal_id'])}}}"),
+                         class_="d-flex flex-wrap gap-1 justify-content-end"))
         silhouette = silhouettes.get(row["species"])
         cards.append(ui.div(
             ui.img(src=silhouette, alt="", class_="gias-search-icon") if silhouette else ui.div(class_="gias-search-icon"),
