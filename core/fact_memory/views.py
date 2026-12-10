@@ -14,6 +14,7 @@ import re
 from collections import Counter, defaultdict
 from typing import Callable, Dict, List, Optional, Tuple
 
+from core.fact_memory.conflicts import country_status_records
 from core.fact_memory.field_kinds import FACT_KINDS
 
 # Report chapters, in report order; metadata and unreviewed fields are not chapters.
@@ -183,8 +184,12 @@ def country_statuses(memory: dict) -> dict:
       rows; the source is a database name, or "Papers" for approved passages. Each database keeps its own word (native -> NATIVE, introduced ->
       INTRODUCED, an introduction record -> INTRODUCED, anything else ->
       UNCERTAIN); GIAS adds no status of its own (EASIN "present" stays UNCERTAIN).
-    - `statuses`: CONFLICT only when one source says native and another
-      introduced; otherwise the highest status.
+    - `statements`: {iso2: [{source, source_id, status, place, fact_ids}]}, one
+      per row: what each source says, with the facts behind it (the map's panel).
+    - `conflicts`: the country-status records (`conflicts.country_status_records`,
+      #25), one per country with two or more sources.
+    - `statuses`: CONFLICT when that record's verdict is conflict (one source
+      says native and another introduced); otherwise the highest status.
     - `literature`: {iso2: papers} from approved paper passages, also drawn as
       an outline, so "papers report more countries" stays visible.
     - `unmapped`: places with no country (seas, rivers across borders).
@@ -195,6 +200,7 @@ def country_statuses(memory: dict) -> dict:
     """
     who_of = row_source(memory)
     per_country: Dict[str, Dict[str, str]] = defaultdict(dict)
+    statements: Dict[str, List[dict]] = defaultdict(list)
     literature: Dict[str, set] = defaultdict(set)
     unmapped = []
     for o in memory["observations"]:
@@ -211,13 +217,17 @@ def country_statuses(memory: dict) -> dict:
         if who == "Papers" and country:
             literature[country].add(o["source_id"])
         if country:
+            statements[country].append({"source": who, "source_id": o["source_id"], "status": status,
+                                        "place": slots.get("place") or slots.get("to_place"),
+                                        "fact_ids": list(o["fact_ids"])})
             current = per_country[country].get(who)
             if current is None or STATUS_PRIORITY[status] > STATUS_PRIORITY[current]:
                 per_country[country][who] = status
         elif o["kind"] == "occurrence" and (slots.get("water_system") or slots.get("place")):
             unmapped.append({"locality": slots.get("water_system") or slots["place"], "status": status, "source": who})
-    statuses = {iso2: ("CONFLICT" if {"NATIVE", "INTRODUCED"} <= set(per.values())
-                       else max(per.values(), key=STATUS_PRIORITY.get))
+    conflicts = country_status_records(per_country, statements)
+    conflicted = {r["place"] for r in conflicts if r["verdict"] == "conflict"}
+    statuses = {iso2: "CONFLICT" if iso2 in conflicted else max(per.values(), key=STATUS_PRIORITY.get)
                 for iso2, per in per_country.items()}
     # The accepted name's file is read first (database._ordered_files): its taxon
     # holds the records filed under every synonym, so the first summary is the one.
@@ -225,7 +235,8 @@ def country_statuses(memory: dict) -> dict:
                          if e["field"] == "occurrence_summary" and e["status"] == "kept"), {})
     seen = set()
     unmapped = [u for u in unmapped if (key := (u["locality"], u["source"])) not in seen and not seen.add(key)]
-    return {"per_country": dict(per_country), "statuses": statuses,
+    return {"per_country": dict(per_country), "statements": dict(statements), "conflicts": conflicts,
+            "statuses": statuses,
             "literature": {k: sorted(v) for k, v in literature.items()},
             "unmapped": sorted(unmapped, key=lambda u: u["locality"]), "gbif_records": gbif_records,
             "is_part_native": any(e["field"] == "is_part_native" and e.get("value") is True
