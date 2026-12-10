@@ -269,7 +269,8 @@ def _chapter_links(memory: Optional[dict], cites: Dict[str, Dict[str, Any]]) -> 
     """topic -> {topic_href, topic_count, sources_line} (#202): the chapter's page in
     the evidence package (START_HERE when it has none), how many knowledge-base
     facts and sources it rests on, and one chip per source (◆ database, ¶ paper)
-    opening that source in the package, with its fact count in this chapter.
+    with its fact count in this chapter: `href` its file in the package (which the
+    interactive file opens beside the report), `ref` its reference entry (the PDF).
     A database searched under several names is one chip, opening the name that
     gave the most facts here."""
     empty = {"topic_href": "START_HERE.html", "topic_count": None, "sources_line": []}
@@ -294,7 +295,8 @@ def _chapter_links(memory: Optional[dict], cites: Dict[str, Dict[str, Any]]) -> 
         for label, sids in sorted(by_label.items(), key=lambda kv: -sum(counts[s] for s in kv[1])):
             c = cites.get(label)
             chips.append({"label": c["short"] if c else label, "paper": kinds.get(sids[0]) == "literature",
-                          "href": files.get(sids[0], ""), "n": sum(counts[s] for s in sids)})
+                          "href": files.get(sids[0], ""), "ref": c["anchor"] if c else "",
+                          "n": sum(counts[s] for s in sids)})
         return {"topic_href": f"{pages[topic]}.html" if topic in pages else empty["topic_href"],
                 "topic_count": {"facts": sum(counts.values()), "sources": len(counts)}, "sources_line": chips}
 
@@ -365,7 +367,9 @@ def _cite(refs: List[Dict[str, Any]], cites: Dict[str, Dict[str, Any]], style: s
         if not c or c["n"] in seen:
             continue
         seen.add(c["n"])
-        parts.append({"n": c["n"], "text": str(c["n"]) if numbered else c["author_date"], "href": r["href"]})
+        # href: the fact (the interactive file); ref: its reference entry (the PDF, #202)
+        parts.append({"n": c["n"], "text": str(c["n"]) if numbered else c["author_date"], "href": r["href"],
+                      "ref": c["anchor"]})
     if not parts:
         return None
     if numbered:
