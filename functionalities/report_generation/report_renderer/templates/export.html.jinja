@@ -1,0 +1,27 @@
+{# SPDX-License-Identifier: Apache-2.0 #}
+{# Copyright 2026 The GIAS Authors #}
+
+{#- The interactive file (#209): report.html.jinja itself, for the screen, with a
+    top bar and the panel that a citation, a chapter's facts or a source opens.
+    Everything the file needs is inside it: styles and fonts (inline_css), the
+    facts it shows (data_json, read by export.js), the PDF (pdf_b64). -#}
+{% extends "report.html.jinja" %}
+
+{% block shell_top %}
+<header class="x-bar">
+  <a class="x-species" href="#top">{{ report.species.name }}</a>
+  <span class="x-what">Interactive report</span>
+  <button class="x-btn" type="button" data-download-pdf>Download PDF</button>
+</header>
+<div id="top"></div>
+{% endblock %}
+
+{% block shell_end %}
+<aside class="x-panel" aria-label="Evidence" hidden>
+  <button class="x-close" type="button" aria-label="Close">&times;</button>
+  <div class="x-panel__body" tabindex="-1"></div>
+</aside>
+<script type="application/json" id="x-data">{{ data_json }}</script>
+<script type="application/octet-stream" id="x-pdf" data-filename="{{ pdf_filename }}">{{ pdf_b64 }}</script>
+<script>{{ script }}</script>
+{% endblock %}

@@ -97,6 +97,7 @@ def build_report_context(
     figures = _figures(memory, assets_dir)
     chapter_links = _chapter_links(memory, cites)
     _link_database_replies(references, memory)
+    export = _export_data(memory)
 
     # --- sections (Layer-1 order) ----------------------------------------
     sections = []
@@ -194,6 +195,8 @@ def build_report_context(
         "source_citations": cites,
         "evidence_overview": _evidence_overview(memory, builder),
         "figures": figures,
+        # the interactive file only (#209): where package links open in it, and what it shows
+        "export": export,
     }
 
 
@@ -211,6 +214,16 @@ def _load_memory(universal_id: str) -> Optional[dict]:
     except Exception as e:
         logger.warning("Fact memory unavailable for %s: %s", universal_id, e)
         return None
+
+
+def _export_data(memory: Optional[dict]) -> Dict[str, Any]:
+    """What the interactive HTML file needs beyond the template's data (#209): where
+    each package link opens inside the file, and each fact, source and topic it shows.
+    Without a fact memory the report has no fact links, so only START_HERE remains."""
+    if memory is None:
+        return {"routes": {"START_HERE.html": "#facts"}, "index": {"facts": {}, "sources": {}, "topics": {}}}
+    from core.fact_memory.evidence_package import export_index, package_routes
+    return {"routes": package_routes(memory), "index": export_index(memory)}
 
 
 # Insights charts (#142) per chapter (#199); the source overview sits on its own.
