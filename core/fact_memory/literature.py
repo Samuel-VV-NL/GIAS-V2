@@ -32,6 +32,10 @@ _KEPT = re.compile(r"^(?P<topic>.+?)_(?P<ts>\d{8}_\d{6}(?:_\d+)?)_extraction\.js
 _REMOVED = re.compile(r"^removed_fields_(?P<topic>.+?)_(?P<ts>\d{8}_\d{6})\.json$")
 # "figures_<YYYYMMDD>_<HHMMSS>_reading.json": figure readings and the values the user approved (#150)
 _FIGURES = re.compile(r"^figures_\d{8}_\d{6}_reading\.json$")
+# A paper held twice (found and uploaded, same DOI) is one source: a fact read again
+# from the second copy gets the first copy's id. It is skipped and listed in the
+# build log with this reason (Sam, #214), so the memory never holds one id twice.
+REPEAT_REASON = "same passage already read from another copy of this paper"
 
 
 def _latest_per_topic(folder: Path, pattern: "re.Pattern") -> Dict[str, Path]:
@@ -95,13 +99,15 @@ def _source_record(meta: dict, local_id: str, pdf_dir: Path) -> dict:
 
 
 def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]], pdf_dir: Path,
-                        markdown_by_id: Dict[str, str]) -> Tuple[list, list]:
+                        markdown_by_id: Dict[str, str]) -> Tuple[list, list, list]:
     """`approvals`: {source id: {topic: fields the user unticked}} for the papers
     the user merged (`store.paper_approvals`); a kept passage of a merged paper
-    that was not unticked is in the knowledge base."""
-    evidence, sources, ids = [], {}, set()
+    that was not unticked is in the knowledge base.
+    Returns (evidence, sources, repeats): repeats are the facts skipped as read
+    again from another copy of a paper (`REPEAT_REASON`)."""
+    evidence, sources, ids, repeats = [], {}, set(), []
     if not extracted_dir.is_dir():
-        return evidence, []
+        return evidence, [], repeats
     sources_meta = {}
     if (extracted_dir / "sources_metadata.json").is_file():
         sources_meta = _read(extracted_dir / "sources_metadata.json")
@@ -126,6 +132,15 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
         marks = load_tags(folder)  # the passage tagger's raw marks (#55), checked in passage_observations
         conditions = load_marks(folder)  # the tolerance marker's raw marks (#143), checked there too
 
+        def repeated(fid: str, topic: str, field: Optional[str], status: str) -> bool:
+            """True, and logged, when another copy of this paper already gave this fact id."""
+            if fid in ids:
+                repeats.append({"fact_id": fid, "copy": local_id, "topic": topic, "field": field,
+                                "status": status, "reason": REPEAT_REASON})
+                return True
+            ids.add(fid)
+            return False
+
         def add(topic: str, field: str, item: dict, status: str, reason: Optional[str]):
             quote = passage_text(item)
             page = item.get("pdf_page_index")
@@ -137,7 +152,8 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
             fid = fact_id("literature", src["source_id"], f"{topic}|{locator}")
             if fid in ids:  # one passage under two field names (or kept and removed)
                 fid = fact_id("literature", src["source_id"], f"{topic}|{locator}|{status}|{field}")
-            ids.add(fid)
+            if repeated(fid, topic, field, status):
+                return
             evidence.append({
                 "fact_id": fid,
                 "source_id": src["source_id"], "source_type": "literature", "db": None,
@@ -178,8 +194,11 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
         # passage marks. Only values the user approved next to the image get here.
         for fig in _approved_figure_values(folder):
             locator = f"page {fig.get('page')}, figure {fig.get('figure_id')}, value {fig.get('id')}"
+            fid = fact_id("literature", src["source_id"], f"{fig['topic']}|{locator}")
+            if repeated(fid, fig["topic"], fig.get("refers_to"), "kept"):
+                continue
             evidence.append({
-                "fact_id": fact_id("literature", src["source_id"], f"{fig['topic']}|{locator}"),
+                "fact_id": fid,
                 "source_id": src["source_id"], "source_type": "literature", "db": None,
                 "found_by_names": [], "also_in_sources": [], "locator": locator,
                 "field": fig.get("refers_to"), "field_kind": "content",
@@ -194,7 +213,7 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
                 "in_knowledge_base": local_id in approvals,
                 "ai_marks": None,
             })
-    return evidence, list(sources.values())
+    return evidence, list(sources.values()), repeats
 
 
 # ── Typed rows from paper passages (#54, #55) ───────────────────────────────

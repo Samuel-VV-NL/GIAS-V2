@@ -1291,7 +1291,7 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
     to its chapter in report.pdf (#202)."""
     workspace = Path(workspace)
     memory = load_memory(workspace, universal_id)
-    markdown = paper_markdown(workspace)
+    markdown = paper_markdown(workspace, universal_id)
     links = source_files(memory)  # source_id -> its file, relative to the package folder
     raw_bodies: Dict[str, tuple] = {}
     pages = paper_pages(memory)

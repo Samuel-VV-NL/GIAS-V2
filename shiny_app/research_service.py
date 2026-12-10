@@ -293,7 +293,7 @@ def paper_text(workspace: Path, universal_id: str, paper_id: str) -> dict | None
     from core.fact_memory.evidence_package import highlight_html, page_dividers, topic_tints
     from core.fact_memory.store import paper_markdown
 
-    markdown = paper_markdown(workspace).get(paper_id)
+    markdown = paper_markdown(workspace, universal_id).get(paper_id)
     if not markdown:
         return None
     memory = load_memory(workspace, universal_id)

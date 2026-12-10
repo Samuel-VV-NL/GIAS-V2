@@ -32,7 +32,7 @@ from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 22
+BUILD_VERSION = 23
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -90,18 +90,39 @@ def _read_jsonl(path: Path) -> List[dict]:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def paper_markdown(workspace: Path) -> dict:
-    """Prepared paper markdown by source id, from the workspace snapshot.
+def _search_sources(workspace: Path, universal_id: str) -> dict:
+    """The papers (`all_sources`) of one search's research state.
+
+    The workspace snapshot holds the current search's research; a search the
+    user moved away from keeps its research in research_archive/<universal_id>.json
+    (written by research_service.archive_research_for_new_search). Reading only
+    the snapshot gave a past search's rebuild no paper texts and no approvals.
+    A snapshot state without a universal_id predates that tag (or was just
+    cleared for a new search): it is read as before when there is no archive.
+    """
+    state = {}
+    if (workspace / STATE_FILENAME).is_file():
+        with open(workspace / STATE_FILENAME, encoding="utf-8") as f:
+            state = json.load(f).get("research_state") or {}
+    owner = state.get("universal_id")
+    if owner != universal_id:
+        archive = workspace / "research_archive" / f"{universal_id}.json"
+        if archive.is_file():
+            with open(archive, encoding="utf-8") as f:
+                state = json.load(f)
+        elif owner:
+            state = {}  # another search's research; this search never had any
+    return state.get("all_sources") or {}
+
+
+def paper_markdown(workspace: Path, universal_id: str) -> dict:
+    """Prepared paper markdown by source id, from the search's research state.
 
     The text the extraction read (after OCR, translation and noise stripping),
     so offsets into it point at what was actually quoted. Read from
     documents/<id>.md, or inline in snapshots saved before #125.
     """
-    path = workspace / STATE_FILENAME
-    if not path.is_file():
-        return {}
-    with open(path, encoding="utf-8") as f:
-        sources = ((json.load(f).get("research_state") or {}).get("all_sources") or {})
+    sources = _search_sources(workspace, universal_id)
     out = {}
     for key, source in sources.items():
         # The text is in documents/<id>.md since #125; older snapshots hold it inline.
@@ -111,18 +132,14 @@ def paper_markdown(workspace: Path) -> dict:
     return out
 
 
-def paper_approvals(workspace: Path) -> Dict[str, Dict[str, set]]:
+def paper_approvals(workspace: Path, universal_id: str) -> Dict[str, Dict[str, set]]:
     """{source id: {topic: unticked fields}} for each paper the user merged (#148).
 
-    Read from the research state in the workspace snapshot, which both apps
-    write; the fact memory no longer infers approval from the categorized files.
+    Read from the search's research state (`_search_sources`); the fact memory
+    no longer infers approval from the categorized files.
     Older snapshots saved an unticked set as the string "set()": empty.
     """
-    path = workspace / STATE_FILENAME
-    if not path.is_file():
-        return {}
-    with open(path, encoding="utf-8") as f:
-        sources = ((json.load(f).get("research_state") or {}).get("all_sources") or {})
+    sources = _search_sources(workspace, universal_id)
     return {s.get("id", key): {topic: set(v) for topic, v in (s.get("rejected_facts") or {}).items()
                                if isinstance(v, list)}
             for key, s in sources.items() if isinstance(s, dict) and s.get("merged")}
@@ -151,7 +168,8 @@ def build_memory(workspace: Path, universal_id: str) -> dict:
     """Rebuild both layers from the inputs on disk and write them. Returns the build log."""
     workspace = Path(workspace)
     with _lock(workspace, universal_id):
-        return _build(workspace, universal_id, paper_markdown(workspace), paper_approvals(workspace))
+        return _build(workspace, universal_id, paper_markdown(workspace, universal_id),
+                      paper_approvals(workspace, universal_id))
 
 
 def _build(workspace: Path, universal_id: str, markdown: dict, approvals: dict) -> dict:
@@ -166,7 +184,7 @@ def _build(workspace: Path, universal_id: str, markdown: dict, approvals: dict) 
     db_evidence, db_sources = (database_evidence(raw_dir, resolution.get("corrected_name"))
                                if raw_dir.is_dir() else ([], []))
     n_ai_fallback = apply_topic_judgements(db_evidence, topic_judge.load_judgements(workspace, universal_id))
-    lit_evidence, lit_sources = literature_evidence(
+    lit_evidence, lit_sources, repeats = literature_evidence(
         workspace / "extracted_data" / universal_id,
         approvals,
         workspace / "research_pdfs",
@@ -189,6 +207,8 @@ def _build(workspace: Path, universal_id: str, markdown: dict, approvals: dict) 
         "built_at": datetime.now().isoformat(timespec="seconds"),
         "n_evidence": len(evidence),
         "duplicate_fact_ids": sorted(k for k, n in counted.items() if n > 1),
+        # Facts read again from another copy of the same paper: skipped, each with its reason (#214).
+        "repeated_passages": repeats,
         "by_status": dict(Counter(e["status"] for e in evidence)),
         "by_field_kind": dict(Counter(e["field_kind"] for e in evidence)),
         "drop_reasons": dict(Counter(e["drop_reason"] for e in evidence if e["drop_reason"])),
@@ -223,7 +243,7 @@ def load_memory(workspace: Path, universal_id: str, rebuild: bool = False) -> di
         if (out / "build_log.json").is_file():
             with open(out / "build_log.json", encoding="utf-8") as f:
                 log = json.load(f)
-        markdown, approvals = paper_markdown(workspace), paper_approvals(workspace)
+        markdown, approvals = paper_markdown(workspace, universal_id), paper_approvals(workspace, universal_id)
         if rebuild or not log or log.get("fingerprint") != _fingerprint(workspace, universal_id, markdown, approvals):
             log = _build(workspace, universal_id, markdown, approvals)
         with open(out / "sources.json", encoding="utf-8") as f:
