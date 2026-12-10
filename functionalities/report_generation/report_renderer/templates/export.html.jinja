@@ -9,11 +9,48 @@
 
 {% block shell_top %}
 <header class="x-bar">
-  <a class="x-species" href="#top">{{ report.species.name }}</a>
-  <span class="x-what">Interactive report</span>
+  <a class="x-species" href="#overview">{{ report.species.name }}</a>
+  <nav class="x-views" aria-label="Views">
+    <a href="#overview" data-view="overview">Overview</a>
+    <a href="#report" data-view="report">Report</a>
+  </nav>
   {#- the PDF is a copy of this report for print and email: the same template, saved from inside the file -#}
   <button class="x-btn" type="button" data-download-pdf title="Save this report as a PDF, for printing or sending on">Export to PDF</button>
 </header>
+
+{#- The overview (#211): what this is, how to use it, where the facts come from,
+    what to take away. The file opens here; every part leads into the report. -#}
+<section class="x-overview" id="overview" aria-label="Overview">
+  <h1 class="x-ov__name">{{ report.species.name }}</h1>
+  {% if report.species.common_name %}<p class="x-ov__common">{{ report.species.common_name }}</p>{% endif %}
+  {% if report.cover.verdict %}<ul class="x-ov__status">{% for v in report.cover.verdict %}<li><span>{{ v.label }}</span> <b class="{{ v.tone_class }}">{{ v.value }}</b></li>{% endfor %}</ul>{% endif %}
+  <p class="x-ov__built">This file holds the report GIAS built on {{ report.generated }} from {{ report.source_count }} source{{ 's' if report.source_count != 1 }}, and the facts behind it, each linked to where it was found.</p>
+
+  <h2>How this file works</h2>
+  <ol class="x-steps">
+    <li><h3>Read the report</h3><p>{{ report.sections|length }} chapter{{ 's' if report.sections|length != 1 }}, each opening with a summary written from its facts only.</p>
+      <p><a class="x-btn x-btn--quiet" href="#report">Open the report</a></p></li>
+    <li><h3>Click a citation</h3><p>Every number in brackets is a link{% if report.glance and report.glance[0].cite %}, like the ones in this sentence from the report{% endif %}.</p>
+      {#- the report's first summary sentence and its real citation (the parent's cite macro is not visible in a block) -#}
+      {% if report.glance and report.glance[0].cite %}{% set g = report.glance[0] %}{% set c = g.cite %}<p class="x-demo">{{ g.text|emphasis }} {{ c.open }}{% for p in c.parts %}{% if not loop.first %}{{ c.sep }}{% endif %}<a class="cite" href="{{ p.href|package_link }}">{{ p.text }}</a>{% endfor %}{{ c.close }}{{ g.end }}</p>{% endif %}</li>
+    <li><h3>See where it came from</h3><p>The paper opens beside the report at the passage GIAS read, highlighted; a database opens at the record it gave.</p></li>
+  </ol>
+
+  {% if report.export.graph %}
+  <h2>Where the facts come from</h2>
+  <p class="x-lede">Papers and databases on the outside feed the topics they hold facts for; the topics make up the report in the middle. Point at a dot to follow its facts; click it to open them.</p>
+  <div class="x-graph">{{ report.export.graph|safe }}</div>
+  {% endif %}
+
+  <h2>Take it with you</h2>
+  <ul class="x-downloads">
+    <li><b>The report as a PDF</b><span>For printing or sending on. Its citations lead to its reference list; the evidence itself stays in this file.</span>
+      <button class="x-btn x-btn--quiet" type="button" data-download-pdf>Export to PDF</button></li>
+    <li><b>Every fact as a spreadsheet</b><span>One row per fact: its value, topic, source, status, page and where in the source it sits.</span>
+      <button class="x-btn x-btn--quiet" type="button" data-download-csv>Download CSV</button></li>
+  </ul>
+</section>
+<div id="report"></div>
 <div id="top"></div>
 {% endblock %}
 

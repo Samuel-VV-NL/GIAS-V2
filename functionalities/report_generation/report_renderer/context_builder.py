@@ -162,6 +162,9 @@ def build_report_context(
             "clouds": [external_ids], "tables": [], "notes": [],
         })
 
+    # The interactive file's overview shows the provenance graph of the chapters the report holds (#211).
+    export["graph"] = _export_graph(memory, [sec["topic"] for sec in sections])
+
     # At a glance (#201): each chapter's first summary sentence, with its citation.
     glance = [{"title": sec["title"], "anchor": f"sec-{i}", **sec["summary"][0]}
               for i, sec in enumerate(sections, start=1) if sec["summary"]]
@@ -232,6 +235,18 @@ def _export_data(memory: Optional[dict], universal_id: str, full_text: bool) -> 
     from core.utils.session_context import get_session_cache_base
     markdown = paper_markdown(get_session_cache_base(create=False), universal_id)
     return {"routes": package_routes(memory), "index": export_index(memory, markdown, full_text)}
+
+
+def _export_graph(memory: Optional[dict], report_topics: List[str]) -> str:
+    """The provenance graph for the interactive file's overview (#211): the same
+    figure as the app's Insights and the package (provenance_graph_html), with
+    each source and topic dot pointing at where it opens inside the file."""
+    if memory is None:
+        return ""
+    from core.fact_memory.evidence_package import provenance_graph_html, topic_pages
+    sources = {s["source_id"]: f"#source/{s['source_id']}" for s in memory["sources"]}
+    topics = {t: f"#topic/{t}" for t in topic_pages(memory)}
+    return provenance_graph_html(memory, links=sources, report_topics=report_topics, topic_links=topics)
 
 
 # Insights charts (#142) per chapter (#199); the source overview sits on its own.
