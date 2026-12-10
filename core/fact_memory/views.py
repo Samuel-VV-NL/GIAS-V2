@@ -73,7 +73,8 @@ def facts_by_field(memory: dict, topic: str, tagged: bool = False, also_fields: 
         entry = {"value": [e["value"]] if item else e["value"], "source": labels.get(e["source_id"], e["source_id"]),
                  "fact_ids": [e["fact_id"]], "source_type": e["source_type"], "topic": e["topic"],
                  "is_research_data": e["source_type"] == "literature",
-                 "restored_reason": e.get("restored_reason")}
+                 "restored_reason": e.get("restored_reason"),
+                 "user_tag": topic in (e.get("user_tags") or []) if tagged else False}
         if key:
             lists[key] = entry
         out[e["field"]].append(entry)
@@ -311,6 +312,22 @@ def introductions(memory: dict) -> List[dict]:
                          "source": who if who == "Papers" else labels.get(o["source_id"], o["source_id"]),
                          "fact_ids": o["fact_ids"]})
     return sorted(rows, key=lambda r: (r["year"], r["country"] or ""))
+
+
+def interactions(memory: dict) -> List[dict]:
+    """Other organisms named in approved paper passages, each with its role to the
+    species (#195): one row per organism and role per passage, by organism."""
+    labels, who_of = source_labels(memory), row_source(memory)
+    by_fact = {e["fact_id"]: e for e in memory["evidence"]}
+    rows = []
+    for o in memory["observations"]:
+        if o["kind"] != "interaction" or not who_of(o):
+            continue
+        e = by_fact.get(o.get("derived_from"), {})
+        rows.append({"organism": o["slots"]["organism"], "role": o["slots"]["role"],
+                     "source": labels.get(o["source_id"], o["source_id"]), "page": e.get("page"),
+                     "topic": e.get("topic"), "quote": e.get("quote"), "fact_ids": o["fact_ids"]})
+    return sorted(rows, key=lambda r: (r["organism"].lower(), r["role"], r["source"]))
 
 
 def impacts(memory: dict) -> List[dict]:

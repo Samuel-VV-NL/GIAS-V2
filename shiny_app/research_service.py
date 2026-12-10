@@ -321,6 +321,11 @@ def paper_text(workspace: Path, universal_id: str, paper_id: str) -> dict | None
                           "kept": bool(e.get("restored_reason"))}
                          for e in sorted(passages, key=lambda e: (list(tints).index(e["topic"]), _page_number(e)))
                          if e["status"] == "removed" or e.get("restored_reason")],
+        # A topic the tagger says fits the passage better (#196), unless the user dismissed it.
+        "suggestions": [{"fact_id": e["fact_id"], "topic": e["topic"], "field": e["field"], "value": e.get("value"),
+                         "page": e.get("page"), "suggested": e["suggested_topic"], "added": e.get("topic_choice") == "added"}
+                        for e in sorted(passages, key=lambda e: (list(tints).index(e["topic"]), _page_number(e)))
+                        if e.get("suggested_topic") and e.get("topic_choice") != "dismissed"],
         "keys": keys,
         "placed": len(placed),
         "unplaced": [{"field": e["field"], "topic": e["topic"], "text": e.get("quote") or e.get("value")}
@@ -588,6 +593,24 @@ def set_fact_restored(state: dict, key: str, topic: str, field: str, restored: b
     source = existing_source(state, key)
     if source is not None and not source.get("merged"):
         _set_fact_flag(source, "restored_facts", topic, field, restored)
+
+
+def set_topic_choice(state: dict, key: str, topic: str, field: str, suggested: str, choice: str | None) -> None:
+    """The user's answer to a "may also fit" topic (#196): "added" makes it a tag,
+    "dismissed" hides it, None takes the answer back. A tag never changes counting."""
+    source = existing_source(state, key)
+    if source is None or choice not in ("added", "dismissed", None) or not all(
+            isinstance(v, str) and v for v in (topic, field, suggested)):
+        return
+    if not isinstance(source.get("topic_choices"), dict):
+        source["topic_choices"] = {}
+    answers = source["topic_choices"].setdefault(f"{topic}|{field}", {})
+    if choice:
+        answers[suggested] = choice
+    else:
+        answers.pop(suggested, None)
+    if not answers:
+        source["topic_choices"].pop(f"{topic}|{field}")
 
 
 def merge_source_job(store, workspace_state, key: str, universal_id: str, update) -> dict:

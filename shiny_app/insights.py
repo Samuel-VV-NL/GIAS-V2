@@ -48,6 +48,7 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "synonyms": views.synonym_grid(memory),
         "countries": views.evidence_map(memory),
         "introductions": views.introductions(memory),
+        "interactions": views.interactions(memory),
         "impacts": views.impacts(memory),
         "pathways": views.pathways(memory),
         "provenance": views.provenance(memory),
@@ -197,6 +198,25 @@ def introductions_ui(rows: list):
                     _country_name(r["country"]) if r["country"] else "", r["place"], r["source"]) for r in rows])
 
 
+def interactions_ui(rows: list):
+    """Other organisms the papers name with the species, and how (#195)."""
+    if not rows:
+        return ui.p("No interactions with other organisms in the merged papers yet. They come from passages that "
+                    "name another organism and its role (prey, predator, competitor, parasite, pathogen, host, …).",
+                    class_="gias-muted")
+    return _table(("Organism", "How", "Paper", "Filed under"),
+                  [(ui.tags.td(r["organism"], title=r["quote"] or ""), _ROLE_TEXT.get(r["role"], r["role"]),
+                    r["source"] + (f", p. {r['page']}" if r["page"] else ""), topic_label(r["topic"]) if r["topic"] else "")
+                   for r in rows])
+
+
+# What the other organism is to the species, in a table cell (roles: passage_tagger.ORGANISM_ROLES).
+_ROLE_TEXT = {"prey": "eaten by the species", "predator": "eats the species", "competitor": "competes with it",
+              "parasite": "parasite of the species", "pathogen": "pathogen: infects it, or the species carries it",
+              "host": "host: the species or what it carries lives on it", "hybridises": "hybridises with it",
+              "mutualist": "both benefit", "other": "other interaction"}
+
+
 def impacts_ui(rows: list):
     if not rows:
         return ui.p("No impact-by-sector records (EASIN).", class_="gias-muted")
@@ -274,6 +294,12 @@ def insights_ui(data: dict):
                 class_="mt-3"),
         ui.card(ui.card_header("Introductions"), figure_ui(fig["introductions"], introductions_ui(data["introductions"])),
                 class_="mt-3"),
+        ui.card(ui.card_header(shell.with_help(
+                    "Interactions with other organisms",
+                    "Every other organism a merged paper names with this species, and its role: marked in the passage "
+                    "by AI, checked by code (the name is in the passage, the role is from a fixed list, and it is not "
+                    "this species). Point at an organism to read its passage.")),
+                interactions_ui(data["interactions"]), class_="mt-3"),
         ui.layout_columns(
             ui.card(ui.card_header("Pathways"), figure_ui(fig["pathways"], pathways_ui(data["pathways"]))),
             ui.card(ui.card_header("Impact by sector (EASIN)"), figure_ui(fig["impacts"], impacts_ui(data["impacts"]))),

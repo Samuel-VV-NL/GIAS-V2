@@ -5,15 +5,17 @@
 
 Code alone is blind outside its lists (it missed "Kingston", "the lake",
 "fish ponds" in the 2026-12-07 tagging test), so an AI marks the pieces:
-places, water bodies, years with their role, measurements and pathways. It
-copies each piece from the quote; it never writes a value. The marks are saved
+places, water bodies, years with their role, measurements, pathways and other
+organisms with their role (#195). It copies each piece from the quote; it never
+writes a value. The same call names a topic that fits a quote better than its
+own, if any (#196): the user decides whether it becomes a tag. The marks are saved
 raw, next to the paper's extraction files (`passage_tags.json`), keyed by a
 hash of the quote. The fact memory build checks every mark by code (in the
 quote? in the gazetteer? a real year, not a citation? a known unit?), so a
 better check never needs a new AI call.
 
-Runs after a paper's topics are extracted; only passages not tagged yet are
-sent, batched. A failed call leaves those passages untagged: the fact memory
+Runs after a paper's topics are extracted; only passages not tagged under the
+current prompt yet are sent, batched. A failed call leaves those passages untagged: the fact memory
 then falls back to code alone, as before.
 """
 
@@ -28,7 +30,19 @@ from haystack.dataclasses import ChatMessage
 from core.utils.json_io import write_json_atomic
 
 TAGS_FILE = "passage_tags.json"
-TAG_TYPES = ("place", "water_body", "year", "measurement", "pathway")
+TAG_TYPES = ("place", "water_body", "year", "measurement", "pathway", "organism")
+# An organism's role, seen from the species (#195): what the other organism is to it.
+ORGANISM_ROLES = {
+    "prey": "{species} eats it",
+    "predator": "it eats {species}",
+    "competitor": "it competes with {species}",
+    "parasite": "it lives on or in {species}",
+    "pathogen": "it causes disease in {species}, or {species} carries it",
+    "host": "{species}, or a parasite or pathogen it carries, lives on, in or infects it",
+    "hybridises": "it hybridises with {species}",
+    "mutualist": "it and {species} both benefit",
+    "other": "another named interaction",
+}
 YEAR_ROLES = ("introduction", "first_record", "survey_or_sampling", "publication_citation", "other")
 # CBD pathway categories (CBD 2014), spelled as AquaNIS and EASIN send them, so
 # paper and database pathways group together.
@@ -44,6 +58,11 @@ For each numbered quote, mark every piece that is one of these:
 - year: a year. detail: its role, one of {roles}.
 - measurement: a number with a unit (size, temperature, salinity, density, percentage, duration, ...). detail: what is measured, in a few words.
 - pathway: how the species is moved or introduced (aquaculture escape, aquarium release, ballast water, bait, stocking, canal ...). detail: one of {pathways}.
+- organism: another named organism the quote says interacts with {species} (a species, genus or named group; never {species} itself). detail: its role, one of:
+{organism_roles}
+
+Each quote is filed under a topic. If a different topic from this list clearly fits the quote better, add one entry {{"q": n, "tag": "topic", "detail": "<topic key>"}}; otherwise none:
+{topics}
 
 Rules:
 - "text" must be copied EXACTLY from the quote, character for character. Never rephrase.
@@ -79,45 +98,72 @@ def parse_reply(reply: str) -> list:
     return answers if isinstance(answers, list) else []
 
 
-def tag_quotes(generator, species: str, quotes: List[str]) -> Dict[str, dict]:
-    """One call for the given quotes -> {quote_key: {"tags": [...]}}.
+def _prompt(species: str, quotes: Dict[str, List[str]]) -> str:
+    from core.registries.topic_registry import StandardTopicRegistry
+    listing = "\n".join(f"{i}. (topic: {', '.join(topics)}) \"\"\"{q}\"\"\""
+                        for i, (q, topics) in enumerate(quotes.items(), 1))
+    topics = "\n".join(f"- {key}: {text}" for key, text in StandardTopicRegistry.get_short_descriptions().items())
+    roles = "\n".join(f"  - {role}: {text.format(species=species)}" for role, text in ORGANISM_ROLES.items())
+    return PROMPT.format(species=species, roles=", ".join(YEAR_ROLES), pathways=", ".join(PATHWAY_CATEGORIES),
+                         organism_roles=roles, topics=topics, quotes=listing)
+
+
+def prompt_key() -> str:
+    """Hash of the prompt, its lists and the agent's model: passages tagged under
+    another key are tagged again (#195, #196), as the tolerance marker does (#143)."""
+    from core.fact_memory.ids import short_hash
+    from core.utils.generator_factory import get_agent_config
+    return short_hash(_prompt("{species}", {}) + get_agent_config("passage_tagger")["model"])
+
+
+def tag_quotes(generator, species: str, quotes: Dict[str, List[str]]) -> Dict[str, dict]:
+    """One call for the given quotes ({quote: topics it is filed under}) ->
+    {quote_key: {"tags": [...], "fits": topic key or None}}.
 
     Only the shape is kept here (tag in the list, text a string); the meaning
     is checked by the fact memory build. A quote the model left out gets an
-    empty list too: "nothing to mark" is a normal answer.
+    empty list too: "nothing to mark" is a normal answer. `fits` is the topic
+    the model says fits the quote better (#196), checked by the build too.
     """
-    listing = "\n".join(f"{i}. \"\"\"{q}\"\"\"" for i, q in enumerate(quotes, 1))
-    prompt = PROMPT.format(species=species, roles=", ".join(YEAR_ROLES),
-                           pathways=", ".join(PATHWAY_CATEGORIES), quotes=listing)
-    reply = generator.run(messages=[ChatMessage.from_user(prompt)])["replies"][0].text
-    out = {quote_key(q): {"tags": []} for q in quotes}
+    reply = generator.run(messages=[ChatMessage.from_user(_prompt(species, quotes))])["replies"][0].text
+    keys = [quote_key(q) for q in quotes]
+    out = {k: {"tags": [], "fits": None} for k in keys}
     for mark in parse_reply(reply):
         if not isinstance(mark, dict):
             continue
-        i, text, tag = mark.get("q"), mark.get("text"), mark.get("tag")
-        if isinstance(i, int) and 1 <= i <= len(quotes) and isinstance(text, str) and tag in TAG_TYPES:
-            detail = mark.get("detail")
-            out[quote_key(quotes[i - 1])]["tags"].append(
+        i, text, tag, detail = mark.get("q"), mark.get("text"), mark.get("tag"), mark.get("detail")
+        if not (isinstance(i, int) and 1 <= i <= len(keys)):
+            continue
+        if tag == "topic" and isinstance(detail, str):
+            out[keys[i - 1]]["fits"] = detail
+        elif isinstance(text, str) and tag in TAG_TYPES:
+            out[keys[i - 1]]["tags"].append(
                 {"text": text, "tag": tag, "detail": detail if isinstance(detail, str) else None})
     return out
 
 
-def kept_quotes(folder: Path) -> List[str]:
-    """Quotes of the kept passages in one paper folder (latest file per topic)."""
+def kept_quote_topics(folder: Path) -> Dict[str, List[str]]:
+    """{quote: topics it is filed under} for the kept passages in one paper folder (latest file per topic)."""
     from core.fact_memory.literature import _KEPT, _latest_per_topic, _read, passage_text
-    quotes = []
+    quotes: Dict[str, List[str]] = {}
     for topic, path in sorted(_latest_per_topic(folder, _KEPT).items()):
         if topic.startswith("context_"):
             continue
         for item in (_read(path).get("extracted_data") or {}).values():
             quote = isinstance(item, dict) and passage_text(item)
-            if quote and quote not in quotes:
-                quotes.append(quote)
+            if quote and topic not in quotes.setdefault(quote, []):
+                quotes[quote].append(topic)
     return quotes
 
 
+def kept_quotes(folder: Path) -> List[str]:
+    """Quotes of the kept passages in one paper folder (latest file per topic)."""
+    return list(kept_quote_topics(folder))
+
+
 def tag_new_passages(species_dir: Path, species: str, generator=None) -> int:
-    """Tag the kept passages of every paper of one species that have no marks yet.
+    """Tag the kept passages of every paper of one species that have no marks under
+    the current prompt key yet.
 
     `species_dir` is `extracted_data/<uid>`. Never raises: the extraction must
     not fail on a tagging problem. Returns how many passages were tagged. Then
@@ -129,16 +175,18 @@ def tag_new_passages(species_dir: Path, species: str, generator=None) -> int:
     n = 0
     for folder in sorted(p for p in species_dir.iterdir() if p.is_dir()):
         try:
-            known = load_tags(folder)
-            todo = [q for q in kept_quotes(folder) if quote_key(q) not in known]
+            known, key = load_tags(folder), prompt_key()
+            todo = [(q, topics) for q, topics in kept_quote_topics(folder).items()
+                    if (known.get(quote_key(q)) or {}).get("prompt") != key]
             if not todo:
                 continue
             if generator is None:
                 from core.utils.generator_factory import create_generator
                 generator = create_generator("passage_tagger")
             for start in range(0, len(todo), BATCH):
-                known.update(tag_quotes(generator, species, todo[start:start + BATCH]))
-                n += len(todo[start:start + BATCH])
+                batch = dict(todo[start:start + BATCH])
+                known.update({k: {**v, "prompt": key} for k, v in tag_quotes(generator, species, batch).items()})
+                n += len(batch)
                 # Saved per batch: a later failed batch keeps the earlier answers.
                 write_json_atomic(folder / TAGS_FILE, {
                     "_about": "Raw AI marks per kept passage (#55), keyed by quote hash; checked by code "

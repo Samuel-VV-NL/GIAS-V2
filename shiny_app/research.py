@@ -676,6 +676,49 @@ def _removed_list(rows: list[dict], tints: dict, key: str | None, merged: bool):
     )
 
 
+def _topic_choice_js(key: str, row: dict, choice: str | None) -> str:
+    target = json.dumps({"key": key, "topic": row["topic"], "field": row["field"], "suggested": row["suggested"],
+                         "choice": choice})
+    # The row shows the answer at once; nothing redraws (like a fact tick).
+    return (f"this.closest('.gias-suggest-row').dataset.choice={json.dumps(choice or '')};"
+            f"Shiny.setInputValue('topic_choice', {target}, {{priority: 'event'}})")
+
+
+def _suggestion_list(rows: list[dict], tints: dict, key: str | None):
+    """Passages the tagger says fit another topic better (#196), with Add tag / Dismiss.
+    A tag puts the fact in that chapter too; it still counts once, under its own topic."""
+    if not rows or not key:
+        return None
+    items = []
+    for r in rows:
+        value = str(r["value"] or "")
+        tag = ui.span(topic_label(r["suggested"]), class_="hl-tag", style=f"--hl:{tints.get(r['suggested'], 'var(--line)')}")
+        items.append(ui.div(
+            ui.div(ui.span(topic_label(r["topic"]), class_="hl-tag", style=f"--hl:{tints.get(r['topic'], 'var(--line)')}"),
+                   " may also fit ", tag),
+            ui.div(ui.strong(r["field"].replace("_", " ").capitalize() + ": "), value[:300] + ("…" if len(value) > 300 else ""),
+                   ui.span(f" p. {r['page']}", class_="gias-muted small") if r["page"] else None, class_="small"),
+            ui.div(
+                ui.tags.button("Add tag", type="button", class_="btn btn-sm btn-outline-primary gias-if-open",
+                               onclick=_topic_choice_js(key, r, "added")),
+                ui.tags.button("Dismiss", type="button", class_="btn btn-sm btn-outline-secondary gias-if-open",
+                               onclick=_topic_choice_js(key, r, "dismissed")),
+                ui.span("Tag added", class_="small gias-if-added"),
+                ui.span("Dismissed", class_="small gias-muted gias-if-dismissed"),
+                ui.tags.button("Undo", type="button", class_="btn btn-sm btn-link gias-if-done",
+                               onclick=_topic_choice_js(key, r, None)),
+                class_="d-flex flex-wrap align-items-center gap-1 mt-1"),
+            class_="gias-suggest-row", data_fact=r["fact_id"], data_choice="added" if r["added"] else "",
+        ))
+    return ui.tags.details(
+        ui.tags.summary(f"May also fit another topic ({len(rows)})", class_="small fw-semibold"),
+        ui.p("Suggested by AI. Add tag shows the fact in that topic too (it still counts once, under its own topic); "
+             "Dismiss hides the suggestion.", class_="gias-muted small mb-1"),
+        *items,
+        class_="gias-removed gias-suggest mb-2",
+    )
+
+
 def paper_text_ui(data: dict | None, translated_from: str | None = None, key: str | None = None,
                   merged: bool = False):
     """The paper as the text the extraction read, every passage highlighted (#102).
@@ -691,6 +734,7 @@ def paper_text_ui(data: dict | None, translated_from: str | None = None, key: st
         ui.tags.summary(shell.icon("document"), f" Paper text · {data['placed']} passage"
                         f"{'s' if data['placed'] != 1 else ''} highlighted", class_="gias-paper-summary"),
         _removed_list(data.get("removed_rows") or [], data["tints"], key, merged),
+        _suggestion_list(data.get("suggestions") or [], data["tints"], key),
         _text_legend(data["tints"]),
         ui.p(f"Translated from {translated_from}: this is the English text the extraction read.",
              class_="gias-muted small") if translated_from else None,

@@ -442,7 +442,8 @@ def _field_lists(topic_data: dict, show_topic: bool = False) -> list:
         out.append(ui.tags.ul(*[ui.tags.li(value_text(e["value"]), ui.span(
             f" — {e['source']}" + (f" · {topic_label(e['topic'])}" if show_topic else "")
             # The verifier removed it, the user kept it anyway (#194).
-            + (f" · kept by you (verifier: {removal_reason_text(e['restored_reason'])})" if e.get("restored_reason") else ""),
+            + (f" · kept by you (verifier: {removal_reason_text(e['restored_reason'])})" if e.get("restored_reason") else "")
+            + (" · tag added by you" if e.get("user_tag") else ""),  # #196
             class_="text-muted"))
             for e in values]))
     return out

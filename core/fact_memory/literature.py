@@ -20,9 +20,10 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from core.fact_memory.ids import fact_id, observation_id, paper_source_id, short_hash
+from core.registries.topic_registry import StandardTopicRegistry
 from core.registries.vocab import lookup, table
 from core.services.gazetteer import clause_bounds, find_places, place_status, water_type, water_words
-from core.services.passage_tagger import PATHWAY_CATEGORIES, YEAR_ROLES, load_tags, quote_key
+from core.services.passage_tagger import ORGANISM_ROLES, PATHWAY_CATEGORIES, YEAR_ROLES, load_tags, quote_key
 from core.services.species_resolver import SCIENTIFIC_NAME
 from core.services.tolerance_assigner import TEXT_SLOTS, load_marks
 
@@ -100,15 +101,20 @@ def _source_record(meta: dict, local_id: str, pdf_dir: Path) -> dict:
 
 def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]], pdf_dir: Path,
                         markdown_by_id: Dict[str, str],
-                        restored: Optional[Dict[str, Dict[str, set]]] = None) -> Tuple[list, list, list]:
+                        restored: Optional[Dict[str, Dict[str, set]]] = None,
+                        topic_choices: Optional[Dict[str, Dict[str, dict]]] = None) -> Tuple[list, list, list]:
     """`approvals`: {source id: {topic: fields the user unticked}} for the papers
-    the user merged (`store.paper_approvals`); a kept passage of a merged paper
+    the user merged (`store.paper_decisions`); a kept passage of a merged paper
     that was not unticked is in the knowledge base.
     `restored`: {source id: {topic: removed fields the user kept anyway}} (#194):
     such a passage is kept, with the verifier's reason in `restored_reason`.
+    `topic_choices`: {source id: {"topic|field": {suggested topic: "added" | "dismissed"}}} (#196):
+    the tagger's `fits` becomes `suggested_topic` when it is a real topic other than
+    the passage's own; an added one is a tag (`user_tags`), counted under its own topic still.
     Returns (evidence, sources, repeats): repeats are the facts skipped as read
     again from another copy of a paper (`REPEAT_REASON`)."""
-    restored = restored or {}
+    restored, topic_choices = restored or {}, topic_choices or {}
+    topic_keys = set(StandardTopicRegistry.get_all_topic_keys())
     evidence, sources, ids, repeats = [], {}, set(), []
     if not extracted_dir.is_dir():
         return evidence, [], repeats
@@ -136,6 +142,8 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
         marks = load_tags(folder)  # the passage tagger's raw marks (#55), checked in passage_observations
         conditions = load_marks(folder)  # the tolerance marker's raw marks (#143), checked there too
 
+        choices = topic_choices.get(local_id, {})
+
         def repeated(fid: str, topic: str, field: Optional[str], status: str) -> bool:
             """True, and logged, when another copy of this paper already gave this fact id."""
             if fid in ids:
@@ -148,6 +156,10 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
         def add(topic: str, field: str, item: dict, status: str, reason: Optional[str],
                 restored_reason: Optional[str] = None):
             quote = passage_text(item)
+            fits = (marks.get(quote_key(quote)) or {}).get("fits") if quote and status == "kept" else None
+            suggested = fits if fits in topic_keys and fits != topic else None
+            choice = (choices.get(f"{topic}|{field}") or {}).get(suggested) if suggested else None
+            user_tags = [suggested] if choice == "added" else []
             page = item.get("pdf_page_index")
             offsets = quote_offsets(markdown, quote)
             # Position, not the LLM-chosen field name: page plus the passage itself.
@@ -164,7 +176,9 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
                 "source_id": src["source_id"], "source_type": "literature", "db": None,
                 "found_by_names": [], "also_in_sources": [], "locator": locator,
                 "field": field, "field_kind": "content",
-                "method": "tool_call_extraction", "topic": topic, "tags": [],
+                "method": "tool_call_extraction", "topic": topic, "tags": list(user_tags),
+                # The tagger's better-fitting topic (#196), what the user chose, and the tag it made.
+                "suggested_topic": suggested, "topic_choice": choice, "user_tags": user_tags,
                 "value": value, "quote": quote, "page": page,
                 "char_start": offsets[0] if offsets else None,
                 "char_end": offsets[1] if offsets else None,
@@ -301,12 +315,18 @@ def _is_named(text: str) -> bool:
                for w in re.findall(r"[A-Za-z][\w'-]*", text))
 
 
-def _check_mark(quote: str, mark: dict, taken: set) -> dict:
+def _check_mark(quote: str, mark: dict, taken: set, epithets: set = frozenset()) -> dict:
     """One AI mark -> {'ok': True, ...parsed} or {'ok': False, 'reason': ...}. Code only."""
     span = _locate(quote, mark["text"], taken)
     if span is None:
         return {"ok": False, "reason": "text not in quote"}
     tag, detail, text = mark["tag"], (mark.get("detail") or "").strip(), quote[span[0]:span[1]]
+    if tag == "organism":  # #195
+        if detail.lower() not in ORGANISM_ROLES:
+            return {"ok": False, "reason": f"role not in list: {detail or 'none'}"}
+        if _is_ours(text, epithets):
+            return {"ok": False, "reason": "the species itself"}
+        return {"ok": True, "span": span, "role": detail.lower()}
     if tag == "year":
         years = [(m.start() + span[0], m.end() + span[0], int(m.group(0))) for m in _YEAR.finditer(text)]
         years = [y for y in years if 1500 <= y[2] <= date.today().year]
@@ -399,7 +419,7 @@ def passage_observations(evidence: List[dict], sources: List[dict] = (), names: 
             return out[-1]
 
         places = [{"place": p, "span": (p["start"], p["end"]), "found_by": ["gazetteer"]} for p in find_places(quote)]
-        years, rows, summary = _sort_marks(quote, raw or [], places)
+        years, rows, summary = _sort_marks(quote, raw or [], places, epithets)
         tolerance, rejected = _tolerance_rows(quote, conditions or [], own_keys.get(rec["source_id"], rec["source_id"]),
                                               epithets)
         for slots in tolerance:
@@ -433,12 +453,12 @@ def _overlap(a: List[int], b: List[int]) -> bool:
     return a[0] < b[1] and b[0] < a[1]
 
 
-def _sort_marks(quote: str, marks: List[dict], places: List[dict]) -> Tuple[list, list, dict]:
+def _sort_marks(quote: str, marks: List[dict], places: List[dict], epithets: set = frozenset()) -> Tuple[list, list, dict]:
     """Check each AI mark and sort it: places join `places` (in place), introduction
     years and the other rows are returned, with the accepted / rejected summary."""
     taken, rejected, years, rows = set(), [], [], []
     for mark in marks:
-        checked = _check_mark(quote, mark, taken)
+        checked = _check_mark(quote, mark, taken, epithets)
         if not checked["ok"]:
             rejected.append({"text": mark["text"], "tag": mark["tag"], "reason": checked["reason"]})
             continue
@@ -465,6 +485,8 @@ def _sort_marks(quote: str, marks: List[dict], places: List[dict]) -> Tuple[list
         elif tag == "pathway":
             rows.append(("pathway", {"category": checked["category"], "term": text, "span": list(span),
                                      "unmapped_terms": [checked["unmapped"]] if checked["unmapped"] else None}))
+        elif tag == "organism":
+            rows.append(("interaction", {"organism": text, "role": checked["role"], "span": list(span)}))
     return years, rows, {"accepted": len(marks) - len(rejected), "rejected": rejected}
 
 
@@ -617,17 +639,20 @@ def _epithets(names: List[str]) -> set:
     return {m["epithet"] for name in names for m in SCIENTIFIC_NAME.finditer(name or "")}
 
 
-def _other_species(copied: str, epithets: set) -> bool:
-    """The species the marker copied for a value is a scientific name, and not the species'.
-
-    Compared by epithet only, a letter off allowed ('P. clarki'): a genus the
-    synonym list lacks never turns the species' own value into another's. A
-    name with no epithet ('crayfish', 'Dreissena') is never another species, nor
-    is anything when the species' names are unknown.
-    """
+def _is_ours(copied: str, epithets: set) -> Optional[bool]:
+    """Whether a scientific name in `copied` is the species' own: compared by epithet
+    only, a letter off allowed ('P. clarki'), so a genus the synonym list lacks never
+    makes the species another. None when `copied` holds no scientific name
+    ('crayfish', 'Dreissena') or the species' names are unknown."""
     found = [m["epithet"] for m in SCIENTIFIC_NAME.finditer(copied)]
-    return bool(found and epithets) and not any(
-        SequenceMatcher(None, e, ours).ratio() >= 0.85 for e in found for ours in epithets)
+    if not (found and epithets):
+        return None
+    return any(SequenceMatcher(None, e, ours).ratio() >= 0.85 for e in found for ours in epithets)
+
+
+def _other_species(copied: str, epithets: set) -> bool:
+    """The species the marker copied for a value is a scientific name, and not the species'."""
+    return _is_ours(copied, epithets) is False
 
 
 def _variable(words: str, unit: Optional[dict]) -> Optional[str]:

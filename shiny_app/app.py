@@ -1223,6 +1223,7 @@ def server(input, output, session):
         source = dict(source)  # a copy: research_view's value must stay untouched
         rejected = source.pop("rejected_facts", None)
         source.pop("restored_facts", None)  # "Keep anyway" (#194): the browser shows it, nothing redraws
+        source.pop("topic_choices", None)  # Add tag / Dismiss (#196): likewise
         figures_approved = source.pop("figure_values_approved", None)
         _set_changed(study_view, research.StudyView(
             key=key, source=source,
@@ -1349,6 +1350,15 @@ def server(input, output, session):
             return
         RESEARCH.mutate(workspace_id(), lambda s: research_service.set_fact_restored(
             s, t.get("key"), t.get("topic"), t.get("field"), bool(t.get("restored"))))
+
+    @reactive.effect
+    @reactive.event(input.topic_choice)
+    def _topic_choice():
+        t = input.topic_choice()
+        if not isinstance(t, dict):
+            return
+        RESEARCH.mutate(workspace_id(), lambda s: research_service.set_topic_choice(
+            s, t.get("key"), t.get("topic"), t.get("field"), t.get("suggested"), t.get("choice")))
 
     @reactive.effect
     @reactive.event(input.figure_toggle)

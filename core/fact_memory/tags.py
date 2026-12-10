@@ -24,6 +24,8 @@ CHAPTER_VIEWS = {
     "habitat_ecology": ("habitat",),
     "impacts": ("impact",),
     "management_biosecurity": ("listing",),
+    # Another organism named with its role in a passage (#195), whatever topic the passage is under.
+    "species_interactions": ("interaction",),
 }
 
 

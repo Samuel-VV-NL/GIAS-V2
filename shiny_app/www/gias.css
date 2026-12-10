@@ -232,6 +232,12 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-removed > summary{ cursor:pointer; }
 .gias-removed-row{ padding:.4rem 0; border-top:1px solid var(--line); overflow-wrap:anywhere; min-width:0; }
 .gias-keep-anyway{ display:inline-flex; align-items:center; gap:.25rem; cursor:pointer; }
+.gias-suggest-row{ padding:.4rem 0; border-top:1px solid var(--line); overflow-wrap:anywhere; min-width:0; }
+/* Add tag / Dismiss answer at once, in the browser (#196) */
+.gias-suggest-row .gias-if-added, .gias-suggest-row .gias-if-dismissed, .gias-suggest-row .gias-if-done{ display:none; }
+.gias-suggest-row[data-choice="added"] .gias-if-added, .gias-suggest-row[data-choice="dismissed"] .gias-if-dismissed,
+.gias-suggest-row[data-choice="added"] .gias-if-done, .gias-suggest-row[data-choice="dismissed"] .gias-if-done{ display:inline-block; }
+.gias-suggest-row[data-choice="added"] .gias-if-open, .gias-suggest-row[data-choice="dismissed"] .gias-if-open{ display:none; }
 /* Figures tab (#150): image beside its values, stacked when the panel is narrow. */
 .gias-figure{ display:flex; flex-wrap:wrap; gap:.75rem; padding:.5rem 0; border-bottom:1px solid var(--line); }
 .gias-figure-img{ flex:1 1 220px; min-width:0; max-width:100%; height:auto; max-height:420px; object-fit:contain; background:#fff; }
