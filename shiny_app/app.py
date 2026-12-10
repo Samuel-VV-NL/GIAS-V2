@@ -224,8 +224,14 @@ def _build_report(species_name: str, universal_id: str, categories: list[str], r
         raise RuntimeError(result.get("error", "Report generation failed"))
     filename = _UNSAFE_NAME_CHARS.sub("_", result["report_filename"]).strip("._") or "report.pdf"
     (_reports_dir() / filename).write_bytes(result["pdf_bytes"])
+    # The interactive file (#209) beside it; the pipeline gives None when it failed.
+    html_name = None
+    if result.get("html_bytes"):
+        html_name = _UNSAFE_NAME_CHARS.sub("_", result["html_filename"]).strip("._") or "report.html"
+        (_reports_dir() / html_name).write_bytes(result["html_bytes"])
     report = {
         "filename": filename,
+        "html": html_name,
         "package": _build_evidence_package(species_name, universal_id, filename, full_text,
                                            result.get("categories_included", []), result.get("chapter_pages")),
         "full_text": full_text,
@@ -454,7 +460,7 @@ def _research_pdf_dir() -> Path:
     return get_session_cache_subdirectory(PDF_SUBDIR)
 
 
-_SERVED_TYPES = {".pdf": "application/pdf", ".zip": "application/zip",
+_SERVED_TYPES = {".pdf": "application/pdf", ".zip": "application/zip", ".html": "text/html",
                  ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".png": "image/png"}
 
 
@@ -478,7 +484,9 @@ def _file_handler(folder: Path):
         media_type = _SERVED_TYPES.get(Path(name).suffix)
         if not _served_name(name) or not media_type or not path.is_file():
             return PlainTextResponse("Not found", status_code=404)
-        disposition = "attachment" if request.query_params.get("download") else "inline"
+        # The interactive report (#209) runs its own script: only ever saved, never
+        # opened on the app's address.
+        disposition = "attachment" if request.query_params.get("download") or path.suffix == ".html" else "inline"
         return FileResponse(path, media_type=media_type, filename=name, content_disposition_type=disposition)
 
     return serve
@@ -1538,7 +1546,8 @@ def server(input, output, session):
             ui.div(
                 ui.span(ui.strong("Report ready"), f" · {len(report['categories_included'])} topic(s) · {REFERENCE_STYLES[report['reference_style']]}"),
                 ui.div(
-                    download("⬇ Download PDF", report["filename"], "btn-primary"),
+                    download("⬇ Interactive report (.html)", report["html"], "btn-primary") if report.get("html") else None,
+                    download("⬇ Download PDF", report["filename"], "btn-outline-primary" if report.get("html") else "btn-primary"),
                     download("⬇ Evidence package (zip)", package, "btn-outline-primary") if package else None,
                     class_="d-flex flex-wrap gap-2",
                 ),

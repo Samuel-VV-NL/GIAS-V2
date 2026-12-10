@@ -28,7 +28,7 @@ from functionalities.report_generation.narrative_generator import NarrativeGener
 from functionalities.report_generation.distribution_extractor import DistributionTableExtractor
 from functionalities.report_generation.regulatory_status_extractor import RegulatoryStatusExtractor
 from functionalities.report_generation.report_renderer.context_builder import build_report_context
-from functionalities.report_generation.report_renderer.render_pdf import render_report_pdf
+from functionalities.report_generation.report_renderer.render_pdf import render_report_html, render_report_pdf
 
 
 def _build_citation_map(universal_id: str) -> Dict[str, str]:
@@ -206,6 +206,10 @@ def run_report_generation_pipeline(
         if progress_callback:
             progress_callback(0.85, "Generating PDF...")
 
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        safe_name = species_name.replace(' ', '_').replace('/', '_')
+        pdf_filename = f"{safe_name}_dashboard_report_{timestamp}.pdf"
+
         with tempfile.TemporaryDirectory() as assets_dir:
             context = build_report_context(
                 species_name=species_name,
@@ -223,10 +227,15 @@ def run_report_generation_pipeline(
                 assets_dir=assets_dir,
             )
             pdf_bytes, chapter_pages = render_report_pdf(context)
-
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        safe_name = species_name.replace(' ', '_').replace('/', '_')
-        pdf_filename = f"{safe_name}_dashboard_report_{timestamp}.pdf"
+            # The interactive file (#209), inside the same assets folder (its images
+            # are inlined from there). Its failure never costs the PDF.
+            try:
+                html_str = render_report_html(context, pdf_bytes, pdf_filename)
+            except Exception as e:
+                print(f"\nERROR RGP: interactive report failed: {e}")
+                import traceback
+                traceback.print_exc()
+                html_str = None
 
         # ====================================================================
         # RETURN SUCCESS
@@ -235,6 +244,9 @@ def run_report_generation_pipeline(
             'success': True,
             'pdf_bytes': pdf_bytes,
             'report_filename': pdf_filename,
+            # the interactive file (#209), or None when it failed (the PDF still stands)
+            'html_bytes': html_str.encode("utf-8") if html_str else None,
+            'html_filename': pdf_filename.removesuffix(".pdf") + ".html",
             'categories_included': categories_included,
             # {topic: page its chapter starts on}: the evidence package links to it (#202)
             'chapter_pages': chapter_pages,

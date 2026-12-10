@@ -1,0 +1,89 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright 2026 The GIAS Authors */
+
+/* ============================================================
+   The interactive file (#209): report.css, then this screen layer.
+   report.css lays out A4 pages for WeasyPrint; here the same chapters read as
+   one column on screen, with a top bar and the evidence panel beside them.
+   Same tokens, same fonts, so the file and the PDF look like one report.
+   ============================================================ */
+:root{ --bar:3.25rem; --panel:min(34rem, 42vw); }
+html{ scroll-padding-top:calc(var(--bar) + 16px); }
+body{ padding-top:var(--bar); }
+
+/* ---------- top bar ---------- */
+.x-bar{ position:fixed; inset:0 0 auto 0; z-index:30; height:var(--bar); display:flex; align-items:center; gap:14px;
+  padding:0 clamp(12px,3vw,24px); background:var(--surface); border-bottom:1px solid var(--line); }
+.x-species{ font-family:var(--serif); font-style:italic; font-weight:500; font-size:17px; color:var(--ocean-900);
+  text-decoration:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.x-what{ color:var(--slate); font-size:13px; white-space:nowrap; }
+.x-btn{ margin-left:auto; flex:none; font:600 13px var(--sans); color:#fff; background:var(--ocean-900); border:0;
+  border-radius:var(--r-sm); padding:8px 13px; cursor:pointer; }
+.x-btn:hover{ background:var(--ocean-700); }
+:focus-visible{ outline:2px solid var(--ocean); outline-offset:2px; }
+
+/* ---------- the report, as one column ---------- */
+.page{ width:auto; max-width:46rem; min-height:0; margin:24px auto; padding:clamp(18px,4vw,44px);
+  border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:none; zoom:1.12; container-type:inline-size; }
+.cover-page{ padding:0; }
+.cover{ height:auto; }
+.cover__foot{ margin-top:22px; }
+.toc__row::after{ content:none; }                    /* page numbers are the PDF's */
+.section{ margin-top:52px; }
+.section:first-of-type{ margin-top:28px; }
+@container (max-width:30rem){
+  .cols-2{ column-count:1; }
+  .cover__idrow{ flex-direction:column; align-items:flex-start; }
+  .cover__name{ font-size:32pt; }
+  .cover__tag{ display:none; }
+}
+
+/* links that open the panel; the one that opened it stays marked */
+a.cite{ text-decoration:underline; text-underline-offset:2px; text-decoration-thickness:1px; }
+a.cite:hover{ background:var(--cyan-wash); }
+a.x-on{ background:var(--ocean) !important; color:#fff !important; border-radius:3px; box-shadow:0 0 0 2px var(--gold); }
+
+/* ---------- the evidence panel ---------- */
+body.x-open{ padding-right:var(--panel); }
+.x-panel{ position:fixed; z-index:20; top:var(--bar); right:0; bottom:0; width:var(--panel); background:var(--surface);
+  border-left:1px solid var(--line); display:flex; flex-direction:column; container-type:inline-size; }
+.x-panel[hidden]{ display:none; }
+.x-panel__body{ overflow:auto; padding:22px clamp(16px,3cqi,30px) 48px; outline:none; font-size:15px; line-height:1.55; }
+.x-close{ position:absolute; top:10px; right:12px; z-index:1; width:32px; height:32px; border:0; border-radius:50%;
+  background:var(--surface); color:var(--slate); font-size:22px; line-height:1; cursor:pointer; }
+.x-close:hover{ background:var(--paper); color:var(--ink); }
+.x-kind{ margin:0; color:var(--slate); font-size:13px; }
+.x-title{ font-family:var(--serif); font-weight:500; font-size:24px; line-height:1.2; color:var(--ocean-900); margin:2px 40px 6px 0; }
+.x-ref{ margin:0 0 10px; color:var(--ink-2); font-size:14px; }
+.x-actions{ margin:0 0 14px; }
+.x-actions a{ display:inline-block; font-weight:600; font-size:14px; color:var(--ocean-900); text-decoration:none;
+  border:1px solid var(--line); border-radius:var(--r-sm); padding:6px 11px; }
+.x-actions a:hover{ border-color:var(--ocean); }
+.x-status{ margin:0 0 10px; padding:9px 11px; border-radius:var(--r-sm); background:var(--paper); color:var(--ink-2); font-size:14px; }
+.x-status code, .x-note code{ font-family:var(--mono); font-size:12px; color:var(--ink); white-space:normal; }
+.x-field{ margin:16px 0 6px; font-weight:600; font-size:14px; color:var(--ink); }
+/* the source's own words, in the serif */
+.x-quote{ margin:0 0 14px; padding:4px 0 4px 16px; border-left:3px solid var(--cyan); font-family:var(--serif); font-size:17px; line-height:1.6; color:var(--ink); }
+.x-value{ margin:0 0 10px; font-size:15px; overflow-wrap:anywhere; }
+.x-note{ color:var(--slate); font-size:13.5px; margin:6px 0 12px; overflow-wrap:anywhere; }
+.x-more{ display:flex; flex-wrap:wrap; gap:6px 16px; margin:20px 0 0; padding-top:12px; border-top:1px solid var(--line); font-size:14px; }
+.x-group{ font:600 14px var(--sans); color:var(--ink); margin:20px 0 6px; text-transform:none; letter-spacing:0; }
+.x-group--out{ color:var(--slate); border-top:1px solid var(--line); padding-top:16px; }
+.x-facts{ list-style:none; margin:0; padding:0; }
+.x-facts li{ padding:6px 0; border-bottom:1px solid var(--line-soft); font-size:14px; overflow-wrap:anywhere; }
+.x-src{ color:var(--slate); font-size:12.5px; white-space:nowrap; }
+
+/* narrow screens: the panel is a sheet over the report */
+@media (max-width:60rem){
+  body.x-open{ padding-right:0; }
+  .x-panel{ top:auto; left:0; width:auto; height:72dvh; border-left:0; border-top:1px solid var(--line);
+    border-radius:var(--r-lg) var(--r-lg) 0 0; box-shadow:0 -10px 30px rgba(16,42,56,.14); }
+  .page{ zoom:1; }
+  .x-what{ display:none; }
+}
+
+@media print{
+  .x-bar, .x-panel{ display:none; }
+  body, body.x-open{ padding:0; }
+  .page{ zoom:1; border:0; margin:0; max-width:none; }
+}

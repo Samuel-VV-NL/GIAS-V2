@@ -107,6 +107,39 @@ def source_files(memory: dict) -> Dict[str, str]:
             for src in memory["sources"]}
 
 
+def package_routes(memory: dict) -> Dict[str, str]:
+    """Where each package path the report links to opens inside the interactive
+    file (#209): a source's file -> #source/<id>, a topic page -> #topic/<topic>,
+    START_HERE -> #facts. A fact's link (path#F-...) opens #fact/F-... whatever its
+    path. Read from source_files and topic_pages, so the PDF and the file agree."""
+    routes = {path: f"#source/{sid}" for sid, path in source_files(memory).items()}
+    routes.update({f"{path}.html": f"#topic/{topic}" for topic, path in topic_pages(memory).items()})
+    routes["START_HERE.html"] = "#facts"
+    return routes
+
+
+def export_index(memory: dict) -> dict:
+    """What the interactive file shows about each fact, source and topic (#209):
+    {facts: {fact_id: {...}}, sources: {source_id: {...}}, topics: {key: label}}.
+    Every fact row is listed, counted or not, so no citation opens nothing."""
+    counted = {e["fact_id"] for e in facts(memory)}
+    names = _source_names(memory)
+    rows = [e for e in memory["evidence"] if e["field_kind"] in FACT_KINDS]
+    return {
+        "facts": {e["fact_id"]: {"topic": e["topic"], "field": (e["field"] or "").replace("_", " "),
+                                 "value": _readable(e["value"]), "quote": _passage_text(e) if e["source_type"] == "literature" else "",
+                                 "page": e.get("page"), "source": e["source_id"], "status": e["status"],
+                                 "counted": e["fact_id"] in counted, "locator": e.get("locator") or ""}
+                  for e in rows},
+        "sources": {s["source_id"]: {"name": names.get(s["source_id"], s["source_id"]), "type": s["source_type"],
+                                     "citation": _citation(s) if s["source_type"] == "literature" else (s.get("label") or ""),
+                                     "url": f"https://doi.org/{s['doi']}" if s.get("doi") else (s.get("url") or ""),
+                                     "retrieved": (s.get("retrieved_at") or "")[:10]}
+                    for s in memory["sources"]},
+        "topics": {t: _topic_label(t) for t in sorted({e["topic"] for e in rows if e.get("topic")})},
+    }
+
+
 def _topic_label(key: str) -> str:
     topic = StandardTopicRegistry.get_topic(key)
     return topic.display_name if topic else key.replace("_", " ").title()
