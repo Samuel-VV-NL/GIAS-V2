@@ -29,6 +29,12 @@ _PROMPT_FILE = Path(__file__).parent.parent / "prompts" / "verification_prompt.m
 # processed; exceeding this only logs a warning, it does not truncate.
 _MAX_VERIFY_LOOKUPS_WARN = 50
 
+# The verifier sees the paper's opening (title + abstract) so it knows which
+# organisms the study examined (#190). Without it, a batch of methods passages
+# that name no species was kept for any species. 2,500 chars covers the abstract:
+# every quality fixture names its target species within its first ~900.
+_STUDY_CONTEXT_CHARS = 2500
+
 
 class ExtractionVerificationAgent:
     """
@@ -200,6 +206,7 @@ class ExtractionVerificationAgent:
             universal_id=universal_id or "",
             session_id=session_id,
             synonym_list=synonym_list,
+            source_text=source_text,
         )
 
         try:
@@ -425,10 +432,12 @@ class ExtractionVerificationAgent:
         universal_id: str = "",
         session_id: Optional[str] = None,
         synonym_list: Optional[List[str]] = None,
+        source_text: str = "",
     ) -> str:
         """Build verification prompt. Each field shows its verbatim passage, split into
         numbered sentences the verifier selects by index (`keep`), and its reasoning.
-        Value == passage by construction — no separate value line needed."""
+        Value == passage by construction — no separate value line needed.
+        The paper's opening (source_text) tells the verifier which organisms were studied."""
         wrong_species = get_wrong_species(species_name, universal_id, session_id=session_id) if universal_id else {}
         other_species_1 = wrong_species.get("other_species_1", "Astacus astacus")
 
@@ -465,6 +474,7 @@ class ExtractionVerificationAgent:
             .replace("[SPECIES_NAME]", species_name)
             .replace("[RESEARCH_TOPIC]", research_topic)
             .replace("[OTHER_SPECIES_1]", other_species_1)
+            .replace("[STUDY_CONTEXT]", source_text[:_STUDY_CONTEXT_CHARS].strip() or "(not available)")
             .replace("[FIELDS_TEXT]", fields_text)
         )
 
