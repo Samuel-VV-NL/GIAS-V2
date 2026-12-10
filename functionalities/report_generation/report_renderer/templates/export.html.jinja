@@ -11,7 +11,8 @@
 <header class="x-bar">
   <a class="x-species" href="#top">{{ report.species.name }}</a>
   <span class="x-what">Interactive report</span>
-  <button class="x-btn" type="button" data-download-pdf>Download PDF</button>
+  {#- the PDF is a copy of this report for print and email: the same template, saved from inside the file -#}
+  <button class="x-btn" type="button" data-download-pdf title="Save this report as a PDF, for printing or sending on">Export to PDF</button>
 </header>
 <div id="top"></div>
 {% endblock %}

@@ -110,7 +110,7 @@
   addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) close(); });
   if (location.hash) open(location.hash);
 
-  // The PDF travels inside the file; this saves it.
+  // Export to PDF: the PDF travels inside the file (built once, with it); this saves it.
   document.querySelector("[data-download-pdf]").addEventListener("click", () => {
     const el = document.getElementById("x-pdf");
     const bytes = Uint8Array.from(atob(el.textContent.trim()), (c) => c.charCodeAt(0));
