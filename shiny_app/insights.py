@@ -26,10 +26,12 @@ from shiny import ui
 from core import figures
 from core.fact_memory import load_memory
 from core.fact_memory import views
-from core.fact_memory.evidence_package import provenance_graph_html
+from core.fact_memory.evidence_package import node_facts as _node_facts, provenance_graph_html
 from core.utils.session_context import get_session_cache_base
 from shiny_app import shell
 from shiny_app.research_service import topic_label
+
+GRAPH_INPUT = "graph_node"  # a click on a topic or source dot in the graph sends {kind, id} here (#197)
 
 _STATUS_CLASS = {"data": "is-found", "no_data": "is-nodata", "error": "is-failed", "not logged": "is-unknown"}
 _STATUS_TEXT = {"data": "data", "no_data": "no data", "error": "error", "not logged": "not logged"}
@@ -49,8 +51,8 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "impacts": views.impacts(memory),
         "pathways": views.pathways(memory),
         "provenance": views.provenance(memory),
-        # The same graph as the evidence package's provenance.html (#104).
-        "graph": provenance_graph_html(memory, report_topics=report_topics),
+        # The same graph as the evidence package's provenance.html (#104); a click opens a dot's facts (#197).
+        "graph": provenance_graph_html(memory, report_topics=report_topics, click_input=GRAPH_INPUT),
     }
     # Charts from the same rows (#142); each keeps its table as fallback and for reading.
     data["figures"] = {
@@ -61,6 +63,22 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "impacts": figures.impacts(data["impacts"]),
     }
     return data
+
+
+def node_facts(universal_id: str, click, report_topics: list[str] | None = None) -> tuple[str, str] | None:
+    """(title, body HTML) for a dot clicked in the graph (#197): a topic's facts by
+    field or a source's by topic, then the ones not counted, with the reason.
+    None when the click (from the browser) names no topic or source of this
+    species (worker thread, inside the workspace)."""
+    if not isinstance(click, dict):
+        return None
+    memory = load_memory(get_session_cache_base(create=False), universal_id)
+    return _node_facts(memory, click.get("kind"), click.get("id"), report_topics)
+
+
+def node_modal(title: str, body: str):
+    # The evidence package's own topic body (#197): built and escaped by code, as the graph is.
+    return ui.modal(ui.div(ui.HTML(body), class_="gias-node-facts"), title=title, size="xl", easy_close=True)
 
 
 def figure_ui(fig, table):
@@ -266,7 +284,8 @@ def insights_ui(data: dict):
                     "How the report connects",
                     "The report sits in the middle. Each topic it covers points into it, and every paper and "
                     "database points into the topics it feeds, beside the topic it feeds most. Point at a dot to "
-                    "light up its path; drag to move around; Ctrl+scroll or pinch to zoom. The evidence package holds the same graph, with links to "
+                    "light up its path; click a topic or source to list its facts; drag to move around; Ctrl+scroll "
+                    "or pinch to zoom. The evidence package holds the same graph, with links to "
                     "every highlighted passage.")),
                 ui.HTML(data["graph"]), full_screen=True, class_="mt-3 gias-graph-card"),
         ui.card(ui.card_header("Which sources each section rests on"), provenance_ui(data["provenance"]),

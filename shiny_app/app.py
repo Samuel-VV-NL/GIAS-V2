@@ -1622,6 +1622,21 @@ def server(input, output, session):
             return ui.p("Insights could not be built for this species.", class_="text-warning small")
         return insights.insights_ui(data)
 
+    @reactive.effect
+    @reactive.event(input[insights.GRAPH_INPUT])
+    async def _graph_node():
+        # A dot clicked in the Insights graph (#197). The value comes from the
+        # browser: one that names no topic or source of this species is ignored.
+        universal_id = selection()[0]
+        if not universal_id:
+            return
+        report = last_report()
+        found = await asyncio.to_thread(run_in_workspace, workspace_id(), insights.node_facts, universal_id,
+                                        input[insights.GRAPH_INPUT](),
+                                        report["categories_included"] if report else None)
+        if found:
+            ui.modal_show(insights.node_modal(*found))
+
 _ROOT = Path(__file__).resolve().parent.parent
 app = App(
     app_ui,

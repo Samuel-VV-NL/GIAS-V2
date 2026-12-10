@@ -436,6 +436,14 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-prov-table tr.gias-single th{ color:#8a5a00; }
 .gias-bar-wrap{ container-type:inline-size; }
 @container (max-width: 480px){ .gias-bar-row{ grid-template-columns:minmax(0, 1fr) auto; } .gias-bar{ grid-column:1 / -1; } }
+/* A graph dot's facts (#197): the evidence package's topic body, in a modal. */
+.gias-node-facts{ container-type:inline-size; overflow-wrap:anywhere; font-size:.92rem; }
+.gias-node-facts h2{ font-size:1.05rem; font-weight:700; margin:1.1rem 0 .4rem; }
+.gias-node-facts h3{ font-size:.92rem; font-weight:600; color:var(--ink-2); margin:.8rem 0 .3rem; }
+.gias-node-facts ul{ padding-left:1.2rem; margin-bottom:.4rem; }
+.gias-node-facts li{ margin:.2rem 0; }
+.gias-node-facts .muted{ color:var(--slate); }
+@container (max-width: 30rem){ .gias-node-facts ul{ padding-left:.8rem; } .gias-node-facts :is(li, p){ font-size:.86rem; } }
 
 /* ============ ADMIN VIEW (#30) ============ */
 .gias-admin-tiles{ display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:.75rem; margin-bottom:.5rem; }

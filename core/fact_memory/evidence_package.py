@@ -621,9 +621,11 @@ height:.7rem;border-radius:50%;margin:0 .3rem 0 .9rem;vertical-align:-1px}"""
 
 # The graph is drawn where code placed it (#185): nothing moves. Hover follows
 # the arrows: a paper lights the topics it feeds and the report; a topic its
-# sources and the report. Click opens a paper, a topic's facts, or the report.
-# Drag the background to pan; Ctrl/Cmd+scroll or pinch to zoom (plain scroll
-# moves the page). Reads ids from data attributes only, never writes HTML.
+# sources and the report. Click opens a paper, a topic's facts, or the report;
+# in the app (data-input on the svg) it sends the dot's kind and key to that
+# Shiny input instead (#197). Drag the background to pan; Ctrl/Cmd+scroll or
+# pinch to zoom (plain scroll moves the page). Reads ids from data attributes
+# only, never writes HTML.
 _NET_JS = """(()=>{const svg=document.querySelector('svg.net');if(!svg)return;const vb=svg.viewBox.baseVal;
 const nodes=[...svg.querySelectorAll('.gnode')];const by=Object.fromEntries(nodes.map(g=>[g.dataset.id,g]));
 const links=[...svg.querySelectorAll('.link')].map(l=>({l,a:by[l.dataset.a],b:by[l.dataset.b]}));let pan=null,moved=false;
@@ -633,7 +635,9 @@ function show(n){clear();svg.classList.add('focus');const on=new Set([n]),todo=[
  while(todo.length){const x=todo.pop();links.forEach(k=>{if(k.a===x&&!on.has(k.b)){on.add(k.b);todo.push(k.b);}});}
  links.forEach(k=>{if(k.b===n)on.add(k.a);});
  on.forEach(m=>m.classList.add('on'));links.forEach(k=>{if(on.has(k.a)&&on.has(k.b))k.l.classList.add('on');});}
-function open(n){const h=n.dataset.href;if(!h)return;if(h[0]==='#'){const d=document.getElementById(h.slice(1));
+function open(n){const inp=svg.dataset.input;if(inp){if(n.dataset.kind&&window.Shiny)Shiny.setInputValue(inp,
+ {kind:n.dataset.kind,id:n.dataset.key},{priority:'event'});return;}
+ const h=n.dataset.href;if(!h)return;if(h[0]==='#'){const d=document.getElementById(h.slice(1));
  if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}}else window.location.href=h;}
 nodes.forEach(n=>{n.addEventListener('mouseenter',()=>{if(!pan)show(n);});n.addEventListener('mouseleave',()=>{if(!pan)clear();});
  n.addEventListener('focus',()=>show(n));n.addEventListener('blur',clear);
@@ -723,11 +727,14 @@ def _rings(rows: List[dict], sources: List[dict], arcs: Dict[str, float]):
 
 
 def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], names: Dict[str, str],
-                 links: Dict[str, str], in_report: set, has_report: bool, topic_links: Dict[str, str]) -> str:
+                 links: Dict[str, str], in_report: set, has_report: bool, topic_links: Dict[str, str],
+                 click_input: str = "") -> str:
     """The graph's SVG: the report fixed in the middle, the topics around it
     (each topic in the report pointing into it), and the papers and databases on
     the outside, each beside the topic it feeds most, pointing into the topics they
-    feed. Bigger dots hold more facts; source names point outwards (#185)."""
+    feed. Bigger dots hold more facts; source names point outwards (#185).
+    Topic and source dots carry their kind and key; `click_input` (the app) is the
+    Shiny input a click sends them to (#197)."""
     def size(n_facts: int) -> float:
         return round(5 + 2.2 * math.sqrt(n_facts), 1)
 
@@ -766,7 +773,7 @@ def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], n
         if r["topic"] in in_report:
             lines.append(line(f"t{i}", "report", "to-report", 2.5, f"{topic} → the report"))
 
-    def dot(node_id: str, cls: str, label: str, title: str, href: str) -> str:
+    def dot(node_id: str, cls: str, label: str, title: str, href: str, kind: str = "", key: str = "") -> str:
         x, y = pos[node_id]
         r = radii[node_id]
         if node_id[0] == "s":  # along the radius, outwards, upright on both halves
@@ -776,8 +783,9 @@ def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], n
                     f'transform="rotate({deg + 180 if left else deg:.1f})">{html.escape(_short(label, 26))}</text>')
         else:
             text = f'<text y="{r + 13}">{html.escape(_short(label, 28))}</text>'
+        node = f'data-kind="{kind}" data-key="{html.escape(key)}" ' if kind else ""
         return (f'<g class="gnode {cls}" data-id="{node_id}" data-x="{x}" data-y="{y}" data-r="{r}" '
-                f'data-href="{html.escape(href)}" tabindex="0" transform="translate({x},{y})">'
+                f'data-href="{html.escape(href)}" {node}tabindex="0" transform="translate({x},{y})">'
                 f'<title>{html.escape(title)}</title><circle r="{r}"/>{text}</g>')
 
     dots = [dot("report", "g-report", "Report", f"The report: {_count(len(in_report & {r['topic'] for r in rows}), 'section')}",
@@ -787,14 +795,16 @@ def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], n
         out = r["topic"] not in in_report
         dots.append(dot(f"t{i}", "g-topic" + (" out" if out else ""), label,
                         f"{label}: {_count(r['total'], 'fact')}" + (" (not in this report)" if out else ""),
-                        topic_links.get(r["topic"], f"#t{i}")))
+                        topic_links.get(r["topic"], f"#t{i}"), "topic", r["topic"]))
     for j, s in enumerate(sources):
         src = meta.get(s["source_id"])
         dots.append(dot(f"s{j}", f"g-{(src or {}).get('source_type', 'database')}", names[s["source_id"]],
-                        f"{s['label']}: {_count(s['facts'], 'fact')}", links.get(s["source_id"], "")))
+                        f"{s['label']}: {_count(s['facts'], 'fact')}", links.get(s["source_id"], ""), "source",
+                        s["source_id"]))
     arrow = ('<defs><marker id="net-arrow" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="7" markerHeight="7" '
              'markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#6A828F"/></marker></defs>')
-    return (f'<svg class="net" viewBox="0 0 {width:.0f} {height:.0f}" role="img" aria-label="Graph: sources feed topics, '
+    clicks = f' data-input="{html.escape(click_input)}"' if click_input else ""
+    return (f'<svg class="net"{clicks} viewBox="0 0 {width:.0f} {height:.0f}" role="img" aria-label="Graph: sources feed topics, '
             f'topics feed the report">{arrow}{"".join(lines)}{"".join(dots)}</svg>')
 
 
@@ -805,15 +815,17 @@ _GRAPH_LEGEND = ("<p class='gias-graph-legend'><span style='background:#D99A1E'>
 
 def provenance_graph_html(memory: dict, links: Optional[Dict[str, str]] = None,
                           report_topics: Optional[List[str]] = None, has_report: bool = False,
-                          topic_links: Optional[Dict[str, str]] = None) -> str:
+                          topic_links: Optional[Dict[str, str]] = None, click_input: str = "") -> str:
     """The sources -> topics -> report graph as one self-contained HTML fragment
     (legend, SVG, its scoped styles and script), from any species' fact memory.
     The package's provenance.html and the app's Knowledge base both show this
     (#104). `links` maps sources to their files in the package; the app passes
-    none, so there its dots light up their connections but open nothing.
+    none and opens a dot's facts through `click_input` instead.
     `topic_links`: each topic's page (#186); without it a topic dot opens its
     section further down the page.
-    `report_topics`: the sections the report includes; None counts every one."""
+    `report_topics`: the sections the report includes; None counts every one.
+    `click_input`: the app's Shiny input that a click on a topic or source sends
+    {kind, id} to (#197), instead of following the dot's link."""
     p = provenance(memory)
     rows, sources = p["rows"], [s for s in p["sources"] if s["facts"]]
     if not rows:
@@ -821,7 +833,7 @@ def provenance_graph_html(memory: dict, links: Optional[Dict[str, str]] = None,
     meta = {s["source_id"]: s for s in memory["sources"]}
     in_report = set(report_topics) if report_topics is not None else {r["topic"] for r in rows}
     svg = _network_svg(rows, sources, meta, _source_names(memory), links or {}, in_report, has_report,
-                       topic_links or {})
+                       topic_links or {}, click_input)
     return f"<style>{_NET_CSS}</style>{_GRAPH_LEGEND}{svg}<script>{_NET_JS}</script>"
 
 
@@ -866,54 +878,127 @@ _NOT_COUNTED = {"unticked": "not used: unticked, or its paper not merged", "remo
                 "dropped": "dropped: empty, a duplicate or a code default"}
 
 
-def _topic_page(topic: str, memory: dict, links: Dict[str, str], names: Dict[str, str], in_report: bool,
-                report_page: Optional[int] = None) -> str:
-    """topics/<topic>.html (#186): the sources that feed one topic, and its facts
-    grouped by field, each linking to its highlighted passage or database reply.
-    Facts the knowledge base does not count are listed after, with the reason,
-    so a highlight's tag never leads to a page without its passage.
-    `report_page`: the page its chapter starts on in report.pdf, linked (#202)."""
-    label = _topic_label(topic)
+def _not_counted_reason(e: dict) -> str:
+    state = highlight_status(e) if e["source_type"] == "literature" else e["status"]
+    return _NOT_COUNTED.get(state, state)
+
+
+def _counted_split(memory: dict, keep: Callable[[dict], bool]):
+    """The fact rows `keep` picks, as (counted in the knowledge base, not counted)."""
     counted_ids = {e["fact_id"] for e in facts(memory)}
-    evidence = [e for e in memory["evidence"] if e["topic"] == topic and e["field_kind"] in FACT_KINDS]
-    counted = [e for e in evidence if e["fact_id"] in counted_ids]
+    rows = [e for e in memory["evidence"] if keep(e) and e["field_kind"] in FACT_KINDS]
+    return [e for e in rows if e["fact_id"] in counted_ids], [e for e in rows if e["fact_id"] not in counted_ids]
+
+
+def _cite(text: str, href: Optional[str]) -> str:
+    """A link in the package; plain text in the app, which has no files to open."""
+    return html.escape(text) if href is None else f'<a href="{html.escape(href)}">{html.escape(text)}</a>'
+
+
+def _fact_li(text: str, cite: str, why: str) -> str:
+    """One fact: its value, where it came from (`cite`, HTML) and, if not counted, why."""
+    return (f"<li>{html.escape(_short(text, 300))}" + (f" — {cite}" if cite else "")
+            + (f' <span class="muted">({html.escape(why)})</span>' if why else "") + "</li>")
+
+
+def _fact_lists(rows: List[dict], key: Callable[[dict], str], heading: Callable[[str], str],
+                item: Callable[[dict], str]) -> str:
+    """Facts under one heading per group (a field, or a topic), groups in key order."""
+    groups: Dict[str, List[dict]] = defaultdict(list)
+    for e in rows:
+        groups[key(e)].append(e)
+    return "".join(f"<h3>{html.escape(heading(k))}</h3><ul class='facts'>" + "".join(map(item, group)) + "</ul>"
+                   for k, group in sorted(groups.items()))
+
+
+def topic_facts_html(topic: str, memory: dict, names: Dict[str, str], in_report: bool,
+                     links: Optional[Dict[str, str]] = None, report_page: Optional[int] = None) -> str:
+    """One topic's facts (#186, #197): the sources that feed it, its facts grouped
+    by field, then the facts the knowledge base does not count, each with the
+    reason, so a highlight's tag never leads to a page without its passage.
+    The body of the package's topics/<topic>.html and of the app's graph panel.
+    `links`: the package's files (source -> path from the package folder), so each
+    fact links to its passage or database reply from topics/; None in the app.
+    `report_page`: in the package, the page its chapter starts on in report.pdf,
+    linked (#202)."""
+    package = links is not None
+    counted, left_out = _counted_split(memory, lambda e: e["topic"] == topic)
     per_source = Counter(e["source_id"] for e in counted)
     kind = {s["source_id"]: s["source_type"] for s in memory["sources"]}
     mark = {"database": "◆ ", "literature": "¶ "}
 
     def item(e: dict, why: str = "") -> str:
         page = f", p. {e['page']}" if e.get("page") and e["source_type"] == "literature" else ""
-        return (f'<li>{html.escape(_short(_readable(e["value"]), 300))} — <a href="../{html.escape(_fact_target(e, links))}">'
-                f'{html.escape(names.get(e["source_id"], e["source_id"]))}{html.escape(page)}</a>'
-                + (f' <span class="muted">({html.escape(why)})</span>' if why else "") + "</li>")
+        href = f"../{_fact_target(e, links)}" if package else None
+        return _fact_li(_readable(e["value"]), _cite(names.get(e["source_id"], e["source_id"]) + page, href), why)
 
     def by_field(rows: List[dict], why=lambda e: "") -> str:
-        groups: Dict[str, List[dict]] = defaultdict(list)
-        for e in rows:
-            groups[e["field"] or ""].append(e)
-        return "".join(f"<h3>{html.escape(field.replace('_', ' ') or 'other')}</h3><ul class='facts'>"
-                       + "".join(item(e, why(e)) for e in group) + "</ul>" for field, group in sorted(groups.items()))
+        return _fact_lists(rows, lambda e: e["field"] or "", lambda f: f.replace("_", " ") or "other",
+                           lambda e: item(e, why(e)))
 
-    sources = "".join(
-        f'<li>{mark.get(kind.get(sid), "")}<a href="../{html.escape(links.get(sid, ""))}">{html.escape(names.get(sid, sid))}'
-        f'</a> <span class="muted">· {_count(n, "fact")}</span></li>' for sid, n in per_source.most_common())
-    left_out = [e for e in evidence if e["fact_id"] not in counted_ids]
+    def source(sid: str, n: int) -> str:
+        href = "../" + links.get(sid, "") if package else None
+        return (f'<li>{mark.get(kind.get(sid), "")}{_cite(names.get(sid, sid), href)} '
+                f'<span class="muted">· {_count(n, "fact")}</span></li>')
 
-    def reason(e: dict) -> str:
-        state = highlight_status(e) if e["source_type"] == "literature" else e["status"]
-        return _NOT_COUNTED.get(state, state)
-
-    body = (f"<h1>{html.escape(label)}</h1><p class='muted'>{_count(len(counted), 'fact')} from "
-            f"{_count(len(per_source), 'source')} in the knowledge base · "
-            f"{'a section of the report' if in_report else 'not in this report'}. Each fact links to the passage "
-            "highlighted in its paper, or to the database reply.</p>"
+    sources = "".join(source(sid, n) for sid, n in per_source.most_common())
+    where = "In the package, but not" if package else "Not"
+    return (f"<p class='muted'>{_count(len(counted), 'fact')} from {_count(len(per_source), 'source')} in the "
+            f"knowledge base · {'a section of the report' if in_report else 'not in this report'}."
+            + (" Each fact links to the passage highlighted in its paper, or to the database reply." if package else "")
+            + "</p>"
             + (f'<p class="report-link"><a href="../report.pdf#page={report_page}">&#9656; Read this chapter in the '
-               f'report (page {report_page})</a></p>' if in_report and report_page else "")
+               f'report (page {report_page})</a></p>' if package and in_report and report_page else "")
             + (f"<h2>Sources</h2><ul>{sources}</ul><h2>Facts</h2>{by_field(counted)}" if counted
                else "<p class='muted'>No facts in the knowledge base for this topic.</p>")
-            + (f"<h2>Not counted ({len(left_out)})</h2><p class='muted'>In the package, but not in the knowledge "
-               f"base or the report; each says why.</p>{by_field(left_out, reason)}" if left_out else ""))
-    return _page(label, body)
+            + (f"<h2>Not counted ({len(left_out)})</h2><p class='muted'>{where} in the knowledge base or the "
+               f"report; each says why.</p>{by_field(left_out, _not_counted_reason)}" if left_out else ""))
+
+
+def _source_facts_html(source_id: str, memory: dict) -> str:
+    """One source's facts grouped by topic (#197), then the ones the knowledge base
+    does not count, each with the reason. The app's graph panel; in the package a
+    source's dot opens its own page instead."""
+    counted, left_out = _counted_split(memory, lambda e: e["source_id"] == source_id)
+    src = next(s for s in memory["sources"] if s["source_id"] == source_id)
+
+    def item(e: dict, why: str = "") -> str:
+        page = f"p. {e['page']}" if e.get("page") and e["source_type"] == "literature" else ""
+        return _fact_li(f"{(e['field'] or 'other').replace('_', ' ')}: {_readable(e['value'])}", html.escape(page), why)
+
+    def by_topic(rows: List[dict], why=lambda e: "") -> str:
+        return _fact_lists(rows, lambda e: e["topic"] or "", lambda t: _topic_label(t) or "other",
+                           lambda e: item(e, why(e)))
+
+    head = f"<p>{html.escape(_citation(src))}</p>" if src["source_type"] == "literature" else ""
+    return (f"{head}<p class='muted'>{_count(len(counted), 'fact')} in the knowledge base, in "
+            f"{_count(len({e['topic'] for e in counted}), 'topic')}.</p>"
+            + (by_topic(counted) if counted else "<p class='muted'>No facts in the knowledge base from this source.</p>")
+            + (f"<h2>Not counted ({len(left_out)})</h2><p class='muted'>Not in the knowledge base or the report; "
+               f"each says why.</p>{by_topic(left_out, _not_counted_reason)}" if left_out else ""))
+
+
+def node_facts(memory: dict, kind, key, report_topics: Optional[List[str]] = None) -> Optional[tuple[str, str]]:
+    """(title, body HTML) for a dot clicked in the app's graph (#197): a topic's
+    facts by field, or a source's by topic. None unless `kind` and `key` name a
+    topic or a source of this memory: they come from the browser."""
+    if not isinstance(key, str):
+        return None
+    names = _source_names(memory)
+    if kind == "topic" and key in {e["topic"] for e in memory["evidence"]}:
+        return _topic_label(key), topic_facts_html(key, memory, names, report_topics is None or key in report_topics)
+    if kind == "source" and key in names:
+        return names[key], _source_facts_html(key, memory)
+    return None
+
+
+def _topic_page(topic: str, memory: dict, links: Dict[str, str], names: Dict[str, str], in_report: bool,
+                report_page: Optional[int] = None) -> str:
+    """topics/<topic>.html (#186): one topic's facts, each linking to its passage,
+    and to its chapter in report.pdf when it starts on `report_page` (#202)."""
+    label = _topic_label(topic)
+    return _page(label, f"<h1>{html.escape(label)}</h1>"
+                 + topic_facts_html(topic, memory, names, in_report, links, report_page))
 
 
 def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
