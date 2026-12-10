@@ -163,8 +163,17 @@ HEAD = ui.head_content(
   function flash(el) { el.classList.remove('gias-flash'); void el.offsetWidth; el.classList.add('gias-flash'); }
   function sync() {
     var t = textEl(); if (!t) return;
-    var k = keys(), off = {};
-    JSON.parse(t.getAttribute('data-removed') || '[]').forEach(function (f) { off[f] = 1; });
+    var k = keys(), off = {}, gone = {}, keep = {};
+    // A removed passage the user keeps anyway (#194) is drawn as kept; its box redraws nothing.
+    document.querySelectorAll('.gias-removed-row[data-fact]').forEach(function (row) {
+      var box = row.querySelector('input[type=checkbox]');
+      if (box ? box.checked : row.hasAttribute('data-kept')) keep[row.dataset.fact] = 1;
+    });
+    JSON.parse(t.getAttribute('data-removed') || '[]').forEach(function (f) { if (!keep[f]) { gone[f] = 1; off[f] = 1; } });
+    // Struck when every fact under the highlight is removed and not kept anyway.
+    t.querySelectorAll('mark[data-facts]').forEach(function (m) {
+      m.classList.toggle('removed', m.dataset.facts.split(' ').every(function (f) { return gone[f]; }));
+    });
     document.querySelectorAll('.gias-fact[data-key]').forEach(function (row) {
       var box = row.querySelector('input[type=checkbox]');
       if ((box && !box.checked) || row.hasAttribute('data-unticked')) (k[row.dataset.key] || []).forEach(function (f) { off[f] = 1; });
@@ -186,7 +195,7 @@ HEAD = ui.head_content(
   }
   var queued = false;
   function later() { if (!queued) { queued = true; requestAnimationFrame(function () { queued = false; sync(); }); } }
-  document.addEventListener('change', function (e) { if (e.target.closest('.gias-fact[data-key]')) sync(); });
+  document.addEventListener('change', function (e) { if (e.target.closest('.gias-fact[data-key], .gias-removed-row')) sync(); });
   new MutationObserver(later).observe(document.documentElement, {childList: true, subtree: true});
   window.addEventListener('resize', later);
   document.addEventListener('toggle', later, true);  // a closed text has no layout to stack
@@ -215,10 +224,18 @@ HEAD = ui.head_content(
     }
     var hit = e.target.closest('.gias-paper-text mark[data-facts]');
     if (hit) {
-      var k = keys(), ids2 = hit.dataset.facts.split(' ');
+      var k = keys(), ids2 = hit.dataset.facts.split(' '), removedRow = null;
+      for (var j = 0; j < ids2.length && !removedRow; j++) removedRow = document.querySelector('.gias-removed-row[data-fact="' + ids2[j] + '"]');
       var key = Object.keys(k).find(function (x) { return k[x].some(function (f) { return ids2.indexOf(f) >= 0; }); });
       var row = key && Array.prototype.find.call(document.querySelectorAll('.gias-fact[data-key]'),
                                                  function (r) { return r.dataset.key === key; });
+      // A struck highlight, or one with no fact row: its line in "Removed by the verifier" says why (#194).
+      if (removedRow && (hit.classList.contains('removed') || !row)) {
+        var list = removedRow.closest('details'); if (list) list.open = true;
+        removedRow.scrollIntoView({block: 'center', behavior: 'smooth'});
+        flash(removedRow);
+        return;
+      }
       if (!row) return;
       var pane = row.closest('.tab-pane');
       if (pane && !pane.classList.contains('active')) {

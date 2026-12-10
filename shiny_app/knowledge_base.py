@@ -20,6 +20,7 @@ from shiny import ui
 from core.dashboard.species_data import get_all_database_links_with_species
 from core.dashboard.overview_metrics import compute_overview_metrics
 from core.registries.topic_registry import StandardTopicRegistry
+from core.fact_memory.views import removal_reason_text
 from core.utils.field_structure import humanize_field_name
 from core.utils.conflict_detection import (
     collect_name_variants,
@@ -439,7 +440,10 @@ def _field_lists(topic_data: dict, show_topic: bool = False) -> list:
     for name, values in topic_data.items():
         out.append(ui.h5(humanize_field_name(name)))
         out.append(ui.tags.ul(*[ui.tags.li(value_text(e["value"]), ui.span(
-            f" — {e['source']}" + (f" · {topic_label(e['topic'])}" if show_topic else ""), class_="text-muted"))
+            f" — {e['source']}" + (f" · {topic_label(e['topic'])}" if show_topic else "")
+            # The verifier removed it, the user kept it anyway (#194).
+            + (f" · kept by you (verifier: {removal_reason_text(e['restored_reason'])})" if e.get("restored_reason") else ""),
+            class_="text-muted"))
             for e in values]))
     return out
 

@@ -266,7 +266,7 @@ def _csv(rows: List[dict], columns: List[str]) -> str:
 # Reading order for a person: what, from where, does it count, then the detail.
 # data/README.txt explains each column; keep the two in step.
 _FACT_COLUMNS = ["fact_id", "topic", "field", "value", "source", "source_type", "status", "in_knowledge_base",
-                 "drop_reason", "quote", "page", "locator", "tags", "entity_tags", "field_kind", "found_by_names",
+                 "drop_reason", "restored_reason", "quote", "page", "locator", "tags", "entity_tags", "field_kind", "found_by_names",
                  "method", "reasoning", "db", "source_id", "char_start", "char_end"]
 _OBS_COLUMNS = ["obs_id", "kind", "source_type", "source_id", "method", "fact_ids", "slots"]
 
@@ -1118,6 +1118,8 @@ FACTS.CSV COLUMNS
   in_knowledge_base  True when the knowledge base and the report count this fact. A kept
                      paper passage counts only once the user merged the paper and left it ticked.
   drop_reason        why a row was removed or dropped
+  restored_reason    papers: the verifier removed this passage for this reason, and the
+                     user kept it anyway
   quote              papers: the exact passage, copied from the paper by code
   page               papers: the page the passage is on
   locator            where in the source: "page 2, chars 11422-11817" in a paper,

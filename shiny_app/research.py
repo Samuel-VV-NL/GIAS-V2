@@ -630,11 +630,54 @@ def _text_legend(tints: dict):
         *[ui.span(ui.span(short_label(topic_label(t)), class_="hl-code"), topic_label(t), class_="hl-tag",
                   style=f"--hl:{tint}") for t, tint in tints.items()],
         " · striped: several topics · ", ui.tags.mark("faded", class_="unticked"), " unticked or not merged · ",
-        ui.tags.mark("struck", class_="removed"), " removed by the verifier. Click a highlight to find its fact; "
-        "\"show in text\" or \"p. N\" on a fact jumps into the text.", class_="gias-muted small")
+        ui.tags.mark("struck", class_="removed"), " removed by the verifier (the list above says why). Click a "
+        "highlight to find its fact; \"show in text\" or \"p. N\" on a fact jumps into the text.", class_="gias-muted small")
 
 
-def paper_text_ui(data: dict | None, translated_from: str | None = None):
+def _restore_js(key: str, topic: str, field_name: str) -> str:
+    target = json.dumps({"key": key, "topic": topic, "field": field_name})
+    return f"Shiny.setInputValue('fact_restore', Object.assign({target}, {{restored: this.checked}}), {{priority: 'event'}})"
+
+
+def _removed_list(rows: list[dict], tints: dict, key: str | None, merged: bool):
+    """Passages the verifier removed, each with why, and a "Keep anyway" box before
+    the merge (#194). The box redraws nothing: the browser un-strikes the highlight."""
+    if not rows:
+        return None
+    kept = sum(1 for r in rows if r["kept"])
+    items = []
+    for r in rows:
+        value = str(r["value"] or "")
+        if merged:
+            choice = ui.span("Kept by you", class_="badge text-bg-light border fw-normal") if r["kept"] else None
+        else:
+            choice = ui.tags.label(ui.tags.input(type="checkbox", class_="form-check-input me-1",
+                                                 checked=True if r["kept"] else None,
+                                                 onchange=_restore_js(key, r["topic"], r["field"])),
+                                   "Keep anyway", class_="small gias-keep-anyway") if key else None
+        items.append(ui.div(
+            ui.div(ui.span(topic_label(r["topic"]), class_="hl-tag", style=f"--hl:{tints.get(r['topic'], '')}"), " ",
+                   ui.strong(r["field"].replace("_", " ").capitalize() + ": "), value[:300] + ("…" if len(value) > 300 else ""),
+                   ui.span(f" p. {r['page']}", class_="gias-muted small") if r["page"] else None),
+            ui.div("Removed: ", r["reason"], "." + ("" if r["placed"] else " Not found in the text, so not highlighted."),
+                   class_="gias-muted small"),
+            choice,
+            class_="gias-removed-row", data_fact=r["fact_id"], data_kept="1" if r["kept"] else None,
+        ))
+    note = ("Tick \"Keep anyway\" where you disagree: a kept passage counts once you merge, marked as kept by you. "
+            "It keeps the field name the extraction gave it."
+            if not merged else "The paper is merged: these choices are final.")
+    return ui.tags.details(
+        ui.tags.summary(f"Removed by the verifier ({len(rows)})" + (f" · {kept} kept by you" if kept else ""),
+                        class_="small fw-semibold"),
+        ui.p(note, class_="gias-muted small mb-1"),
+        *items,
+        class_="gias-removed mb-2",
+    )
+
+
+def paper_text_ui(data: dict | None, translated_from: str | None = None, key: str | None = None,
+                  merged: bool = False):
     """The paper as the text the extraction read, every passage highlighted (#102).
     Built by research_service.paper_text from the fact memory, with the evidence
     package's highlighting, so the app and the export show the same marks."""
@@ -647,6 +690,7 @@ def paper_text_ui(data: dict | None, translated_from: str | None = None):
     return ui.tags.details(
         ui.tags.summary(shell.icon("document"), f" Paper text · {data['placed']} passage"
                         f"{'s' if data['placed'] != 1 else ''} highlighted", class_="gias-paper-summary"),
+        _removed_list(data.get("removed_rows") or [], data["tints"], key, merged),
         _text_legend(data["tints"]),
         ui.p(f"Translated from {translated_from}: this is the English text the extraction read.",
              class_="gias-muted small") if translated_from else None,

@@ -20,6 +20,26 @@ from core.fact_memory.field_kinds import FACT_KINDS
 # Report chapters, in report order; metadata and unreviewed fields are not chapters.
 NOT_CHAPTERS = ("data_metadata", "needs_review")
 
+# Why the verifier or the extraction's code checks removed a paper passage (#194),
+# in words a reader follows. Codes come from verification_agent.py and standard_pipeline.py.
+REMOVAL_REASONS = {
+    "unverified": "the passage does not support the field it was filed under",
+    "partial": "the passage supports only part of the value",
+    "partial-low": "the passage supports only part of the value",
+    "wrong_species": "the passage is about another species",
+    "synthesized": "the value was written by the AI, not copied from the paper",
+    "figure_reference": "the passage only points to a figure or table",
+    "passage_not_found": "the quoted passage was not found in the paper",
+    "duplicate_source": "the same passage was already used for another field",
+    "unexpected_field": "this topic has no such field",
+    "empty_value": "the value was empty",
+    "unsynthesized_value": "the value repeats a long passage instead of answering",
+}
+
+
+def removal_reason_text(code: str | None) -> str:
+    return REMOVAL_REASONS.get(code or "", (code or "unknown").replace("_", " "))
+
 
 def facts(memory: dict) -> List[dict]:
     return [e for e in memory["evidence"] if e["status"] == "kept" and e["field_kind"] in FACT_KINDS
@@ -52,7 +72,8 @@ def facts_by_field(memory: dict, topic: str, tagged: bool = False, also_fields: 
             continue
         entry = {"value": [e["value"]] if item else e["value"], "source": labels.get(e["source_id"], e["source_id"]),
                  "fact_ids": [e["fact_id"]], "source_type": e["source_type"], "topic": e["topic"],
-                 "is_research_data": e["source_type"] == "literature"}
+                 "is_research_data": e["source_type"] == "literature",
+                 "restored_reason": e.get("restored_reason")}
         if key:
             lists[key] = entry
         out[e["field"]].append(entry)

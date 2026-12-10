@@ -99,12 +99,16 @@ def _source_record(meta: dict, local_id: str, pdf_dir: Path) -> dict:
 
 
 def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]], pdf_dir: Path,
-                        markdown_by_id: Dict[str, str]) -> Tuple[list, list, list]:
+                        markdown_by_id: Dict[str, str],
+                        restored: Optional[Dict[str, Dict[str, set]]] = None) -> Tuple[list, list, list]:
     """`approvals`: {source id: {topic: fields the user unticked}} for the papers
     the user merged (`store.paper_approvals`); a kept passage of a merged paper
     that was not unticked is in the knowledge base.
+    `restored`: {source id: {topic: removed fields the user kept anyway}} (#194):
+    such a passage is kept, with the verifier's reason in `restored_reason`.
     Returns (evidence, sources, repeats): repeats are the facts skipped as read
     again from another copy of a paper (`REPEAT_REASON`)."""
+    restored = restored or {}
     evidence, sources, ids, repeats = [], {}, set(), []
     if not extracted_dir.is_dir():
         return evidence, [], repeats
@@ -141,7 +145,8 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
             ids.add(fid)
             return False
 
-        def add(topic: str, field: str, item: dict, status: str, reason: Optional[str]):
+        def add(topic: str, field: str, item: dict, status: str, reason: Optional[str],
+                restored_reason: Optional[str] = None):
             quote = passage_text(item)
             page = item.get("pdf_page_index")
             offsets = quote_offsets(markdown, quote)
@@ -167,6 +172,8 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
                 # Why the extraction picked this passage ("Morphology section | body structure").
                 "reasoning": item.get("reasoning"),
                 "status": status, "drop_reason": reason,
+                # The verifier removed it and the user kept it anyway (#194).
+                "restored_reason": restored_reason,
                 "in_knowledge_base": (status == "kept" and local_id in approvals
                                       and field not in approvals[local_id].get(topic, ())),
                 # Raw AI marks, or None when the passage was never tagged; replaced by
@@ -186,10 +193,16 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
             for field, item in data.items():
                 if isinstance(item, dict):
                     add(topic, field, item, "kept", None)
+        kept_anyway = restored.get(local_id, {})
         for topic, path in sorted(removed_files.items()):
             for field, item in (_read(path).get("removed_fields") or {}).items():
-                if isinstance(item, dict):
-                    add(topic, field, item, "removed", item.get("removal_reason") or "unverified")
+                if not isinstance(item, dict):
+                    continue
+                reason = item.get("removal_reason") or "unverified"
+                if field in kept_anyway.get(topic, ()):
+                    add(topic, field, item, "kept", None, restored_reason=reason)
+                else:
+                    add(topic, field, item, "removed", reason)
         # Values read from a figure (#150): no passage in the text, so no quote and no
         # passage marks. Only values the user approved next to the image get here.
         for fig in _approved_figure_values(folder):
@@ -207,7 +220,7 @@ def literature_evidence(extracted_dir: Path, approvals: Dict[str, Dict[str, set]
                 "char_start": None, "char_end": None, "verdict": None,
                 "reasoning": f"Read by {fig.get('read_by')} from figure {fig.get('figure_id')}"
                              f" ({fig.get('caption') or 'no caption'}); approved by the user.",
-                "status": "kept", "drop_reason": None,
+                "status": "kept", "drop_reason": None, "restored_reason": None,
                 # Approved values reach the figures file only at merge (#150), so they are in
                 # the knowledge base while their paper stays merged: the review rule (#108).
                 "in_knowledge_base": local_id in approvals,

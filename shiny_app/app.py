@@ -1222,6 +1222,7 @@ def server(input, output, session):
         merge = RUNNER.latest(ws, MERGE)
         source = dict(source)  # a copy: research_view's value must stay untouched
         rejected = source.pop("rejected_facts", None)
+        source.pop("restored_facts", None)  # "Keep anyway" (#194): the browser shows it, nothing redraws
         figures_approved = source.pop("figure_values_approved", None)
         _set_changed(study_view, research.StudyView(
             key=key, source=source,
@@ -1253,7 +1254,7 @@ def server(input, output, session):
         results = view.source.get("extraction_results") or {}
         _set_changed(paper_text_key, (view.source.get("id", view.key), view.source.get("translated_from"),
                                       tuple(sorted((t, (r or {}).get("extraction_status")) for t, r in results.items())),
-                                      bool(view.source.get("merged"))))
+                                      bool(view.source.get("merged")), view.key))
 
     @render.ui
     async def paper_text():
@@ -1269,7 +1270,7 @@ def server(input, output, session):
             logger.exception("Paper text could not be built")
             return ui.p("The paper text could not be shown right now; it appears again once the paper changes.",
                         class_="gias-muted small mt-3")
-        return research.paper_text_ui(data, key[1])
+        return research.paper_text_ui(data, key[1], key=key[4], merged=key[3])
 
     @render.ui
     def study_extract_button():
@@ -1339,6 +1340,15 @@ def server(input, output, session):
         if not isinstance(t, dict):
             return
         RESEARCH.mutate(workspace_id(), lambda s: research_service.set_fact_included(s, t.get("key"), t.get("topic"), t.get("field"), bool(t.get("included"))))
+
+    @reactive.effect
+    @reactive.event(input.fact_restore)
+    def _fact_restore():
+        t = input.fact_restore()
+        if not isinstance(t, dict):
+            return
+        RESEARCH.mutate(workspace_id(), lambda s: research_service.set_fact_restored(
+            s, t.get("key"), t.get("topic"), t.get("field"), bool(t.get("restored"))))
 
     @reactive.effect
     @reactive.event(input.figure_toggle)

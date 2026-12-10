@@ -61,14 +61,15 @@ def _inputs(workspace: Path, uid: str) -> Iterable[Path]:
     yield MAPPING_FILE
 
 
-def _fingerprint(workspace: Path, uid: str, markdown: dict, approvals: dict) -> str:
+def _fingerprint(workspace: Path, uid: str, markdown: dict, approvals: dict, restored: dict) -> str:
     """Changes when an input file is added, removed or rewritten, or the paper
-    markdown, the user's paper approvals or the build code change. The workspace
-    snapshot is rewritten on every navigation, so only what is read from it
-    counts, not its mtime."""
+    markdown, the user's paper approvals, the removed passages they kept (#194)
+    or the build code change. The workspace snapshot is rewritten on every
+    navigation, so only what is read from it counts, not its mtime."""
     h = hashlib.sha1(f"v{BUILD_VERSION}".encode())
-    h.update(json.dumps({k: {t: sorted(f) for t, f in v.items()} for k, v in approvals.items()},
-                        sort_keys=True).encode())
+    for decisions in (approvals, restored):
+        h.update(json.dumps({k: {t: sorted(f) for t, f in v.items()} for k, v in decisions.items()},
+                            sort_keys=True).encode())
     for p in sorted(_inputs(workspace, uid)):
         st = p.stat()
         h.update(f"{p}|{st.st_size}|{st.st_mtime_ns}".encode())
@@ -139,10 +140,20 @@ def paper_approvals(workspace: Path, universal_id: str) -> Dict[str, Dict[str, s
     no longer infers approval from the categorized files.
     Older snapshots saved an unticked set as the string "set()": empty.
     """
+    return _fact_sets(workspace, universal_id, "rejected_facts", merged_only=True)
+
+
+def paper_restored(workspace: Path, universal_id: str) -> Dict[str, Dict[str, set]]:
+    """{source id: {topic: removed fields the user kept anyway}} (#194), merged or not:
+    a kept-anyway passage is drawn as kept in the paper view before the merge too."""
+    return _fact_sets(workspace, universal_id, "restored_facts", merged_only=False)
+
+
+def _fact_sets(workspace: Path, universal_id: str, key: str, merged_only: bool) -> Dict[str, Dict[str, set]]:
+    """{source id: {topic: set of fields}} from the search's per-source `key` (`_search_sources`)."""
     sources = _search_sources(workspace, universal_id)
-    return {s.get("id", key): {topic: set(v) for topic, v in (s.get("rejected_facts") or {}).items()
-                               if isinstance(v, list)}
-            for key, s in sources.items() if isinstance(s, dict) and s.get("merged")}
+    return {s.get("id", k): {topic: set(v) for topic, v in (s.get(key) or {}).items() if isinstance(v, list)}
+            for k, s in sources.items() if isinstance(s, dict) and (s.get("merged") or not merged_only)}
 
 
 def latest_runlog(workspace: Path, uid: str) -> List[dict]:
@@ -169,12 +180,12 @@ def build_memory(workspace: Path, universal_id: str) -> dict:
     workspace = Path(workspace)
     with _lock(workspace, universal_id):
         return _build(workspace, universal_id, paper_markdown(workspace, universal_id),
-                      paper_approvals(workspace, universal_id))
+                      paper_approvals(workspace, universal_id), paper_restored(workspace, universal_id))
 
 
-def _build(workspace: Path, universal_id: str, markdown: dict, approvals: dict) -> dict:
+def _build(workspace: Path, universal_id: str, markdown: dict, approvals: dict, restored: dict) -> dict:
     # Taken before reading: an input written during the build makes the next load rebuild.
-    fingerprint = _fingerprint(workspace, universal_id, markdown, approvals)
+    fingerprint = _fingerprint(workspace, universal_id, markdown, approvals, restored)
     resolution = {}
     if _resolution_path(workspace, universal_id).is_file():
         with open(_resolution_path(workspace, universal_id), encoding="utf-8") as f:
@@ -188,7 +199,8 @@ def _build(workspace: Path, universal_id: str, markdown: dict, approvals: dict) 
         workspace / "extracted_data" / universal_id,
         approvals,
         workspace / "research_pdfs",
-        markdown)
+        markdown,
+        restored)
     evidence = db_evidence + lit_evidence
     names = resolution.get("synonym_list") or [resolution.get("corrected_name")]
     observations = database_observations(db_evidence) + passage_observations(lit_evidence, lit_sources, names)
@@ -243,9 +255,11 @@ def load_memory(workspace: Path, universal_id: str, rebuild: bool = False) -> di
         if (out / "build_log.json").is_file():
             with open(out / "build_log.json", encoding="utf-8") as f:
                 log = json.load(f)
-        markdown, approvals = paper_markdown(workspace, universal_id), paper_approvals(workspace, universal_id)
-        if rebuild or not log or log.get("fingerprint") != _fingerprint(workspace, universal_id, markdown, approvals):
-            log = _build(workspace, universal_id, markdown, approvals)
+        markdown = paper_markdown(workspace, universal_id)
+        approvals, restored = paper_approvals(workspace, universal_id), paper_restored(workspace, universal_id)
+        if rebuild or not log or log.get("fingerprint") != _fingerprint(workspace, universal_id, markdown, approvals,
+                                                                         restored):
+            log = _build(workspace, universal_id, markdown, approvals, restored)
         with open(out / "sources.json", encoding="utf-8") as f:
             sources = json.load(f)
         evidence = _read_jsonl(out / "evidence.jsonl")

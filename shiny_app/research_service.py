@@ -292,6 +292,7 @@ def paper_text(workspace: Path, universal_id: str, paper_id: str) -> dict | None
     from core.fact_memory import load_memory
     from core.fact_memory.evidence_package import highlight_html, page_dividers, topic_tints
     from core.fact_memory.store import paper_markdown
+    from core.fact_memory.views import removal_reason_text
 
     markdown = paper_markdown(workspace, universal_id).get(paper_id)
     if not markdown:
@@ -311,12 +312,28 @@ def paper_text(workspace: Path, universal_id: str, paper_id: str) -> dict | None
             {"start": e["char_start"], "end": e["char_end"], "fact_id": e["fact_id"], "topic": e["topic"],
              "status": "kept" if e["status"] == "kept" else "removed"} for e in placed], tints)),
         "tints": tints,
-        "removed": [e["fact_id"] for e in passages if e["status"] != "kept"],
+        # Every passage the verifier removed, kept anyway or not: the browser strikes the
+        # ones whose "Keep anyway" box is unticked, so ticking never redraws the text (#194).
+        "removed": [e["fact_id"] for e in passages if e["status"] == "removed" or e.get("restored_reason")],
+        "removed_rows": [{"fact_id": e["fact_id"], "topic": e["topic"], "field": e["field"], "value": e.get("value"),
+                          "page": e.get("page"), "placed": e.get("char_start") is not None,
+                          "reason": removal_reason_text(e.get("restored_reason") or e.get("drop_reason")),
+                          "kept": bool(e.get("restored_reason"))}
+                         for e in sorted(passages, key=lambda e: (list(tints).index(e["topic"]), _page_number(e)))
+                         if e["status"] == "removed" or e.get("restored_reason")],
         "keys": keys,
         "placed": len(placed),
         "unplaced": [{"field": e["field"], "topic": e["topic"], "text": e.get("quote") or e.get("value")}
-                     for e in passages if e.get("char_start") is None],
+                     for e in passages if e.get("char_start") is None and e["status"] == "kept"
+                     and not e.get("restored_reason")],  # removed ones are listed in removed_rows
     }
+
+
+def _page_number(e: dict) -> int:
+    try:
+        return int(e.get("page"))
+    except (TypeError, ValueError):
+        return 10_000
 
 
 def source_metadata(source: dict) -> dict:
@@ -534,23 +551,43 @@ def extract_source_job(store, key: str, extra_topics: list[str], species_name: s
     return {"topics": topics}
 
 
-def rejected_facts(source: dict, topic: str) -> set[str]:
-    """Facts the user unticked. Older snapshots saved these sets as the
-    string "set()" (json default=str); anything not a list counts as empty."""
-    value = (source.get("rejected_facts") or {}).get(topic)
+def _fact_set(source: dict, name: str, topic: str) -> set[str]:
+    """One topic's fields in the source's `name` set. Older snapshots saved these
+    sets as the string "set()" (json default=str); anything not a list counts as empty."""
+    value = (source.get(name) or {}).get(topic)
     return set(value) if isinstance(value, list) else set()
+
+
+def rejected_facts(source: dict, topic: str) -> set[str]:
+    """Facts the user unticked."""
+    return _fact_set(source, "rejected_facts", topic)
+
+
+def restored_facts(source: dict, topic: str) -> set[str]:
+    """Removed facts the user kept anyway (#194)."""
+    return _fact_set(source, "restored_facts", topic)
+
+
+def _set_fact_flag(source: dict, name: str, topic: str, field: str, on: bool) -> None:
+    fields = _fact_set(source, name, topic)
+    (fields.add if on else fields.discard)(field)
+    if not isinstance(source.get(name), dict):
+        source[name] = {}
+    source[name][topic] = sorted(fields)
 
 
 def set_fact_included(state: dict, key: str, topic: str, field: str, included: bool) -> None:
     source = existing_source(state, key)
-    if source is None:
-        return
-    rejected = rejected_facts(source, topic)
-    (rejected.discard if included else rejected.add)(field)
-    source.setdefault("rejected_facts", {})
-    if not isinstance(source["rejected_facts"], dict):
-        source["rejected_facts"] = {}
-    source["rejected_facts"][topic] = sorted(rejected)
+    if source is not None:
+        _set_fact_flag(source, "rejected_facts", topic, field, not included)
+
+
+def set_fact_restored(state: dict, key: str, topic: str, field: str, restored: bool) -> None:
+    """Keep (or drop again) a fact the verifier removed. After a merge the facts are
+    history, as for ticks: nothing changes."""
+    source = existing_source(state, key)
+    if source is not None and not source.get("merged"):
+        _set_fact_flag(source, "restored_facts", topic, field, restored)
 
 
 def merge_source_job(store, workspace_state, key: str, universal_id: str, update) -> dict:
@@ -569,6 +606,10 @@ def merge_source_job(store, workspace_state, key: str, universal_id: str, update
         if result.get("extraction_status") != "success" or not data:
             continue
         n = sum(1 for field in data if field not in rejected_facts(source, topic))
+        if n:
+            by_topic[topic] = by_topic.get(topic, 0) + n
+    for topic in source.get("restored_facts") or {}:
+        n = len(restored_facts(source, topic) - rejected_facts(source, topic))
         if n:
             by_topic[topic] = by_topic.get(topic, 0) + n
     for _, value, _ in approved_figure_values(source):
