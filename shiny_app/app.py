@@ -187,13 +187,13 @@ def _reports_dir() -> Path:
 
 
 def _build_evidence_package(species_name: str, universal_id: str, report_filename: str, full_text: bool,
-                            report_topics: list[str]) -> str | None:
+                            report_topics: list[str], report_pages: dict | None = None) -> str | None:
     """Evidence package zip (#57, #104) next to the report, with the report inside;
     returns its file name. None if it fails: the report is still kept."""
     stem = _UNSAFE_NAME_CHARS.sub("_", f"{species_name}_GIAS_{datetime.now():%Y-%m-%d_%H%M}").strip("._")
     try:
         build_package(get_session_cache_base(create=False), universal_id, _reports_dir() / f"{stem}.zip",
-                      _reports_dir() / report_filename, full_text, report_topics)
+                      _reports_dir() / report_filename, full_text, report_topics, report_pages)
     except Exception:
         logger.exception("Evidence package failed")
         return None
@@ -228,7 +228,7 @@ def _build_report(species_name: str, universal_id: str, categories: list[str], r
     report = {
         "filename": filename,
         "package": _build_evidence_package(species_name, universal_id, filename, full_text,
-                                           result.get("categories_included", [])),
+                                           result.get("categories_included", []), result.get("chapter_pages")),
         "full_text": full_text,
         "universal_id": universal_id,
         "categories": list(categories),

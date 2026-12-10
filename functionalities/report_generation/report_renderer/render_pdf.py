@@ -56,12 +56,22 @@ def _relative_package_links(document, pdf) -> None:
             action["URI"] = pydyf.String(str(uri.string)[len(_PACKAGE_LINK):])
 
 
-def render_report_pdf(context: dict) -> bytes:
-    """Render the report context to PDF bytes (matches the pipeline's
-    in-memory pdf_bytes contract — no file is written)."""
+def render_report_pdf(context: dict) -> tuple:
+    """Render the report context to (PDF bytes, {topic: page its chapter starts
+    on}). No file is written. The pages let the evidence package link each topic
+    to its chapter (report.pdf#page=N, #202); they come from the laid-out
+    document, so they match the PDF exactly."""
     template = _env.get_template("report.html.jinja")
     # `assets` resolves {{ assets }}/guardias-logo.png to the bundled logo.
     html_str = template.render(report=context, assets=str(TEMPLATES_DIR))
-    return HTML(string=html_str, base_url=str(TEMPLATES_DIR)).write_pdf(
-        stylesheets=[str(TEMPLATES_DIR / "report.css")], finisher=_relative_package_links,
-    )
+    document = HTML(string=html_str, base_url=str(TEMPLATES_DIR)).render(
+        stylesheets=[str(TEMPLATES_DIR / "report.css")])
+    first_page = {}
+    for number, page in enumerate(document.pages, start=1):
+        for anchor in page.anchors:
+            first_page.setdefault(anchor, number)
+    # The template anchors chapter i (1-based) as "sec-i".
+    chapter_pages = {sec["topic"]: first_page[f"sec-{i}"]
+                     for i, sec in enumerate(context.get("sections", []), start=1)
+                     if sec.get("topic") and f"sec-{i}" in first_page}
+    return document.write_pdf(finisher=_relative_package_links), chapter_pages

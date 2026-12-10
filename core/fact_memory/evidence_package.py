@@ -96,6 +96,17 @@ def topic_pages(memory: dict) -> Dict[str, str]:
     return {t: f"{_TOPICS}/{_unique(_slug(t), used)}" for t in sorted(topics)}
 
 
+def source_files(memory: dict) -> Dict[str, str]:
+    """Each source's file in the package, from the package folder: a paper's
+    highlighted page, a database's reply as received. The report links to these
+    too (#202), so both read the paths from here and never disagree."""
+    uid = memory["build_log"]["universal_id"]
+    pages = paper_pages(memory)
+    return {src["source_id"]: (f"{_DATABASES}/{src['file'].split(f'{uid}/', 1)[1]}"
+                               if src["source_type"] == "database" else f"{pages[src['source_id']]}.html")
+            for src in memory["sources"]}
+
+
 def _topic_label(key: str) -> str:
     topic = StandardTopicRegistry.get_topic(key)
     return topic.display_name if topic else key.replace("_", " ").title()
@@ -368,7 +379,7 @@ border:1px solid rgba(16,42,56,.25);border-radius:3px;padding:0 .3rem;margin-rig
 .hl-page{display:block;margin:1rem 0 .4rem;padding-top:.3rem;border-top:1px solid #DBE6EA;color:#6A828F;
 font:600 .75rem system-ui,sans-serif}table{border-collapse:collapse;width:100%;font-size:.85rem}
 td,th{border:1px solid #DBE6EA;padding:.3rem .4rem;vertical-align:top;text-align:left}
-.muted{color:#6A828F}.wide{overflow-x:auto}.num{text-align:right}
+.muted{color:#6A828F}.report-link a{font-weight:600}.wide{overflow-x:auto}.num{text-align:right}
 .report{display:inline-block;margin:.5rem 0 1rem;padding:.5rem 1rem;border-radius:6px;background:#102A38;color:#fff;
 text-decoration:none}a.hl-tag{text-decoration:none}
 .pkg-nav{position:sticky;top:0;z-index:10;background:#fff;display:flex;flex-wrap:wrap;gap:.3rem 1.1rem;align-items:center;
@@ -855,11 +866,13 @@ _NOT_COUNTED = {"unticked": "not used: unticked, or its paper not merged", "remo
                 "dropped": "dropped: empty, a duplicate or a code default"}
 
 
-def _topic_page(topic: str, memory: dict, links: Dict[str, str], names: Dict[str, str], in_report: bool) -> str:
+def _topic_page(topic: str, memory: dict, links: Dict[str, str], names: Dict[str, str], in_report: bool,
+                report_page: Optional[int] = None) -> str:
     """topics/<topic>.html (#186): the sources that feed one topic, and its facts
     grouped by field, each linking to its highlighted passage or database reply.
     Facts the knowledge base does not count are listed after, with the reason,
-    so a highlight's tag never leads to a page without its passage."""
+    so a highlight's tag never leads to a page without its passage.
+    `report_page`: the page its chapter starts on in report.pdf, linked (#202)."""
     label = _topic_label(topic)
     counted_ids = {e["fact_id"] for e in facts(memory)}
     evidence = [e for e in memory["evidence"] if e["topic"] == topic and e["field_kind"] in FACT_KINDS]
@@ -894,6 +907,8 @@ def _topic_page(topic: str, memory: dict, links: Dict[str, str], names: Dict[str
             f"{_count(len(per_source), 'source')} in the knowledge base · "
             f"{'a section of the report' if in_report else 'not in this report'}. Each fact links to the passage "
             "highlighted in its paper, or to the database reply.</p>"
+            + (f'<p class="report-link"><a href="../report.pdf#page={report_page}">&#9656; Read this chapter in the '
+               f'report (page {report_page})</a></p>' if in_report and report_page else "")
             + (f"<h2>Sources</h2><ul>{sources}</ul><h2>Facts</h2>{by_field(counted)}" if counted
                else "<p class='muted'>No facts in the knowledge base for this topic.</p>")
             + (f"<h2>Not counted ({len(left_out)})</h2><p class='muted'>In the package, but not in the knowledge "
@@ -1267,14 +1282,17 @@ def _sqlite_bytes(memory: dict, fact_rows: List[dict], sources: List[dict], raw_
 
 
 def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf: Optional[Path] = None,
-                  full_text: bool = False, report_topics: Optional[List[str]] = None) -> Path:
+                  full_text: bool = False, report_topics: Optional[List[str]] = None,
+                  report_pages: Optional[Dict[str, int]] = None) -> Path:
     """Write the evidence package zip to out_path and return it. Everything sits
     in one folder named after the zip (out_path.stem). `report_topics`: the
-    sections the report includes, so the graph points only those at the report."""
+    sections the report includes, so the graph points only those at the report.
+    `report_pages`: {topic: page its chapter starts on}, so each topic page links
+    to its chapter in report.pdf (#202)."""
     workspace = Path(workspace)
     memory = load_memory(workspace, universal_id)
     markdown = paper_markdown(workspace)
-    links: Dict[str, str] = {}  # source_id -> its file, relative to the package folder
+    links = source_files(memory)  # source_id -> its file, relative to the package folder
     raw_bodies: Dict[str, tuple] = {}
     pages = paper_pages(memory)
     root = out_path.stem
@@ -1302,7 +1320,6 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
         for src in memory["sources"]:
             if src["source_type"] == "database":
                 rel = src["file"].split(f"{universal_id}/", 1)[1]
-                links[src["source_id"]] = f"{_DATABASES}/{rel}"
                 if (raw_dir / rel).is_file():
                     z.write(raw_dir / rel, f"{root}/{_DATABASES}/{rel}")
                     raw_bodies[src["source_id"]] = (f"{_DATABASES}/{rel}",
@@ -1314,7 +1331,6 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
             page_html, paper_md[src["source_id"]] = _paper_files(src, passages, markdown.get(src["local_id"]),
                                                                  full_text, topic_links)
             put_page(f"{page}.html", page_html)
-            links[src["source_id"]] = f"{page}.html"
             pdf = workspace / "research_pdfs" / f"{src['local_id']}.pdf"
             if src.get("user_upload") and pdf.is_file():
                 z.write(pdf, f"{root}/{_UPLOADS}/{_slug(src.get('upload_name') or src['local_id'])}")
@@ -1329,7 +1345,8 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
         put_page("provenance.html", _provenance_page(memory, links, has_report, report_topics, topic_links))
         for topic, path in topic_links.items():
             put_page(path, _topic_page(topic, memory, links, names,
-                                       report_topics is None or topic in report_topics))
+                                       report_topics is None or topic in report_topics,
+                                       (report_pages or {}).get(topic) if has_report else None))
         species = memory["build_log"].get("species_name") or universal_id
         put("README.txt", _README.format(species=species))
         put(f"{_DATA}/README.txt", _DATA_README)

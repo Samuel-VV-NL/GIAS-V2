@@ -207,7 +207,9 @@ a.evidence__passage{ color:var(--ocean); text-decoration:none; font-family:var(-
    7 · NARRATIVE  (Layer 4 LLM prose) + omitted-data note
    ============================================================ */
 .narrative{ margin:0 0 15px; }
-a.cite{ color:var(--ocean); text-decoration:none; }          /* inline citation: opens the fact in the package */
+a.cite{ color:var(--ocean); text-decoration:none; }
+.sec-facts{ display:inline-block; margin-top:3px; font-family:var(--mono); font-size:8pt; color:var(--ocean); text-decoration:none; }
+.chapter-sources{ font-size:8.5pt; color:var(--slate); margin:-6px 0 14px; display:flex; flex-wrap:wrap; gap:5px; align-items:center; }          /* inline citation: opens the fact in the package */
 .chartfig{ margin:4px 0 16px; }
 .glance{ margin:0 0 16px; }
 .glance__row{ margin:0 0 7px; line-height:1.5; }

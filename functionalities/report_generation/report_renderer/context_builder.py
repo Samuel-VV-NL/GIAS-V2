@@ -17,6 +17,7 @@ is cached persistently by phylopic.py.
 from __future__ import annotations
 
 import logging
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -94,6 +95,8 @@ def build_report_context(
     memory = _load_memory(universal_id)
     resolve = _fact_resolver(memory)
     figures = _figures(memory, assets_dir)
+    chapter_links = _chapter_links(memory, cites)
+    _link_database_replies(references, memory)
 
     # --- sections (Layer-1 order) ----------------------------------------
     sections = []
@@ -131,6 +134,9 @@ def build_report_context(
             continue
         sections.append({
             "title": builder._humanize_category_name(cat),
+            "topic": cat,
+            # the chapter's topic page in the evidence package, its fact count and sources (#202)
+            **chapter_links(cat),
             # flags the chapter the distribution maps (after the summary) and
             # the conflict table (at the end) render in.
             "is_distribution": cat == "distribution_and_status",
@@ -145,7 +151,8 @@ def build_report_context(
     # External IDs but no taxonomy section selected → emit a minimal section.
     if external_ids:
         sections.insert(0, {
-            "title": "Taxonomic Identity", "is_distribution": False, "is_ai_generated": False,
+            "title": "Taxonomic Identity", "topic": "taxonomic_identity", **chapter_links("taxonomic_identity"),
+            "is_distribution": False, "is_ai_generated": False,
             "summary": [], "figures": [], "unsummarised": {"facts": 0, "papers": 0},
             "facts": [], "classification": None, "conflict": None,
             "clouds": [external_ids], "tables": [], "notes": [],
@@ -243,6 +250,60 @@ def _figures(memory: Optional[dict], assets_dir: Path) -> Dict[str, Dict[str, An
     except Exception as e:
         logger.warning("Report figures failed: %s", e)
         return {}
+
+
+def _chapter_links(memory: Optional[dict], cites: Dict[str, Dict[str, Any]]) -> Callable[[str], Dict[str, Any]]:
+    """topic -> {topic_href, topic_count, sources_line} (#202): the chapter's page in
+    the evidence package (START_HERE when it has none), how many knowledge-base
+    facts and sources it rests on, and one chip per source (◆ database, ¶ paper)
+    opening that source in the package, with its fact count in this chapter.
+    A database searched under several names is one chip, opening the name that
+    gave the most facts here."""
+    empty = {"topic_href": "START_HERE.html", "topic_count": None, "sources_line": []}
+    if memory is None:
+        return lambda topic: empty
+    from core.fact_memory import views
+    from core.fact_memory.evidence_package import source_files, topic_pages
+    pages, files, labels = topic_pages(memory), source_files(memory), views.report_labels(memory)
+    kinds = {s["source_id"]: s["source_type"] for s in memory["sources"]}
+    per_topic: Dict[str, Counter] = defaultdict(Counter)
+    for e in views.facts(memory):
+        per_topic[e["topic"]][e["source_id"]] += 1
+
+    def links(topic: str) -> Dict[str, Any]:
+        counts = per_topic.get(topic)
+        if not counts:
+            return {**empty, "topic_href": f"{pages[topic]}.html" if topic in pages else empty["topic_href"]}
+        by_label: Dict[str, List[str]] = defaultdict(list)
+        for sid, _ in counts.most_common():
+            by_label[labels.get(sid, sid)].append(sid)
+        chips = []
+        for label, sids in sorted(by_label.items(), key=lambda kv: -sum(counts[s] for s in kv[1])):
+            c = cites.get(label)
+            chips.append({"label": c["short"] if c else label, "paper": kinds.get(sids[0]) == "literature",
+                          "href": files.get(sids[0], ""), "n": sum(counts[s] for s in sids)})
+        return {"topic_href": f"{pages[topic]}.html" if topic in pages else empty["topic_href"],
+                "topic_count": {"facts": sum(counts.values()), "sources": len(counts)}, "sources_line": chips}
+
+    return links
+
+
+def _link_database_replies(references: List[Dict[str, Any]], memory: Optional[dict]) -> None:
+    """Give each database reference's per-name links the reply file the package
+    holds for that name (`package_file`, #202), as paper references already link
+    their highlighted page."""
+    if memory is None:
+        return
+    from core.fact_memory.evidence_package import source_files
+    files = source_files(memory)
+    by_name = {(s.get("db"), name): s["source_id"] for s in memory["sources"] if s["source_type"] == "database"
+               for name in s.get("found_by_names") or []}
+    for ref in references:
+        dbs = ("WRiMS", "WoRMS") if ref.get("key") in ("WRiMS", "WoRMS") else (ref.get("key"),)
+        for v in ref.get("variant_links") or []:
+            sid = next((by_name[(db, v.get("name"))] for db in dbs if (db, v.get("name")) in by_name), None)
+            if sid in files:
+                v["package_file"] = files[sid]
 
 
 def _fact_resolver(memory: Optional[dict]) -> Callable[[str], Optional[Dict[str, Any]]]:

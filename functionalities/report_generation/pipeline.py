@@ -119,6 +119,7 @@ def run_report_generation_pipeline(
             - pdf_bytes: bytes (if successful)
             - report_filename: str (if successful)
             - categories_included: List[str] (if successful)
+            - chapter_pages: {topic: first page of its chapter} (if successful)
             - error: str (if failed)
     """
     # Merge caller's include flags over the defaults (None → all on).
@@ -221,7 +222,7 @@ def run_report_generation_pipeline(
                 include=effective_include,
                 assets_dir=assets_dir,
             )
-            pdf_bytes = render_report_pdf(context)
+            pdf_bytes, chapter_pages = render_report_pdf(context)
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         safe_name = species_name.replace(' ', '_').replace('/', '_')
@@ -234,7 +235,9 @@ def run_report_generation_pipeline(
             'success': True,
             'pdf_bytes': pdf_bytes,
             'report_filename': pdf_filename,
-            'categories_included': categories_included
+            'categories_included': categories_included,
+            # {topic: page its chapter starts on}: the evidence package links to it (#202)
+            'chapter_pages': chapter_pages,
         }
 
     except Exception as e:
