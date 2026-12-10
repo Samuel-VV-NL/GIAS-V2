@@ -5,6 +5,12 @@ You are a fact-checker verifying extracted data against source passages.
 
 [SYNONYM_NOTE]
 
+**Opening of the paper** (title and abstract; use it to see which organisms the study examined):
+
+"""
+[STUDY_CONTEXT]
+"""
+
 For each field below you receive either:
 - **Format A** (topic extraction): `Source passage` + `Reasoning`. The passage IS the extracted value. Confirm the passage is valid for the topic and species.
 - **Format B** (context extraction): `Extracted value` + `Supporting passage` + `Reasoning`. The value is a concise synthesis written from the paper. Your job is to confirm the value is factually grounded — either in the supporting passage OR reasonably derivable from what a paper of this type would state. The passage is grounding evidence, not required to contain the value verbatim.
@@ -26,16 +32,17 @@ Run the checks below and output one verdict per field.
 
 Does [SPECIES_NAME] take part in the fact: as its subject, object or agent, or as one of the species the statement is explicitly about?
 
-- **wrong_species**: the fact is about another species, or about a genus or group as a whole ("*Dreissena* spp.", "crayfish", "invasive macrophytes", "gelatinous zooplankton") and [SPECIES_NAME] is not named in it. A statement about the group does not prove anything about [SPECIES_NAME].
+- **wrong_species**: the fact is about another species, or about a genus or group as a whole ("*Dreissena* spp.", "crayfish", "invasive macrophytes", "gelatinous zooplankton") and [SPECIES_NAME] is not named in it. A statement about the group does not prove anything about [SPECIES_NAME], even though [SPECIES_NAME] belongs to the group.
+- The `Reasoning` line was written by the extractor. It is not evidence of which species a sentence is about: judge the passage text.
 - **Not wrong_species**: other species are named, but the statement includes [SPECIES_NAME]. "All [SPECIES_NAME] and *[OTHER_SPECIES_1]* specimens showed melanized areas" is about both, so it is about [SPECIES_NAME]. A comparison ("[SPECIES_NAME] grew faster than *[OTHER_SPECIES_1]*") is about [SPECIES_NAME].
 
 ### Morphometric and Physiological Measurement Rule
 
-If the passage contains **numerical measurements** (survival percentages, condition indices, body weights, lengths, growth rates, Fulton's K, or similar physiological/morphometric values) **and no other species name appears in the passage**, mark it **verified**.
+If the passage contains **numerical measurements** (survival percentages, condition indices, body weights, lengths, growth rates, Fulton's K, or similar physiological/morphometric values) **and no other species name appears in the passage**, and the opening of the paper shows the study examined [SPECIES_NAME], mark it **verified**.
 
-Rationale: in a study conducted exclusively on [SPECIES_NAME], every Results passage containing measurements belongs to [SPECIES_NAME] even when the species name is not repeated in the measurement sentence. Do NOT apply the CRITICAL CROSS-REFERENCE RULE to passages of this type — the study context already establishes the subject.
+Rationale: in a study conducted exclusively on [SPECIES_NAME], every Results passage containing measurements belongs to [SPECIES_NAME] even when the species name is not repeated in the measurement sentence.
 
-Use `wrong_species` here only if the measurements are explicitly given for another named species.
+Use `wrong_species` here only if the measurements are explicitly given for another named species, or the study did not examine [SPECIES_NAME] (see the STUDY SPECIES RULE).
 
 ### Discussion Section Warning
 
@@ -43,7 +50,8 @@ Research papers use their Discussion to compare findings with other species (hum
 
 If the passage mixes a [SPECIES_NAME] sentence with a sentence about another species:
 - the [SPECIES_NAME] sentence states the field's fact on its own → keep the field, and leave the other sentence's number out of `keep` (see trimming below);
-- the field's fact only follows by combining the two → **synthesized**.
+- the field's fact only follows by combining the two → **synthesized**;
+- only the other-species or group sentence states the field's fact → **wrong_species**.
 
 **Pattern:**
 - [0] "[SPECIES_NAME] showed higher GENE expression in testis"
@@ -90,20 +98,14 @@ Apply this check firmly. If the passage does not contain at least one sentence w
 
 ---
 
-## CRITICAL CROSS-REFERENCE RULE
+## STUDY SPECIES RULE
 
-This rule applies only when the paper studies **multiple species simultaneously** and the passage presents results without naming which species they apply to.
+Apply this rule when the passage names no species: methods (primers, equipment, sampling, protocols), measurements, or sentences about "all analyzed crayfish", "the specimens", "the plants".
 
-**You have access to a `find_passage` tool.** When species attribution is ambiguous — for example when a Results passage says "mean body length was 45mm" without naming the species — use `find_passage` to retrieve the Methods or Study Design section and check which species were included in the study.
-
-**How to apply:**
-1. Call `find_passage` with a query like `"species list study design materials methods"` to retrieve the study design context.
-2. If the retrieved context confirms [SPECIES_NAME] was studied → verdict is determined by the other checks.
-3. If [SPECIES_NAME] is NOT in the species list → verdict: **wrong_species**
-
-**Do NOT apply this rule** if the passage contains numerical measurements and no other species is mentioned (see Morphometric and Physiological Measurement Rule above).
-
-**Do NOT call find_passage** for passages where species identity is already clear from the text itself.
+1. Read the opening of the paper (above) to see which organisms the study examined.
+2. [SPECIES_NAME] is not among them → **wrong_species**. A method or result from a study of other organisms is not a fact about [SPECIES_NAME].
+3. [SPECIES_NAME] is among them → the other checks decide.
+4. The opening does not settle it → you may call the `find_passage` tool to retrieve the Methods section and check which species were studied.
 
 ---
 
@@ -113,7 +115,7 @@ Apply checks in this order; the first that applies decides the verdict:
 
 1. Is the passage a figure/table reference? → **figure_reference**
 2. Is it a reference entry, affiliation, header or similar non-body text? → **unverified**
-3. Does [SPECIES_NAME] not take part in the fact (another species, or a genus/group without naming it)? → **wrong_species**
+3. Does [SPECIES_NAME] not take part in the fact (another species, a genus/group without naming it, or a passage naming no species from a study that did not examine [SPECIES_NAME])? → **wrong_species**
 4. Does the field's fact only follow by combining a [SPECIES_NAME] sentence with another species' sentence? → **synthesized**
 5. Does the passage lack the field's concept (Check 3)? → **unverified**
 6. All checks pass? → **verified**
@@ -172,8 +174,11 @@ or the agent of a passive construction is:
   "the plant", "the species", "these individuals", "specimens", "the population";
 - a pronoun ("it", "its", "they", "this species") that refers to it.
 
-A generic referent or pronoun counts only when it refers to [SPECIES_NAME], not
-to another species named in the passage (e.g. "the native crayfish").
+A generic referent or pronoun counts only when it refers back to [SPECIES_NAME]
+(named in the passage, or the organism the study examined), not to another
+species named in the passage (e.g. "the native crayfish"). A bare plural or
+group noun ("crayfish in Europe", "plants", "*Dreissena* spp.") is a group, not
+a referent for [SPECIES_NAME], even though [SPECIES_NAME] belongs to it.
 
 - **KEEP every sentence in which [SPECIES_NAME] participates**, whatever it is
   about. **Never drop a sentence because it is off-topic for the field label**
@@ -206,12 +211,14 @@ participate in them.)
 Return ONLY a valid JSON object — no markdown fences, no explanations, no text before or after. Example structure:
 
     {
-      "field_name_1": {"verdict": "verified", "confidence": "high", "keep": [0, 2]},
-      "field_name_2": {"verdict": "wrong_species", "confidence": "high"},
-      "field_name_3": {"verdict": "unverified", "confidence": "low"},
-      "field_name_4": {"verdict": "synthesized", "confidence": "high"},
-      "field_name_5": {"verdict": "partial", "confidence": "medium", "keep": [1]}
+      "field_name_1": {"about": "[SPECIES_NAME]", "verdict": "verified", "confidence": "high", "keep": [0, 2]},
+      "field_name_2": {"about": "Dreissena spp.", "verdict": "wrong_species", "confidence": "high"},
+      "field_name_3": {"about": "[SPECIES_NAME]", "verdict": "unverified", "confidence": "low"},
+      "field_name_4": {"about": "[SPECIES_NAME], humans", "verdict": "synthesized", "confidence": "high"},
+      "field_name_5": {"about": "not named", "verdict": "partial", "confidence": "medium", "keep": [1]}
     }
+
+Write `about` FIRST for every field: the organism or organisms the field's fact is about, as the passage names them: a species, a genus ("Dreissena spp."), a group ("crayfish", "plants", "invasive species"), a pathogen, or "not named". Then decide the verdict from it: `about` does not include [SPECIES_NAME] (or one of its name variants, or a referent pointing back to it) → **wrong_species**; "not named" → the STUDY SPECIES RULE decides.
 
 Include `keep` ONLY for kept verdicts (`verified` / `partial`). Omit it for `wrong_species`, `unverified`, `figure_reference`, and `synthesized`.
 

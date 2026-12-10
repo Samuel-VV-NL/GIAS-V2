@@ -189,11 +189,8 @@ class DataExtractionAgent:
             extracted_data = self._collect_tool_calls(tool_calls, find_passage_tool)
 
             # Coverage check pass: ask the LLM to review what it may have missed.
-            # Uses a fresh ParagraphResolver so dedup state from the first pass doesn't
-            # prevent the second pass from retrieving already-used paragraphs.
             if self.coverage_check and extracted_data:
-                fresh_resolver = ParagraphResolver(markdown_text, bm25_alpha=self._bm25_alpha)
-                fresh_tool = fresh_resolver.make_haystack_tool()
+                cov_tool = resolver.make_haystack_tool()
                 coverage_prompt = self._build_coverage_prompt(
                     markdown_text=markdown_text,
                     species_name=species_name,
@@ -202,12 +199,12 @@ class DataExtractionAgent:
                 )
                 cov_result = self.generator.run(
                     messages=[ChatMessage.from_user(coverage_prompt)],
-                    tools=[fresh_tool]
+                    tools=[cov_tool]
                 )
                 cov_reply = cov_result["replies"][0]
                 cov_calls = cov_reply.tool_calls or text_tool_calls(cov_reply.text)
                 if cov_calls:
-                    new_fields = self._collect_tool_calls(cov_calls, fresh_tool)
+                    new_fields = self._collect_tool_calls(cov_calls, cov_tool)
                     added = 0
                     for field_name, field_data in new_fields.items():
                         # Skip fields whose passage duplicates a first-pass result
