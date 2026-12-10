@@ -316,18 +316,26 @@ def introductions(memory: dict) -> List[dict]:
 
 def interactions(memory: dict) -> List[dict]:
     """Other organisms named in approved paper passages, each with its role to the
-    species (#195): one row per organism and role per passage, by organism."""
+    species (#195): one row per organism, role and paper, by organism, with every
+    page and topic it is named under (overlapping passages name it more than once)."""
     labels, who_of = source_labels(memory), row_source(memory)
     by_fact = {e["fact_id"]: e for e in memory["evidence"]}
-    rows = []
+    rows: Dict[tuple, dict] = {}
     for o in memory["observations"]:
         if o["kind"] != "interaction" or not who_of(o):
             continue
         e = by_fact.get(o.get("derived_from"), {})
-        rows.append({"organism": o["slots"]["organism"], "role": o["slots"]["role"],
-                     "source": labels.get(o["source_id"], o["source_id"]), "page": e.get("page"),
-                     "topic": e.get("topic"), "quote": e.get("quote"), "fact_ids": o["fact_ids"]})
-    return sorted(rows, key=lambda r: (r["organism"].lower(), r["role"], r["source"]))
+        key = (o["slots"]["organism"].lower(), o["slots"]["role"], o["source_id"])
+        row = rows.setdefault(key, {"organism": o["slots"]["organism"], "role": o["slots"]["role"],
+                                    "source": labels.get(o["source_id"], o["source_id"]), "pages": [],
+                                    "topics": [], "quotes": [], "fact_ids": []})
+        for field, value in (("pages", e.get("page")), ("topics", e.get("topic")), ("quotes", e.get("quote"))):
+            if value and value not in row[field]:
+                row[field].append(value)
+        row["fact_ids"] += o["fact_ids"]
+    for row in rows.values():
+        row["pages"].sort(key=lambda p: int(p) if str(p).isdigit() else 10_000)
+    return sorted(rows.values(), key=lambda r: (r["organism"].lower(), r["role"], r["source"]))
 
 
 def impacts(memory: dict) -> List[dict]:

@@ -205,8 +205,9 @@ def interactions_ui(rows: list):
                     "name another organism and its role (prey, predator, competitor, parasite, pathogen, host, …).",
                     class_="gias-muted")
     return _table(("Organism", "How", "Paper", "Filed under"),
-                  [(ui.tags.td(r["organism"], title=r["quote"] or ""), _ROLE_TEXT.get(r["role"], r["role"]),
-                    r["source"] + (f", p. {r['page']}" if r["page"] else ""), topic_label(r["topic"]) if r["topic"] else "")
+                  [(ui.tags.td(r["organism"], title="\n\n".join(r["quotes"])), _ROLE_TEXT.get(r["role"], r["role"]),
+                    r["source"] + (f", p. {', '.join(map(str, r['pages']))}" if r["pages"] else ""),
+                    ", ".join(topic_label(t) for t in r["topics"]))
                    for r in rows])
 
 
