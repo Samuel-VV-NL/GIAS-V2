@@ -49,7 +49,7 @@ import tempfile
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from markdown_it import MarkdownIt
 
@@ -61,6 +61,7 @@ from core.registries.topic_registry import StandardTopicRegistry
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 _PAPERS, _DATABASES, _UPLOADS, _DATA = "sources/papers", "sources/databases", "sources/uploads", "data"
+_TOPICS = "topics"
 
 
 def _slug(source_id: str) -> str:
@@ -83,6 +84,12 @@ def paper_pages(memory: dict) -> Dict[str, str]:
     used: set = set()
     return {src["source_id"]: f"{_PAPERS}/{_unique(_slug(src.get('label') or src['source_id']), used)}"
             for src in memory["sources"] if src["source_type"] == "literature"}
+
+
+def topic_pages(memory: dict) -> Dict[str, str]:
+    """Each topic's page in the package, without extension (topics/<topic>, #186)."""
+    used: set = set()
+    return {t: f"{_TOPICS}/{_unique(_slug(t), used)}" for t in sorted({e["topic"] for e in memory["evidence"] if e.get("topic")})}
 
 
 def _topic_label(key: str) -> str:
@@ -263,7 +270,8 @@ def short_label(label: str) -> str:
     return "".join(w[0] for w in words).upper() if len(words) > 1 else label[:3]
 
 
-def _anchor_html(facts_here: List[dict], tints: Optional[Dict[str, str]]) -> str:
+def _anchor_html(facts_here: List[dict], tints: Optional[Dict[str, str]],
+                 tag_href: Optional[Callable[[str], str]] = None) -> str:
     """Where facts start: an anchor per fact (`#F-...` links land here) and, with
     `tints`, their topics' tags, which the page's CSS puts in the left margin
     (full names, or codes when the margin is narrow; the name stays on hover)."""
@@ -273,16 +281,22 @@ def _anchor_html(facts_here: List[dict], tints: Optional[Dict[str, str]]) -> str
     tags = []
     for t in _ordered_topics(facts_here, tints):
         label = html.escape(_topic_label(t))
-        tags.append(f'<span class="hl-tag" style="--hl:{tints.get(t, _OTHER_TINT)}" title="{label}">'
-                    f'<span class="hl-full">{label}</span><span class="hl-short">{html.escape(short_label(_topic_label(t)))}</span></span>')
+        href = tag_href(t) if tag_href else ""
+        tag = "a" if href else "span"
+        tags.append(f'<{tag} class="hl-tag" style="--hl:{tints.get(t, _OTHER_TINT)}" title="{label}"'
+                    + (f' href="{html.escape(href)}"' if href else "")
+                    + f'><span class="hl-full">{label}</span><span class="hl-short">'
+                    f'{html.escape(short_label(_topic_label(t)))}</span></{tag}>')
     return f'{out}<span class="hl-tags">{"".join(tags)}</span>'
 
 
-def highlight_html(text: str, spans: List[dict], tints: Optional[Dict[str, str]] = None) -> str:
+def highlight_html(text: str, spans: List[dict], tints: Optional[Dict[str, str]] = None,
+                   tag_href: Optional[Callable[[str], str]] = None) -> str:
     """The paper's markdown rendered as HTML, with <mark> pieces for the spans
     (start, end, fact_id, status: kept, unticked or removed; topic when `tints` is
     given). Each fact gets an anchor where its first piece starts, so `#F-...`
-    links land on it, and with `tints` a tag group naming its topics. Shared by the
+    links land on it, and with `tints` a tag group naming its topics (linking to
+    `tag_href(topic)` when given: the package's topic pages, #186). Shared by the
     evidence package and the app (#102, #184).
     """
     text = _MARKERS.sub(" ", text)  # same length: the offsets still hold
@@ -312,7 +326,7 @@ def highlight_html(text: str, spans: List[dict], tints: Optional[Dict[str, str]]
         if m.group(0) == _CLOSE:
             return "</mark>"
         n = int(m.group(2))
-        return _mark_open(pieces[n][2], tints) if m.group(1) == _OPEN else _anchor_html(groups[n][1], tints)
+        return _mark_open(pieces[n][2], tints) if m.group(1) == _OPEN else _anchor_html(groups[n][1], tints, tag_href)
 
     return _LEFTOVER.sub("", _MARKER_OUT.sub(put, _MD.render("".join(source))))
 
@@ -352,7 +366,13 @@ font:600 .75rem system-ui,sans-serif}table{border-collapse:collapse;width:100%;f
 td,th{border:1px solid #DBE6EA;padding:.3rem .4rem;vertical-align:top;text-align:left}
 .muted{color:#6A828F}.wide{overflow-x:auto}.num{text-align:right}
 .report{display:inline-block;margin:.5rem 0 1rem;padding:.5rem 1rem;border-radius:6px;background:#102A38;color:#fff;
-text-decoration:none}"""
+text-decoration:none}a.hl-tag{text-decoration:none}
+.pkg-nav{position:sticky;top:0;z-index:10;background:#fff;display:flex;flex-wrap:wrap;gap:.3rem 1.1rem;align-items:center;
+padding:.55rem 0;margin:-1rem 0 1rem;border-bottom:1px solid #DBE6EA;font-size:.92rem}.pkg-nav details{position:relative}
+.pkg-nav summary{cursor:pointer;color:#0B5CAD}.pkg-nav ul{position:absolute;left:0;top:1.7rem;z-index:11;background:#fff;
+border:1px solid #DBE6EA;border-radius:6px;box-shadow:0 4px 14px rgba(16,42,56,.12);margin:0;padding:.4rem .8rem;
+list-style:none;min-width:16rem;max-width:min(32rem,90vw);max-height:60vh;overflow:auto}.pkg-nav li{padding:.15rem 0}
+.facts li{margin:.25rem 0}"""
 
 
 def _page(title: str, body: str, extra_css: str = "") -> str:
@@ -375,18 +395,33 @@ def _passage_text(p: dict) -> str:
     return p.get("quote") or ""
 
 
-def _highlight_legend(tints: Dict[str, str]) -> str:
+def _topic_tag(topic: str, tint: str, href: str = "") -> str:
+    """A topic's tag in a legend or list: its code (shown when the margin is narrow)
+    and name; a link to its topic page when `href` is given (#186)."""
+    tag = "a" if href else "span"
+    return (f'<{tag} class="hl-tag" style="--hl:{tint}"' + (f' href="{html.escape(href)}"' if href else "")
+            + f'><span class="hl-code">{html.escape(short_label(_topic_label(topic)))}</span>'
+            f'{html.escape(_topic_label(topic))}</{tag}>')
+
+
+def _highlight_legend(tints: Dict[str, str], tag_href: Optional[Callable[[str], str]] = None) -> str:
     """Which colour is which topic on this paper, and what faded and struck mean."""
     if not tints:
         return ""
-    topics = "".join(f'<span class="hl-tag" style="--hl:{tint}"><span class="hl-code">{html.escape(short_label(_topic_label(t)))}'
-                     f'</span>{html.escape(_topic_label(t))}</span>' for t, tint in tints.items())
+    topics = "".join(_topic_tag(t, tint, tag_href(t) if tag_href else "") for t, tint in tints.items())
     return (f"<p class='muted'>{topics} · striped: several topics · <mark class='unticked'>faded</mark> not used · "
             "<mark class='removed'>struck</mark> removed by the verifier</p>")
 
 
-def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_text: bool):
-    """(html, md) for one paper: full text with highlights when allowed, else passages only."""
+def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_text: bool,
+                 topic_links: Optional[Dict[str, str]] = None):
+    """(html, md) for one paper: full text with highlights when allowed, else passages only.
+    `topic_links`: each topic's page from the package folder; its tags link there (#186)."""
+    topic_links = topic_links or {}
+
+    def tag_href(topic: str) -> str:
+        return f"../../{topic_links[topic]}" if topic in topic_links else ""
+
     include_full = bool(markdown) and (full_text or src.get("user_upload"))
     head = (f"<h1>{html.escape(src.get('label') or src['source_id'])}</h1>"
             f"<p class='muted'>{html.escape(_citation(src))}</p>")
@@ -394,12 +429,12 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
         head += "<p class='muted'>Provided by the user (upload).</p>"
     md_lines = [f"# {src.get('label') or src['source_id']}", "", _citation(src), ""]
     tints = topic_tints(p["topic"] for p in passages)
-    head += _highlight_legend(tints)
+    head += _highlight_legend(tints, tag_href)
     if include_full:
         spans = [{"start": p["char_start"], "end": p["char_end"], "fact_id": p["fact_id"],
                   "status": highlight_status(p), "topic": p["topic"]}
                  for p in passages if p.get("char_start") is not None]
-        body = (head + f'<div class="paper">{page_dividers(highlight_html(markdown, spans, tints))}</div>'
+        body = (head + f'<div class="paper">{page_dividers(highlight_html(markdown, spans, tints, tag_href))}</div>'
                 f"<script>{TAG_STACK_JS}giasStackTags();addEventListener('resize',function(){{giasStackTags();}});</script>")
         md_lines += [markdown, ""]
     else:
@@ -409,13 +444,13 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
     for p in unplaced:
         cls = {"kept": "", "unticked": ' class="unticked"', "removed": ' class="removed"'}[highlight_status(p)]
         tint = tints.get(p["topic"], _OTHER_TINT)
-        body += (f'<p id="{html.escape(p["fact_id"])}"><span class="hl-tag" style="--hl:{tint}">'
-                 f'{html.escape(_topic_label(p["topic"]))}</span><mark{cls} style="--hl:{tint}">'
-                 f'{html.escape(_passage_text(p))}</mark>'
+        body += (f'<p id="{html.escape(p["fact_id"])}">{_topic_tag(p["topic"], tint, tag_href(p["topic"]))}'
+                 f'<mark{cls} style="--hl:{tint}">{html.escape(_passage_text(p))}</mark>'
                  f' <span class="muted">— page {p.get("page")}, {p["topic"]}, {p["status"]}</span></p>')
     # Back into the package: each fact to its highlight on this page, or its row in START_HERE.
     rows = "".join(f"<tr><td><a href='#{html.escape(p['fact_id'])}'>{html.escape(p['fact_id'])}</a></td>"
-                   f"<td>{html.escape(_topic_label(p['topic']))}</td><td>{html.escape(p['status'])}</td>"
+                   f"<td>{_topic_tag(p['topic'], tints.get(p['topic'], _OTHER_TINT), tag_href(p['topic']))}</td>"
+                   f"<td>{html.escape(p['status'])}</td>"
                    f"<td><a href='../../START_HERE.html#{html.escape(p['fact_id'])}'>row in START_HERE</a></td></tr>"
                    for p in passages)
     if rows:
@@ -673,7 +708,7 @@ def _rings(rows: List[dict], sources: List[dict], arcs: Dict[str, float]):
 
 
 def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], names: Dict[str, str],
-                 links: Dict[str, str], in_report: set, has_report: bool) -> str:
+                 links: Dict[str, str], in_report: set, has_report: bool, topic_links: Dict[str, str]) -> str:
     """The graph's SVG: the report fixed in the middle, the topics around it
     (each topic in the report pointing into it), and the papers and databases on
     the outside, each beside the topic it feeds most, pointing into the topics they
@@ -736,7 +771,8 @@ def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], n
         label = _topic_label(r["topic"])
         out = r["topic"] not in in_report
         dots.append(dot(f"t{i}", "g-topic" + (" out" if out else ""), label,
-                        f"{label}: {_count(r['total'], 'fact')}" + (" (not in this report)" if out else ""), f"#t{i}"))
+                        f"{label}: {_count(r['total'], 'fact')}" + (" (not in this report)" if out else ""),
+                        topic_links.get(r["topic"], f"#t{i}")))
     for j, s in enumerate(sources):
         src = meta.get(s["source_id"])
         dots.append(dot(f"s{j}", f"g-{(src or {}).get('source_type', 'database')}", names[s["source_id"]],
@@ -753,12 +789,15 @@ _GRAPH_LEGEND = ("<p class='gias-graph-legend'><span style='background:#D99A1E'>
 
 
 def provenance_graph_html(memory: dict, links: Optional[Dict[str, str]] = None,
-                          report_topics: Optional[List[str]] = None, has_report: bool = False) -> str:
+                          report_topics: Optional[List[str]] = None, has_report: bool = False,
+                          topic_links: Optional[Dict[str, str]] = None) -> str:
     """The sources -> topics -> report graph as one self-contained HTML fragment
     (legend, SVG, its scoped styles and script), from any species' fact memory.
     The package's provenance.html and the app's Knowledge base both show this
     (#104). `links` maps sources to their files in the package; the app passes
     none, so there its dots light up their connections but open nothing.
+    `topic_links`: each topic's page (#186); without it a topic dot opens its
+    section further down the page.
     `report_topics`: the sections the report includes; None counts every one."""
     p = provenance(memory)
     rows, sources = p["rows"], [s for s in p["sources"] if s["facts"]]
@@ -766,7 +805,8 @@ def provenance_graph_html(memory: dict, links: Optional[Dict[str, str]] = None,
         return "<p class='gias-graph-legend'>No facts in any section yet.</p>"
     meta = {s["source_id"]: s for s in memory["sources"]}
     in_report = set(report_topics) if report_topics is not None else {r["topic"] for r in rows}
-    svg = _network_svg(rows, sources, meta, _source_names(memory), links or {}, in_report, has_report)
+    svg = _network_svg(rows, sources, meta, _source_names(memory), links or {}, in_report, has_report,
+                       topic_links or {})
     return f"<style>{_NET_CSS}</style>{_GRAPH_LEGEND}{svg}<script>{_NET_JS}</script>"
 
 
@@ -784,8 +824,81 @@ def _fact_target(e: dict, links: Dict[str, str]) -> str:
     return f"{link}#{e['fact_id']}" if e["source_type"] == "literature" else link
 
 
+def _nav(up: str, has_report: bool, topics: List[tuple], papers: List[tuple]) -> str:
+    """The link bar at the top of every page (#186): the start page, the report,
+    the graph, and menus of every topic and every paper, so any page is one click
+    from any other. `up` leads from the page to the package folder; `topics` and
+    `papers` are (name, path from the package folder). Plain HTML, no script."""
+    def menu(title: str, items: List[tuple]) -> str:
+        return (f"<details><summary>{title} ({len(items)})</summary><ul>"
+                + "".join(f'<li><a href="{up}{html.escape(path)}">{html.escape(name)}</a></li>' for name, path in items)
+                + "</ul></details>") if items else ""
+    return (f'<nav class="pkg-nav"><a href="{up}START_HERE.html">Start</a>'
+            + (f'<a href="{up}report.pdf">Report</a>' if has_report else "")
+            + f'<a href="{up}provenance.html">Graph</a>{menu("Topics", topics)}{menu("Papers", papers)}</nav>')
+
+
+def _readable(value) -> str:
+    """A value as a person reads it: a record's filled fields as "key: value; …"."""
+    if isinstance(value, dict):
+        return "; ".join(f"{k}: {_readable(v)}" for k, v in value.items() if v not in (None, "", [], {}))
+    if isinstance(value, list):
+        return "; ".join(_readable(v) for v in value)
+    return _value_text(value)
+
+
+_NOT_COUNTED = {"unticked": "not used: unticked, or its paper not merged", "removed": "removed by the verifier",
+                "dropped": "dropped: empty, a duplicate or a code default"}
+
+
+def _topic_page(topic: str, memory: dict, links: Dict[str, str], names: Dict[str, str], in_report: bool) -> str:
+    """topics/<topic>.html (#186): the sources that feed one topic, and its facts
+    grouped by field, each linking to its highlighted passage or database reply.
+    Facts the knowledge base does not count are listed after, with the reason,
+    so a highlight's tag never leads to a page without its passage."""
+    label = _topic_label(topic)
+    counted_ids = {e["fact_id"] for e in facts(memory)}
+    evidence = [e for e in memory["evidence"] if e["topic"] == topic and e["field_kind"] in FACT_KINDS]
+    counted = [e for e in evidence if e["fact_id"] in counted_ids]
+    per_source = Counter(e["source_id"] for e in counted)
+    kind = {s["source_id"]: s["source_type"] for s in memory["sources"]}
+    mark = {"database": "◆ ", "literature": "¶ "}
+
+    def item(e: dict, why: str = "") -> str:
+        page = f", p. {e['page']}" if e.get("page") and e["source_type"] == "literature" else ""
+        return (f'<li>{html.escape(_short(_readable(e["value"]), 300))} — <a href="../{html.escape(_fact_target(e, links))}">'
+                f'{html.escape(names.get(e["source_id"], e["source_id"]))}{html.escape(page)}</a>'
+                + (f' <span class="muted">({html.escape(why)})</span>' if why else "") + "</li>")
+
+    def by_field(rows: List[dict], why=lambda e: "") -> str:
+        groups: Dict[str, List[dict]] = defaultdict(list)
+        for e in rows:
+            groups[e["field"] or ""].append(e)
+        return "".join(f"<h3>{html.escape(field.replace('_', ' ') or 'other')}</h3><ul class='facts'>"
+                       + "".join(item(e, why(e)) for e in group) + "</ul>" for field, group in sorted(groups.items()))
+
+    sources = "".join(
+        f'<li>{mark.get(kind.get(sid), "")}<a href="../{html.escape(links.get(sid, ""))}">{html.escape(names.get(sid, sid))}'
+        f'</a> <span class="muted">· {_count(n, "fact")}</span></li>' for sid, n in per_source.most_common())
+    left_out = [e for e in evidence if e["fact_id"] not in counted_ids]
+
+    def reason(e: dict) -> str:
+        state = highlight_status(e) if e["source_type"] == "literature" else e["status"]
+        return _NOT_COUNTED.get(state, state)
+
+    body = (f"<h1>{html.escape(label)}</h1><p class='muted'>{_count(len(counted), 'fact')} from "
+            f"{_count(len(per_source), 'source')} in the knowledge base · "
+            f"{'a section of the report' if in_report else 'not in this report'}. Each fact links to the passage "
+            "highlighted in its paper, or to the database reply.</p>"
+            + (f"<h2>Sources</h2><ul>{sources}</ul><h2>Facts</h2>{by_field(counted)}" if counted
+               else "<p class='muted'>No facts in the knowledge base for this topic.</p>")
+            + (f"<h2>Not counted ({len(left_out)})</h2><p class='muted'>In the package, but not in the knowledge "
+               f"base or the report; each says why.</p>{by_field(left_out, reason)}" if left_out else ""))
+    return _page(label, body)
+
+
 def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
-                     report_topics: Optional[List[str]] = None) -> str:
+                     report_topics: Optional[List[str]] = None, topic_links: Optional[Dict[str, str]] = None) -> str:
     """provenance.html (#59, #104): sources -> topics -> the report, offline.
 
     Drawn by code (no chart library, nothing fetched): an Obsidian-style graph
@@ -797,9 +910,8 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
     species = memory["build_log"].get("species_name") or memory["build_log"]["universal_id"]
     p = provenance(memory)
     rows, sources = p["rows"], [s for s in p["sources"] if s["facts"]]
-    head = (f"<h1>Provenance · <em>{html.escape(species)}</em></h1>"
-            "<p><a href='START_HERE.html'>← START_HERE</a>"
-            f"{' · <a href=\"report.pdf\">report (PDF)</a>' if has_report else ''}</p>")
+    topic_links = topic_links or {}
+    head = f"<h1>Provenance · <em>{html.escape(species)}</em></h1>"
     if not rows:
         return _page(f"Provenance · {species}", head + "<p class='muted'>No facts in any section yet.</p>")
     meta = {s["source_id"]: s for s in memory["sources"]}
@@ -867,8 +979,10 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
                       for e in by_pair[(r["topic"], s["source_id"])])
             + "</ul></details>"
             for s in sources if by_pair[(r["topic"], s["source_id"])])
+        page = (f' · <a href="{html.escape(topic_links[r["topic"]])}">topic page</a>'
+                if r["topic"] in topic_links else "")
         sections.append(f'<details id="t{i}"><summary><strong>{html.escape(_topic_label(r["topic"]))}</strong> · '
-                        f'{_count(r["total"], "fact")} from {_count(r["n_sources"], "source")}</summary>{inner}</details>')
+                        f'{_count(r["total"], "fact")} from {_count(r["n_sources"], "source")}{page}</summary>{inner}</details>')
     left_out = [s for s in p["sources"] if s["not_reaching"]]
     note = ("<p class='muted'>Listed in the package but not counted (removed by the verifier or dropped): "
             + html.escape("; ".join(f"{s['label']} {s['not_reaching']}" for s in left_out)) + ".</p>"
@@ -876,8 +990,8 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
     body = (head + "<h2>Graph</h2><p>The report sits in the middle. Each topic it covers points into it, and every "
             "paper and database points into the topics it feeds; each sits beside the topic it feeds most. "
             "Ctrl+scroll (or pinch) to zoom, drag to move around. Point at a paper to follow its arrows through the topics to the report; click a paper to "
-            "read its highlighted passages, a topic to list its facts below, or the report to open it.</p>"
-            f"{provenance_graph_html(memory, links, report_topics, has_report)}"
+            "read its highlighted passages, a topic to open its page, or the report to open it.</p>"
+            f"{provenance_graph_html(memory, links, report_topics, has_report, topic_links)}"
             "<h2>Flow into the report</h2><p>The same links in rows: sources (left) feed the topics they support "
             "(middle), which make up the report (right). A thicker line means more facts. ◆ marks a database, ¶ a "
             "paper. Point at a box to see only its lines; click a topic to open its facts below.</p>"
@@ -890,9 +1004,10 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
 _HOW_TO_USE = """<h2>How to use this package</h2>
 <ol>
 <li><strong>Read the report:</strong> {report_step}</li>
-<li><strong>Check a statement:</strong> open <a href="provenance.html">provenance.html</a>, find the report
-section, and open it: every fact behind it is listed with its source. A fact id opens the passage highlighted in
-the paper, or the database reply exactly as GIAS received it.</li>
+<li><strong>Check a statement:</strong> open its topic from <em>Topics</em> in the bar at the top of every page:
+every fact behind it is listed with its source, and each opens the passage highlighted in the paper, or the
+database reply exactly as GIAS received it. <a href="provenance.html">provenance.html</a> shows the same links
+as a graph.</li>
 <li><strong>Work with the data:</strong> open <code>data/facts.csv</code> in a spreadsheet and filter
 <code>in_knowledge_base</code> = True: those are the facts the knowledge base and the report count.
 <code>data/README.txt</code> explains every column.</li>
@@ -911,8 +1026,8 @@ _HOW_TO_READ = """<h2>How to read this package</h2>
 merged that paper and left the passage ticked. <em>removed</em>: a paper passage the verifier rejected.
 <em>dropped</em>: a database record that is empty, a duplicate or a code default. Removed and dropped facts are
 listed so nothing is hidden; <code>in_knowledge_base</code> in data/facts.csv says which facts count.</li>
-<li><strong>Highlights.</strong> Each passage is coloured by its topic and starts with a tag naming it (the
-colours are per paper, see its legend). Faded: not used (unticked, or its paper was never merged). Faded and struck
+<li><strong>Highlights.</strong> Each passage is coloured by its topic, striped when several topics share it;
+its topic's tag sits in the left margin and opens the topic's page (the colours are per paper, see its legend). Faded: not used (unticked, or its paper was never merged). Faded and struck
 through in red: removed by the verifier. Code places them from stored character positions; it never searches the
 text again.</li>
 <li><strong>Licences.</strong> GIAS does not yet know the licence of a paper, so {licence}</li>
@@ -924,6 +1039,7 @@ _FOLDER_GUIDE = [
     ("report.pdf", '<a href="report.pdf">report.pdf</a>', "the report this package was built with"),
     ("provenance.html", '<a href="provenance.html">provenance.html</a>',
      "which sources each report section rests on, as a diagram, down to every fact"),
+    (_TOPICS, f"{_TOPICS}/", "one page per topic: the sources that feed it and its facts, each linked to its passage"),
     (_PAPERS, f"{_PAPERS}/", "each paper, its extracted passages highlighted (.html), and as markdown (.md)"),
     (_DATABASES, f"{_DATABASES}/", "the database replies as received, with their timestamps"),
     (_UPLOADS, f"{_UPLOADS}/", "the PDFs the user uploaded"),
@@ -932,8 +1048,16 @@ _FOLDER_GUIDE = [
 ]
 
 
-def _start_here(memory: dict, links: Dict[str, str], files: set, full_text: bool) -> str:
-    """`files`: every path already in the package, from the package folder."""
+def _start_here(memory: dict, links: Dict[str, str], files: set, full_text: bool,
+                topic_links: Optional[Dict[str, str]] = None) -> str:
+    """`files`: every path already in the package, from the package folder;
+    `topic_links`: each topic's page (#186)."""
+    topic_links = topic_links or {}
+
+    def topic_cell(topic: str) -> str:
+        name = html.escape(topic)
+        return f'<a href="{html.escape(topic_links[topic])}">{name}</a>' if topic in topic_links else name
+
     has_report = "report.pdf" in files
     folders = "".join(f"<tr><td>{label}</td><td>{what}</td></tr>" for path, label, what in _FOLDER_GUIDE
                       if any(f == path or f.startswith(path + "/") for f in files))
@@ -949,7 +1073,7 @@ def _start_here(memory: dict, links: Dict[str, str], files: set, full_text: bool
             f'<tr id="{html.escape(e["fact_id"])}"><td><a href="{html.escape(target)}">{html.escape(e["fact_id"])}</a></td>'
             f"<td>{'◆ database' if e['source_type'] == 'database' else '¶ paper'}</td>"
             f"<td>{html.escape(labels.get(e['source_id'], e['source_id']))}</td>"
-            f"<td>{html.escape(e['topic'])}{' + ' + html.escape(', '.join(e['tags'])) if e['tags'] else ''}</td>"
+            f"<td>{topic_cell(e['topic'])}{' + ' + html.escape(', '.join(e['tags'])) if e['tags'] else ''}</td>"
             f"<td>{html.escape(e['status'])}</td><td>{html.escape(_value_text(e['value'])[:300])}</td></tr>")
     sources = "".join(
         f"<li><a href='{html.escape(links.get(s['source_id'], ''))}'>{html.escape(labels[s['source_id']])}</a>"
@@ -971,6 +1095,10 @@ def _start_here(memory: dict, links: Dict[str, str], files: set, full_text: bool
             f"database records that are metadata or empty.</p>"
             + _HOW_TO_USE.format(report_step=report_step)
             + _HOW_TO_READ.format(licence=licence, folders=folders)
+            + (f"<h2>Topics</h2><ul>" + "".join(
+                f'<li><a href="{html.escape(path)}">{html.escape(_topic_label(t))}</a></li>'
+                for t, path in sorted(topic_links.items(), key=lambda kv: _topic_label(kv[0]))) + "</ul>"
+               if topic_links else "")
             + f"<h2>Which sources each report section rests on</h2>{_provenance_table(memory)}"
             f"<h2>Sources</h2><ul>{sources}</ul><h2>Facts</h2>"
             f"<div class='wide'><table><tr><th>Fact</th><th>Type</th><th>Source</th><th>Topic</th><th>Status</th>"
@@ -1155,9 +1283,16 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
             z.writestr(f"{root}/{path}", data)
 
         has_report = bool(report_pdf) and Path(report_pdf).is_file()
-        nav = ("<p class='muted'><a href='../../START_HERE.html'>← START_HERE</a> · "
-               "<a href='../../provenance.html'>provenance graph</a>"
-               + (" · <a href='../../report.pdf'>report (PDF)</a>" if has_report else "") + "</p>")
+        topic_links = {t: f"{path}.html" for t, path in topic_pages(memory).items()}
+        names = _source_names(memory)
+        menus = (sorted(((_topic_label(t), path) for t, path in topic_links.items())),
+                 sorted((names.get(sid, sid), f"{path}.html") for sid, path in pages.items()))
+
+        def put_page(path: str, page_html: str) -> None:
+            """An HTML page, with the link bar at its top (#186)."""
+            bar = _nav("../" * path.count("/"), has_report, *menus)
+            put(path, page_html.replace("<body>", "<body>" + bar, 1))
+
         raw_dir = workspace / "raw_api_data" / universal_id
         paper_md: Dict[str, str] = {}  # written once the notes know which topics each paper feeds
         for src in memory["sources"]:
@@ -1173,8 +1308,8 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
             page = pages[src["source_id"]]
             passages = [e for e in memory["evidence"] if e["source_id"] == src["source_id"]]
             page_html, paper_md[src["source_id"]] = _paper_files(src, passages, markdown.get(src["local_id"]),
-                                                                 full_text)
-            put(f"{page}.html", page_html.replace("<body>", "<body>" + nav, 1))
+                                                                 full_text, topic_links)
+            put_page(f"{page}.html", page_html)
             links[src["source_id"]] = f"{page}.html"
             pdf = workspace / "research_pdfs" / f"{src['local_id']}.pdf"
             if src.get("user_upload") and pdf.is_file():
@@ -1187,7 +1322,10 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
         for sid, text in paper_md.items():
             title, rest = text.split("\n", 1)
             put(f"{pages[sid]}.md", f"{title}\n\n{feeds.get(sid, '')}\n{rest}")
-        put("provenance.html", _provenance_page(memory, links, has_report, report_topics))
+        put_page("provenance.html", _provenance_page(memory, links, has_report, report_topics, topic_links))
+        for topic, path in topic_links.items():
+            put_page(path, _topic_page(topic, memory, links, names,
+                                       report_topics is None or topic in report_topics))
         species = memory["build_log"].get("species_name") or universal_id
         put("README.txt", _README.format(species=species))
         put(f"{_DATA}/README.txt", _DATA_README)
@@ -1207,7 +1345,7 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
             put(f"{_DATA}/run_log.jsonl", "".join(json.dumps(r) + "\n" for r in memory["runlog"]))
         # Last, so its folder guide lists only what the package holds.
         files = {n.removeprefix(f"{root}/") for n in z.namelist()}
-        put("START_HERE.html", _start_here(memory, links, files, full_text))
+        put_page("START_HERE.html", _start_here(memory, links, files, full_text, topic_links))
     os.chmod(tmp, 0o644)
     os.replace(tmp, out_path)
     return out_path

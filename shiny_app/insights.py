@@ -232,10 +232,12 @@ def package_ui():
                              "databases with their replies as received, and data/ holds the facts as CSV and "
                              "SQLite, every column explained."),
              class_="small"),
-        ui.input_switch("evidence_full_text", shell.with_help(
-            "Full text of every paper",
-            "For your own use. Off: full text only for papers you uploaded; for other papers the package holds "
-            "the citation, page and extracted passages, because GIAS does not know their licence yet."), value=False),
+        ui.input_switch("evidence_full_text", "Include each paper's full text", value=False),
+        # Visible, not behind a help icon (#186): what the switch adds and why it starts off.
+        ui.p("Off: papers you uploaded come in full, with their highlights. Papers GIAS found online come as "
+             "their citation, page and highlighted passages only, because GIAS doesn't know their licence. "
+             "On: every paper in full with its highlights. For your own use: check the licences before you "
+             "share the zip.", class_="gias-muted small mb-0"),
     )
 
 
