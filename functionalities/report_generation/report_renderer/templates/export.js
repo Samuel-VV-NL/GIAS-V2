@@ -12,6 +12,17 @@
   const panel = document.querySelector(".x-panel");
   const body = panel.querySelector(".x-panel__body");
   const ROUTE = /^#(fact|topic|source|facts)(?:\/(.*))?$/;
+  // The link the reader clicked. Opening or closing the panel changes the report
+  // column's width, so everything above reflows; this link stays where it was on
+  // screen, also on Back/Forward (which the page handles itself, not the browser).
+  let anchor = null;
+  history.scrollRestoration = "manual";
+
+  function keepInView(change) {
+    const top = anchor && anchor.isConnected ? anchor.getBoundingClientRect().top : null;
+    change();
+    if (top !== null) window.scrollBy(0, anchor.getBoundingClientRect().top - top);
+  }
 
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
@@ -82,17 +93,15 @@
   function open(hash) {
     const m = ROUTE.exec(decodeURIComponent(hash));
     if (!m) return false;
-    body.replaceChildren(...[m[1] === "fact" ? factView(m[2]) : listView(m[1], m[2])].flat(3).filter(Boolean));
-    panel.hidden = false;
-    document.body.classList.add("x-open");
+    body.replaceChildren(...[m[1] === "fact" ? factView(m[2]) : listView(m[1], m[2])].flat(Infinity).filter(Boolean));
+    keepInView(() => { panel.hidden = false; document.body.classList.add("x-open"); });
     body.scrollTop = 0;
     body.focus({ preventScroll: true });
     return true;
   }
 
   function close() {
-    panel.hidden = true;
-    document.body.classList.remove("x-open");
+    keepInView(() => { panel.hidden = true; document.body.classList.remove("x-open"); });
     document.querySelectorAll(".x-on").forEach((a) => a.classList.remove("x-on"));
     if (ROUTE.test(decodeURIComponent(location.hash))) history.pushState(null, "", location.pathname + location.search);
   }
@@ -102,7 +111,7 @@
     const a = e.target.closest("a[href^='#']");
     if (!a || !ROUTE.test(decodeURIComponent(a.getAttribute("href")))) return;
     document.querySelectorAll(".x-on").forEach((x) => x.classList.remove("x-on"));
-    if (!panel.contains(a)) a.classList.add("x-on");
+    if (!panel.contains(a)) { a.classList.add("x-on"); anchor = a; }
     if (a.getAttribute("href") === location.hash) { e.preventDefault(); open(location.hash); }
   });
   addEventListener("hashchange", () => { if (!open(location.hash)) close(); });

@@ -229,10 +229,12 @@ def run_report_generation_pipeline(
             pdf_bytes, chapter_pages = render_report_pdf(context)
             # The interactive file (#209), inside the same assets folder (its images
             # are inlined from there). Its failure never costs the PDF.
+            html_error = None
             try:
                 html_str = render_report_html(context, pdf_bytes, pdf_filename)
             except Exception as e:
-                print(f"\nERROR RGP: interactive report failed: {e}")
+                html_error = f"{type(e).__name__}: {e}"
+                print(f"\nERROR RGP: interactive report failed: {html_error}")
                 import traceback
                 traceback.print_exc()
                 html_str = None
@@ -244,9 +246,11 @@ def run_report_generation_pipeline(
             'success': True,
             'pdf_bytes': pdf_bytes,
             'report_filename': pdf_filename,
-            # the interactive file (#209), or None when it failed (the PDF still stands)
+            # the interactive file (#209), or None when it failed (the PDF still stands);
+            # html_error says why, so the Report page can show it
             'html_bytes': html_str.encode("utf-8") if html_str else None,
             'html_filename': pdf_filename.removesuffix(".pdf") + ".html",
+            'html_error': html_error,
             'categories_included': categories_included,
             # {topic: page its chapter starts on}: the evidence package links to it (#202)
             'chapter_pages': chapter_pages,

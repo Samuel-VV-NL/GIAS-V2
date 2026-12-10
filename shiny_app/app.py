@@ -224,14 +224,18 @@ def _build_report(species_name: str, universal_id: str, categories: list[str], r
         raise RuntimeError(result.get("error", "Report generation failed"))
     filename = _UNSAFE_NAME_CHARS.sub("_", result["report_filename"]).strip("._") or "report.pdf"
     (_reports_dir() / filename).write_bytes(result["pdf_bytes"])
-    # The interactive file (#209) beside it; the pipeline gives None when it failed.
+    # The interactive file (#209) beside it. When it failed, the reason is logged and
+    # kept, and the Report page shows it: never a silent PDF-only result.
     html_name = None
     if result.get("html_bytes"):
         html_name = _UNSAFE_NAME_CHARS.sub("_", result["html_filename"]).strip("._") or "report.html"
         (_reports_dir() / html_name).write_bytes(result["html_bytes"])
+    else:
+        logger.warning("Interactive report failed for %s: %s", universal_id, result.get("html_error"))
     report = {
         "filename": filename,
         "html": html_name,
+        "html_error": result.get("html_error") if not html_name else None,
         "package": _build_evidence_package(species_name, universal_id, filename, full_text,
                                            result.get("categories_included", []), result.get("chapter_pages")),
         "full_text": full_text,
@@ -1553,6 +1557,10 @@ def server(input, output, session):
                 ),
                 class_="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2",
             ),
+            None if report.get("html") else ui.p(
+                "No interactive report with this report: "
+                + (f"it failed ({report['html_error']})." if report.get("html_error") else "built before it existed.")
+                + " Rebuild to make one.", class_="text-warning small"),
             None if package else ui.p("No evidence package with this report: rebuild to make one.",
                                       class_="gias-muted small"),
             _pdf_iframe(route, report["filename"]),
