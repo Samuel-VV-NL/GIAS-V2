@@ -219,6 +219,7 @@ def _build_report(species_name: str, universal_id: str, categories: list[str], r
         selected_categories=["taxonomic_identity", *categories],
         reference_style=reference_style,
         progress_callback=lambda fraction, message: update(fraction=fraction, message=message),
+        full_text=full_text,  # the interactive file shows full texts on the same terms as the package
     )
     if not result.get("success"):
         raise RuntimeError(result.get("error", "Report generation failed"))

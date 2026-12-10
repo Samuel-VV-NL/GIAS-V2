@@ -101,6 +101,7 @@ def run_report_generation_pipeline(
     reference_style: str = "numbered",
     include: Optional[Dict[str, Any]] = None,
     progress_callback=None,
+    full_text: bool = False,
 ) -> Dict[str, Any]:
     """
     Run the Report Generation Pipeline (RGP).
@@ -112,6 +113,8 @@ def run_report_generation_pipeline(
         reference_style: "numbered", "apa", "harvard", or "vancouver_superscript"
         include: Optional dict controlling which report sections render.
             Keys: "provenance", "conflicts", "map", "phylopic" — all default True.
+        full_text: show every paper's full text, highlighted, in the interactive
+            file (the user's own use; #57). Off: only the user's uploads.
 
     Returns:
         Dict with:
@@ -225,6 +228,7 @@ def run_report_generation_pipeline(
                 citation_map=citation_map,
                 include=effective_include,
                 assets_dir=assets_dir,
+                full_text=full_text,
             )
             pdf_bytes, chapter_pages = render_report_pdf(context)
             # The interactive file (#209), inside the same assets folder (its images

@@ -56,6 +56,7 @@ def build_report_context(
     citation_map: Optional[Dict[str, str]] = None,
     include: Optional[Dict[str, bool]] = None,
     assets_dir: Optional[Path] = None,
+    full_text: bool = False,
 ) -> Dict[str, Any]:
     """Return the `report` dict the template renders.
 
@@ -69,6 +70,8 @@ def build_report_context(
         distribution_records: structured rows from distribution_extractor.
         selected_categories: Layer-1 selection, in display order.
         assets_dir: per-run dir for transient cover photo + map PNG.
+        full_text: show every paper's full text in the interactive file, for the
+            user's own use (licence policy, #57); otherwise only uploads'.
     """
     builder = ReportDataBuilder()
     assets_dir = Path(assets_dir) if assets_dir else Path.cwd()
@@ -97,7 +100,7 @@ def build_report_context(
     figures = _figures(memory, assets_dir)
     chapter_links = _chapter_links(memory, cites)
     _link_database_replies(references, memory)
-    export = _export_data(memory)
+    export = _export_data(memory, universal_id, full_text)
 
     # --- sections (Layer-1 order) ----------------------------------------
     sections = []
@@ -216,14 +219,19 @@ def _load_memory(universal_id: str) -> Optional[dict]:
         return None
 
 
-def _export_data(memory: Optional[dict]) -> Dict[str, Any]:
+def _export_data(memory: Optional[dict], universal_id: str, full_text: bool) -> Dict[str, Any]:
     """What the interactive HTML file needs beyond the template's data (#209): where
-    each package link opens inside the file, and each fact, source and topic it shows.
-    Without a fact memory the report has no fact links, so only START_HERE remains."""
+    each package link opens inside the file, and each fact, source, topic and paper
+    text it shows (#210). Without a fact memory the report has no fact links, so
+    only START_HERE remains."""
     if memory is None:
-        return {"routes": {"START_HERE.html": "#facts"}, "index": {"facts": {}, "sources": {}, "topics": {}}}
+        return {"routes": {"START_HERE.html": "#facts"},
+                "index": {"facts": {}, "sources": {}, "topics": {}, "papers": {}}}
     from core.fact_memory.evidence_package import export_index, package_routes
-    return {"routes": package_routes(memory), "index": export_index(memory)}
+    from core.fact_memory.store import paper_markdown
+    from core.utils.session_context import get_session_cache_base
+    markdown = paper_markdown(get_session_cache_base(create=False), universal_id)
+    return {"routes": package_routes(memory), "index": export_index(memory, markdown, full_text)}
 
 
 # Insights charts (#142) per chapter (#199); the source overview sits on its own.
