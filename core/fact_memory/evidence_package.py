@@ -558,7 +558,8 @@ svg.querySelectorAll('[data-node]').forEach(n=>{const id=n.dataset.node;
 _NET_CSS = """svg.net{width:100%;height:auto;max-height:80vh;border:1px solid #DBE6EA;border-radius:8px;
 background:#FBFDFD;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;font:13px system-ui,sans-serif}
 svg.net .gnode{cursor:pointer;outline:none}svg.net .gnode circle{stroke:#fff;stroke-width:1.5}svg.net .gnode text{
-font-size:11px;fill:#3C5867;text-anchor:middle;pointer-events:none}svg.net .g-topic circle{fill:#102A38}
+font-size:11px;fill:#3C5867;text-anchor:middle;pointer-events:none;paint-order:stroke;stroke:#FBFDFD;stroke-width:3px;
+stroke-linejoin:round}svg.net .gnode text.out-r{text-anchor:start}svg.net .gnode text.out-l{text-anchor:end}svg.net .g-topic circle{fill:#102A38}
 svg.net .g-topic text{font-weight:600;fill:#102A38}svg.net .g-topic.out circle{fill:#93A7B1}
 svg.net .g-literature circle{fill:#C2703D}svg.net .g-database circle{fill:#0E7C86}
 svg.net .g-report circle{fill:#D99A1E;stroke:#102A38;stroke-width:2}svg.net .g-report text{font-size:13px;font-weight:700;
@@ -568,56 +569,31 @@ svg.net.focus .gnode{opacity:.25}svg.net.focus .gnode.on{opacity:1}
 .gias-graph-legend{color:#6A828F;font-size:.85rem;margin:.4rem 0}.gias-graph-legend span{display:inline-block;width:.7rem;
 height:.7rem;border-radius:50%;margin:0 .3rem 0 .9rem;vertical-align:-1px}"""
 
-# An Obsidian-style graph with the report pinned in the middle: dots push apart,
-# lines pull linked dots together, and every step nudges each dot back onto its
-# ring (topics inside, sources outside), so a topic fed from all sides cannot be
-# pulled into the middle; it slides around its ring towards its sources instead.
-# Drag a dot, Ctrl/Cmd+scroll or pinch to zoom (plain scroll moves the page), drag
-# the background to pan. Hover follows the
-# arrows: a paper lights the topics it feeds and the report; a topic its sources
-# and the report. Click opens a paper, a topic's facts, or the report.
-# Positions start from the layout code wrote, so the page reads without JS too.
-# Reads ids from data attributes only, never writes HTML.
-_NET_JS = """(()=>{const svg=document.querySelector('svg.net');if(!svg)return;
-const vb=svg.viewBox.baseVal,W=vb.width,H=vb.height;
-const nodes=[...svg.querySelectorAll('.gnode')].map(g=>({g,id:g.dataset.id,x:+g.dataset.x,y:+g.dataset.y,r:+g.dataset.r,
- ring:+g.dataset.ring,fixed:g.dataset.fixed==='1',vx:0,vy:0}));
-const by=Object.fromEntries(nodes.map(n=>[n.id,n]));
-const links=[...svg.querySelectorAll('.link')].map(l=>({l,a:by[l.dataset.a],b:by[l.dataset.b],len:+l.dataset.len}));
-let heat=1,running=false,drag=null,moved=false,pan=null;
-function draw(){nodes.forEach(n=>n.g.setAttribute('transform','translate('+n.x.toFixed(1)+','+n.y.toFixed(1)+')'));
- links.forEach(k=>{const dx=k.b.x-k.a.x,dy=k.b.y-k.a.y,d=Math.hypot(dx,dy)||1,ux=dx/d,uy=dy/d;
-  k.l.setAttribute('x1',k.a.x+ux*k.a.r);k.l.setAttribute('y1',k.a.y+uy*k.a.r);
-  k.l.setAttribute('x2',k.b.x-ux*(k.b.r+6));k.l.setAttribute('y2',k.b.y-uy*(k.b.r+6));});}
-function tick(){nodes.forEach(a=>nodes.forEach(b=>{if(a===b)return;const dx=a.x-b.x,dy=a.y-b.y,d=Math.hypot(dx,dy)||.1,
-  gap=a.r+b.r+34,f=7000/(d*d)+(d<gap?(gap-d)*.25:0);a.vx+=dx/d*f;a.vy+=dy/d*f;}));
- links.forEach(k=>{const dx=k.b.x-k.a.x,dy=k.b.y-k.a.y,d=Math.hypot(dx,dy)||.1,f=(d-k.len)*.012;
-  k.a.vx+=dx/d*f;k.a.vy+=dy/d*f;k.b.vx-=dx/d*f;k.b.vy-=dy/d*f;});
- nodes.forEach(n=>{if(n!==drag&&!n.fixed){n.x+=n.vx*heat;n.y+=n.vy*heat;
-   const dx=n.x-W/2,dy=n.y-H/2,d=Math.hypot(dx,dy)||.1,k=1+(n.ring/d-1)*.3;n.x=W/2+dx*k;n.y=H/2+dy*k;}
-  n.vx*=.55;n.vy*=.55;});
- draw();heat*=.98;if(heat>.02)requestAnimationFrame(tick);else running=false;}
-function warm(h){heat=Math.max(heat,h);if(!running){running=true;requestAnimationFrame(tick);}}
+# The graph is drawn where code placed it (#185): nothing moves. Hover follows
+# the arrows: a paper lights the topics it feeds and the report; a topic its
+# sources and the report. Click opens a paper, a topic's facts, or the report.
+# Drag the background to pan; Ctrl/Cmd+scroll or pinch to zoom (plain scroll
+# moves the page). Reads ids from data attributes only, never writes HTML.
+_NET_JS = """(()=>{const svg=document.querySelector('svg.net');if(!svg)return;const vb=svg.viewBox.baseVal;
+const nodes=[...svg.querySelectorAll('.gnode')];const by=Object.fromEntries(nodes.map(g=>[g.dataset.id,g]));
+const links=[...svg.querySelectorAll('.link')].map(l=>({l,a:by[l.dataset.a],b:by[l.dataset.b]}));let pan=null,moved=false;
 function pt(e){const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(svg.getScreenCTM().inverse());}
 function clear(){svg.classList.remove('focus');svg.querySelectorAll('.on').forEach(x=>x.classList.remove('on'));}
 function show(n){clear();svg.classList.add('focus');const on=new Set([n]),todo=[n];
  while(todo.length){const x=todo.pop();links.forEach(k=>{if(k.a===x&&!on.has(k.b)){on.add(k.b);todo.push(k.b);}});}
  links.forEach(k=>{if(k.b===n)on.add(k.a);});
- on.forEach(m=>m.g.classList.add('on'));links.forEach(k=>{if(on.has(k.a)&&on.has(k.b))k.l.classList.add('on');});}
-function open(n){const h=n.g.dataset.href;if(!h)return;if(h[0]==='#'){const d=document.getElementById(h.slice(1));
+ on.forEach(m=>m.classList.add('on'));links.forEach(k=>{if(on.has(k.a)&&on.has(k.b))k.l.classList.add('on');});}
+function open(n){const h=n.dataset.href;if(!h)return;if(h[0]==='#'){const d=document.getElementById(h.slice(1));
  if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}}else window.location.href=h;}
-nodes.forEach(n=>{n.g.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();drag=n;moved=false;
-  svg.setPointerCapture(e.pointerId);});
- n.g.addEventListener('mouseenter',()=>{if(!drag)show(n);});n.g.addEventListener('mouseleave',()=>{if(!drag)clear();});
- n.g.addEventListener('focus',()=>show(n));n.g.addEventListener('blur',clear);
- n.g.addEventListener('keydown',e=>{if(e.key==='Enter')open(n);});});
-svg.addEventListener('pointerdown',e=>{e.preventDefault();pan={x:e.clientX,y:e.clientY,vx:vb.x,vy:vb.y};svg.setPointerCapture(e.pointerId);});
-svg.addEventListener('pointermove',e=>{if(drag){if(!drag.fixed){const p=pt(e);drag.x=p.x;drag.y=p.y;moved=true;warm(.3);}}
- else if(pan){const s=vb.width/svg.clientWidth;vb.x=pan.vx-(e.clientX-pan.x)*s;vb.y=pan.vy-(e.clientY-pan.y)*s;}});
-svg.addEventListener('pointerup',()=>{if(drag&&!moved)open(drag);drag=null;pan=null;});
+nodes.forEach(n=>{n.addEventListener('mouseenter',()=>{if(!pan)show(n);});n.addEventListener('mouseleave',()=>{if(!pan)clear();});
+ n.addEventListener('focus',()=>show(n));n.addEventListener('blur',clear);
+ n.addEventListener('click',()=>{if(!moved)open(n);});n.addEventListener('keydown',e=>{if(e.key==='Enter')open(n);});});
+svg.addEventListener('pointerdown',e=>{if(e.button)return;pan={x:e.clientX,y:e.clientY,vx:vb.x,vy:vb.y};moved=false;});
+svg.addEventListener('pointermove',e=>{if(!pan)return;const s=vb.width/svg.clientWidth,dx=e.clientX-pan.x,dy=e.clientY-pan.y;
+ if(Math.abs(dx)+Math.abs(dy)>4){moved=true;svg.setPointerCapture(e.pointerId);}if(moved){vb.x=pan.vx-dx*s;vb.y=pan.vy-dy*s;}});
+svg.addEventListener('pointerup',()=>{pan=null;setTimeout(()=>{moved=false;},0);});
 svg.addEventListener('wheel',e=>{if(!e.ctrlKey&&!e.metaKey)return;e.preventDefault();const p=pt(e),k=e.deltaY>0?1.12:1/1.12;
- vb.x=p.x-(p.x-vb.x)*k;vb.y=p.y-(p.y-vb.y)*k;vb.width*=k;vb.height*=k;},{passive:false});
-warm(1);})();"""
+ vb.x=p.x-(p.x-vb.x)*k;vb.y=p.y-(p.y-vb.y)*k;vb.width*=k;vb.height*=k;},{passive:false});})();"""
 
 
 def _source_name(src: Optional[dict], label: str) -> str:
@@ -655,49 +631,77 @@ def _source_names(memory: dict) -> Dict[str, str]:
 # Smallest distances from the report, in graph units; the rings grow when their
 # dots need more room, so any number of papers fits without overlapping.
 _TOPIC_RING, _SOURCE_RING, _RING_GAP = 190, 325, 30
+_LABEL_ROOM = 175  # outside the source ring: the source names point outwards
+
+
+def _rings(rows: List[dict], sources: List[dict], arcs: Dict[str, float]):
+    """Fixed rings (#185): (topic ring, source ring, {node: angle}). Each topic
+    gets a slice of the circle, big enough for its own dot and for the sources
+    that feed it most, plus an equal share of the room left. The topic sits in the
+    middle of its slice and those sources fan out around it on the outer ring, so
+    most lines run straight outwards. Same data, same picture: nothing moves.
+    `arcs`: the room each dot needs along its ring (a topic's includes its name)."""
+    home: Dict[int, List[int]] = defaultdict(list)
+    for j, s in enumerate(sources):
+        feeds = [(r["counts"].get(s["source_id"], 0), -i) for i, r in enumerate(rows)]
+        home[-max(feeds)[1]].append(j)
+    for js in home.values():
+        js.sort(key=lambda j: (-sources[j]["facts"], sources[j]["label"]))
+
+    arc = arcs.__getitem__
+    topic_ring = max(_TOPIC_RING, sum(arc(f"t{i}") for i in range(len(rows))) / (2 * math.pi))
+    source_ring = max(_SOURCE_RING, topic_ring + 135, sum(arc(f"s{j}") for j in range(len(sources))) / (2 * math.pi))
+    while True:
+        need = [max(arc(f"t{i}") / topic_ring, sum(arc(f"s{j}") for j in home[i]) / source_ring)
+                for i in range(len(rows))]
+        if sum(need) <= 2 * math.pi:
+            break
+        topic_ring, source_ring = topic_ring * 1.05, source_ring * 1.05
+    spare = (2 * math.pi - sum(need)) / max(len(rows), 1)
+    angle, start = {}, -math.pi / 2
+    for i, slice_ in enumerate(need):
+        middle = start + (slice_ + spare) / 2
+        angle[f"t{i}"] = middle
+        fan = sum(arc(f"s{j}") for j in home[i]) / source_ring
+        at = middle - fan / 2
+        for j in home[i]:
+            step = arc(f"s{j}") / source_ring
+            angle[f"s{j}"] = at + step / 2
+            at += step
+        start += slice_ + spare
+    return topic_ring, source_ring, angle
 
 
 def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], names: Dict[str, str],
                  links: Dict[str, str], in_report: set, has_report: bool) -> str:
-    """The graph's SVG: the report pinned in the middle, the topics around it
+    """The graph's SVG: the report fixed in the middle, the topics around it
     (each topic in the report pointing into it), and the papers and databases on
-    the outside, pointing into the topics they feed. Bigger dots hold more facts.
-    Each ring gives every dot room in proportion to its size and grows as needed."""
+    the outside, each beside the topic it feeds most, pointing into the topics they
+    feed. Bigger dots hold more facts; source names point outwards (#185)."""
     def size(n_facts: int) -> float:
         return round(5 + 2.2 * math.sqrt(n_facts), 1)
 
     radii = {"report": 26.0}
-    topic_ids, source_ids = [f"t{i}" for i in range(len(rows))], [f"s{j}" for j in range(len(sources))]
-    radii.update({t: size(r["total"]) for t, r in zip(topic_ids, rows)})
-    radii.update({sid: size(s["facts"]) for sid, s in zip(source_ids, sources)})
-
-    def arcs(ids: List[str]) -> List[float]:
-        return [2 * radii[i] + _RING_GAP for i in ids]
-
-    topic_ring = max(_TOPIC_RING, sum(arcs(topic_ids)) / (2 * math.pi))
-    source_ring = max(_SOURCE_RING, topic_ring + 135, sum(arcs(source_ids)) / (2 * math.pi))
-    width, height = max(960, 2 * (source_ring + 90)), max(720, 2 * (source_ring + 90))
+    radii.update({f"t{i}": size(r["total"]) for i, r in enumerate(rows)})
+    radii.update({f"s{j}": size(s["facts"]) for j, s in enumerate(sources)})
+    # A source's name points outwards, so it needs only its dot's room; a topic's
+    # name sits under its dot, so its neighbours keep the name's width clear.
+    arcs = {node: 2 * r + _RING_GAP for node, r in radii.items()}
+    for i, r in enumerate(rows):
+        arcs[f"t{i}"] = max(arcs[f"t{i}"], 6.4 * len(_short(_topic_label(r["topic"]), 28)) + 16)
+    topic_ring, source_ring, angle = _rings(rows, sources, arcs)
+    width = height = 2 * (source_ring + _LABEL_ROOM)
     cx, cy = width / 2, height / 2
     pos = {"report": (cx, cy)}
+    for node, a in angle.items():
+        ring = topic_ring if node[0] == "t" else source_ring
+        pos[node] = (round(cx + ring * math.cos(a), 1), round(cy + ring * math.sin(a), 1))
 
-    def place(ids: List[str], radius: float) -> None:
-        """Around the ring, each dot taking a share of the circle in proportion to its size."""
-        widths = arcs(ids)
-        angle, scale = -math.pi / 2, 2 * math.pi / (sum(widths) or 1)
-        for node_id, arc in zip(ids, widths):
-            mid = angle + arc * scale / 2
-            pos[node_id] = (round(cx + radius * math.cos(mid), 1), round(cy + radius * math.sin(mid), 1))
-            angle += arc * scale
-
-    place(topic_ids, topic_ring)
-    place(source_ids, source_ring)
-    orbit = {"report": 0, **{t: topic_ring for t in topic_ids}, **{sid: source_ring for sid in source_ids}}
-
-    def line(a: str, b: str, cls: str, rest: int, weight: float, title: str) -> str:
+    def line(a: str, b: str, cls: str, weight: float, title: str) -> str:
         (x1, y1), (x2, y2) = pos[a], pos[b]
         d = math.hypot(x2 - x1, y2 - y1) or 1
         ux, uy = (x2 - x1) / d, (y2 - y1) / d
-        return (f'<line class="link {cls}" data-a="{a}" data-b="{b}" data-len="{rest}" marker-end="url(#net-arrow)" '
+        return (f'<line class="link {cls}" data-a="{a}" data-b="{b}" marker-end="url(#net-arrow)" '
                 f'x1="{x1 + ux * radii[a]:.1f}" y1="{y1 + uy * radii[a]:.1f}" x2="{x2 - ux * (radii[b] + 6):.1f}" '
                 f'y2="{y2 - uy * (radii[b] + 6):.1f}" stroke-width="{weight:.1f}"><title>{title}</title></line>')
 
@@ -707,21 +711,27 @@ def _network_svg(rows: List[dict], sources: List[dict], meta: Dict[str, dict], n
         for j, s in enumerate(sources):
             n = r["counts"].get(s["source_id"])
             if n:
-                lines.append(line(f"s{j}", f"t{i}", "", round(source_ring - topic_ring), 1 + math.log2(1 + n),
+                lines.append(line(f"s{j}", f"t{i}", "", 1 + math.log2(1 + n),
                                   f"{html.escape(s['label'])} → {topic}: {_count(n, 'fact')}"))
         if r["topic"] in in_report:
-            lines.append(line(f"t{i}", "report", "to-report", round(topic_ring), 2.5, f"{topic} → the report"))
+            lines.append(line(f"t{i}", "report", "to-report", 2.5, f"{topic} → the report"))
 
-    def dot(node_id: str, cls: str, label: str, title: str, href: str, fixed: bool = False) -> str:
+    def dot(node_id: str, cls: str, label: str, title: str, href: str) -> str:
         x, y = pos[node_id]
-        return (f'<g class="gnode {cls}" data-id="{node_id}" data-x="{x}" data-y="{y}" data-r="{radii[node_id]}" '
-                f'data-ring="{round(orbit[node_id])}" '
-                f'data-fixed="{1 if fixed else 0}" data-href="{html.escape(href)}" tabindex="0" '
-                f'transform="translate({x},{y})"><title>{html.escape(title)}</title><circle r="{radii[node_id]}"/>'
-                f'<text y="{radii[node_id] + 13}">{html.escape(_short(label, 28))}</text></g>')
+        r = radii[node_id]
+        if node_id[0] == "s":  # along the radius, outwards, upright on both halves
+            deg = math.degrees(angle[node_id])
+            left = math.cos(angle[node_id]) < 0
+            text = (f'<text class="{"out-l" if left else "out-r"}" x="{-(r + 6) if left else r + 6}" dy=".35em" '
+                    f'transform="rotate({deg + 180 if left else deg:.1f})">{html.escape(_short(label, 26))}</text>')
+        else:
+            text = f'<text y="{r + 13}">{html.escape(_short(label, 28))}</text>'
+        return (f'<g class="gnode {cls}" data-id="{node_id}" data-x="{x}" data-y="{y}" data-r="{r}" '
+                f'data-href="{html.escape(href)}" tabindex="0" transform="translate({x},{y})">'
+                f'<title>{html.escape(title)}</title><circle r="{r}"/>{text}</g>')
 
     dots = [dot("report", "g-report", "Report", f"The report: {_count(len(in_report & {r['topic'] for r in rows}), 'section')}",
-                "report.pdf" if has_report else "", fixed=True)]
+                "report.pdf" if has_report else "")]
     for i, r in enumerate(rows):
         label = _topic_label(r["topic"])
         out = r["topic"] not in in_report
@@ -864,8 +874,8 @@ def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
             + html.escape("; ".join(f"{s['label']} {s['not_reaching']}" for s in left_out)) + ".</p>"
             if left_out else "")
     body = (head + "<h2>Graph</h2><p>The report sits in the middle. Each topic it covers points into it, and every "
-            "paper and database points into the topics it feeds. Drag a dot, Ctrl+scroll (or pinch) to zoom, drag the "
-            "background to move around. Point at a paper to follow its arrows through the topics to the report; click a paper to "
+            "paper and database points into the topics it feeds; each sits beside the topic it feeds most. "
+            "Ctrl+scroll (or pinch) to zoom, drag to move around. Point at a paper to follow its arrows through the topics to the report; click a paper to "
             "read its highlighted passages, a topic to list its facts below, or the report to open it.</p>"
             f"{provenance_graph_html(memory, links, report_topics, has_report)}"
             "<h2>Flow into the report</h2><p>The same links in rows: sources (left) feed the topics they support "

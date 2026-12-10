@@ -263,8 +263,8 @@ def insights_ui(data: dict):
         ui.card(ui.card_header(shell.with_help(
                     "How the report connects",
                     "The report sits in the middle. Each topic it covers points into it, and every paper and "
-                    "database points into the topics it feeds. Point at a dot to light up its path; drag dots; "
-                    "Ctrl+scroll or pinch to zoom. The evidence package holds the same graph, with links to "
+                    "database points into the topics it feeds, beside the topic it feeds most. Point at a dot to "
+                    "light up its path; drag to move around; Ctrl+scroll or pinch to zoom. The evidence package holds the same graph, with links to "
                     "every highlighted passage.")),
                 ui.HTML(data["graph"]), full_screen=True, class_="mt-3 gias-graph-card"),
         ui.card(ui.card_header("Which sources each section rests on"), provenance_ui(data["provenance"]),
