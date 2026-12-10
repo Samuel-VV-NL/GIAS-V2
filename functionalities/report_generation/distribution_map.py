@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pandas as pd
 from typing import Dict, Any, Optional
-from core.utils.country_codes import ISO2_TO_ISO3
+from core.utils.country_codes import ISO2_TO_ISO3, ISO3_TO_ISO2
 
 # Shipped ISO-3 world-country polygons (used for country-name → ISO-3 resolution)
 _GEOJSON_PATH = Path(__file__).resolve().parents[2] / "core" / "assets" / "world_countries.geojson"
@@ -182,13 +182,14 @@ def gbif_legend(records: Dict[str, Any], top: int = 3) -> tuple:
     return f"GBIF occurrence records (all {total:,})", note
 
 
-def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_iso3=None, extent="world", bg="white"):
+def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_iso3=None, extent="world", bg="white",
+                      interactive=False):
     """
     Build a distribution choropleth figure for the dashboard and report maps.
 
     Drawn from Plotly's built-in Natural Earth geometry — no basemap tiles, so it has
-    no tile-provider licensing constraints. Exported as a static PNG (kaleido) for
-    both the Knowledge base and the PDF report.
+    no tile-provider licensing constraints. The PDF report exports it as a static
+    PNG (kaleido); the Knowledge base draws it live (`interactive=True`, #106).
 
     - extent: a key of EXTENTS ("world", "europe"), plate carrée
     - CartoDB-light palette: pale grey land, grey-blue ocean, soft white borders,
@@ -201,6 +202,11 @@ def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_
     - gbif_layer {"png": bytes, "label": str, "note": str}: GBIF's image of every
       occurrence record for this extent (gbif.get_density_image), laid on the
       map's box; `note` names the datasets behind most records, under the legend
+    - interactive: the live map. The map fills the whole figure (no margins, no
+      Plotly legend), so at any width the GBIF image stays on the countries as long
+      as the page keeps the extent's aspect ratio; no pan or zoom, which would slide
+      the image off them. The legend and the GBIF note go to `layout.meta` for the
+      page to draw in HTML.
     """
     import plotly.express as px
     import plotly.graph_objects as go
@@ -246,7 +252,7 @@ def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_
     # GBIF's own map of every occurrence record: an image GBIF drew for exactly this
     # extent, laid on the map's box (plate carrée, so it lines up), with a legend swatch.
     lon, lat, _zoom = EXTENTS[extent]
-    x0, x1, y0, y1 = _map_box(lon, lat)
+    x0, x1, y0, y1 = (0, 1, 0, 1) if interactive else _map_box(lon, lat)
     if gbif_layer:
         fig.add_layout_image(
             source="data:image/png;base64," + base64.b64encode(gbif_layer["png"]).decode(),
@@ -261,7 +267,7 @@ def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_
             hoverinfo='skip',
             showlegend=True,
         ))
-        if gbif_layer.get("note"):  # the figure's last line, below however many legend rows
+        if gbif_layer.get("note") and not interactive:  # the figure's last line, below however many legend rows
             fig.add_annotation(text=gbif_layer["note"], showarrow=False, xref="paper", yref="paper",
                                x=0.5, y=-(_MARGIN["b"] - 2) / _PLOT_H, xanchor="center", yanchor="bottom",
                                font=dict(size=11, color="#4b5563"))
@@ -353,6 +359,26 @@ def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_
             font=dict(size=12),
         ),
     )
+    if interactive:
+        # Countries with no statement answer a hover and a click too ("No data"), so a
+        # click on grey land says so instead of doing nothing. Transparent: the land shows.
+        blank = sorted(set(ISO2_TO_ISO3.values()) - set(df["ISO3"]))
+        fig.add_trace(go.Choropleth(
+            locations=blank, locationmode='ISO-3', z=[0] * len(blank), customdata=[[ISO3_TO_ISO2[i]] for i in blank],
+            colorscale=[[0, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,0)']], showscale=False, marker_line_width=0,
+            hovertemplate='<b>%{customdata[0]}</b><br>No data<extra></extra>', showlegend=False,
+        ))
+        drawn = set(df["status"])
+        legend = [{"label": legend_labels[s], "color": color_map[s], "kind": "fill"}
+                  for s in ("NATIVE", "INTRODUCED", "UNCERTAIN", "CONFLICT") if s in drawn]
+        if gbif_layer:
+            legend.append({"label": gbif_layer["label"], "color": POINT_COLOR, "kind": "dot"})
+        if literature_iso3:
+            legend.append({"label": "Reported in literature", "color": LITERATURE_COLOR, "kind": "outline"})
+        legend.append({"label": "No data", "color": "#ececec", "kind": "fill"})
+        fig.update_layout(width=None, height=None, autosize=True, margin=dict(l=0, r=0, t=0, b=0),
+                          showlegend=False, dragmode=False,
+                          meta={"legend": legend, "note": (gbif_layer or {}).get("note", "")})
 
     return fig
 

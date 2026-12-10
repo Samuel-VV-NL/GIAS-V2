@@ -49,7 +49,6 @@ from core.utils.session_context import (
     run_in_workspace,
 )
 from functionalities.data_aggregation.pipeline import DATABASE_NAMES
-from functionalities.report_generation.map_renderer import render_distribution_map_png
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
 from core.fact_memory import load_memory, views
 from core.services.topic_judge import judge_unplaced_facts
@@ -400,14 +399,14 @@ app_ui = ui.page_sidebar(
 
 
 def _map_dir(universal_id: str, kb_revision: str):
-    """The current workspace's folder for this species' map PNGs, per knowledge-base
-    revision: a merge changes the distribution data, so the map renders again."""
+    """The current workspace's folder for this species' map figures, per knowledge-base
+    revision: a merge changes the distribution data, so the map is drawn again."""
     return get_session_cache_subdirectory(f"shiny_assets/{universal_id}/{kb_revision}")
 
 
 def _map_files(universal_id: str, kb_revision: str) -> tuple[str, ...]:
     folder = _map_dir(universal_id, kb_revision)
-    return tuple(str(p) for p in (folder / f"distribution_map_{e}.png" for e in MAP_EXTENTS) if p.exists())
+    return tuple(str(p) for p in (folder / f"distribution_map_{e}.json" for e in MAP_EXTENTS) if p.exists())
 
 
 def _kb_memory_data(species_name: str, universal_id: str) -> dict:
@@ -440,13 +439,10 @@ def _kb_memory_data(species_name: str, universal_id: str) -> dict:
 
 
 def _render_map(universal_id: str, kb_revision: str, update) -> dict:
-    """Map job: the report's PNG renderer (10–40 s, kaleido), run once per species.
-
-    Same images as the PDF report, so the dashboard and report share one map
-    code path."""
+    """Map job: the live map's figures (#106), the report's map figures drawn
+    interactive, once per species and knowledge-base revision."""
     update(stage="render")
-    written, _conflicts, _unmapped = render_distribution_map_png(universal_id, _map_dir(universal_id, kb_revision))
-    return {extent: str(path) for extent, path in written.items()}
+    return knowledge_base.write_map_figures(universal_id, _map_dir(universal_id, kb_revision))
 
 
 _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
@@ -740,9 +736,10 @@ def server(input, output, session):
         data = await kb_data()
         ui.modal_show(knowledge_base.topic_modal(key, data["fields"].get(key, {}), data["tagged"].get(key, {})))
 
-    # (status, error, png paths) of the selected species' map. Deduped like
-    # `selection`, so search progress does not re-send the images.
+    # (status, error, figure paths) of the selected species' map. Deduped like
+    # `selection`, so search progress does not re-send the figures.
     map_view = reactive.value((None, "", ()))
+    shown_map = {}  # the map state the Knowledge base view last drew in place (prefilled)
 
     @reactive.effect
     def _follow_map():
@@ -765,7 +762,17 @@ def server(input, output, session):
 
     @render.ui
     async def distribution_map():
-        return knowledge_base.map_ui(map_view(), (await kb_extras())["distribution"])
+        view = map_view()
+        # The view already drew this map in place: sending it again would replace a
+        # drawn map, flash it and lose a click made meanwhile (#230).
+        req(view != shown_map.get("view"), cancel_output=True)
+        return knowledge_base.map_ui(view, (await kb_extras())["distribution"])
+
+    @render.ui
+    async def map_country_panel():
+        """The clicked country's statements (#106); redrawn on a click, the map is not."""
+        choice = input.map_country() if input.map_country.is_set() else None
+        return knowledge_base.country_panel((await kb_extras())["distribution"], choice)
 
     @reactive.effect
     @reactive.event(input.search)
@@ -1575,6 +1582,9 @@ def server(input, output, session):
             return ui.p("Could not load the facts for this species.")
         ext = await kb_extras()
         custom = research_view().get("custom_topics", [])
+        with reactive.isolate():  # the map has its own output: its job never redraws this view
+            shown_map["view"] = map_view()
+        first_map = knowledge_base.map_ui(shown_map["view"], ext["distribution"])
         return ui.div(
             shell.page_header(
                 "Knowledge base",
@@ -1587,8 +1597,10 @@ def server(input, output, session):
                 "Results may be missing name variants. Re-run the search to retry.",
                 class_="alert alert-warning py-2 mt-3",
             ) if failed else None,
-            ui.output_ui("distribution_map", class_="mt-4"),
-            ui.output_ui("kb_distribution_details"),
+            # Shown at once, so the page does not jump when these outputs send the same (#106).
+            knowledge_base.prefilled(ui.output_ui("distribution_map", class_="mt-4"), first_map),
+            knowledge_base.prefilled(ui.output_ui("kb_distribution_details"),
+                                     knowledge_base.distribution_details_ui(ext["distribution"])),
             shell.section_title(
                 "Topic details",
                 ui.span(f"including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,

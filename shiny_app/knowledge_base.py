@@ -5,15 +5,18 @@
 Knowledge base view (#105): everything collected about the species, read-only.
 
 Taxonomic identity with name variants and conflict highlighting, common names
-by language, distribution maps with EU presence and the conflict / unmapped
-lists, topic cards with a record modal, the sources panel and the CABI
-Compendium link. `extras()` gathers the slower data in one worker-thread call;
-the rest are UI builders.
+by language, the live distribution map (click a country for what each source
+says, #106) with EU presence and the conflict / unmapped lists, topic cards
+with a record modal, the sources panel and the CABI Compendium link.
+`extras()` gathers the slower data in one worker-thread call; the rest are UI
+builders.
 """
 
-import base64
+import json
 from pathlib import Path
 
+import plotly
+from htmltools import HTMLDependency
 from shiny import ui
 
 from core.dashboard.species_data import get_all_database_links_with_species
@@ -54,13 +57,15 @@ This page is read-only. Use **Deep Research** to add more facts, or inspect any 
 # ── Data (run in a worker thread, inside the workspace) ─────────────────────
 
 def distribution_summary(universal_id: str) -> dict | None:
-    """Country statuses, EU presence, caption and the conflict / unmapped lists.
+    """Country statuses, EU presence, caption, the conflict / unmapped lists, and
+    for the clicked-country panel each source's statements and the conflict
+    records (#25).
 
     From the fact memory (`views.country_statuses`), the same answer as the map
     and Insights (#111). Colours and caption text come from the map drawing
     module the report's map renderer uses too."""
     from core.fact_memory import load_memory
-    from core.fact_memory.views import country_statuses, status_details
+    from core.fact_memory.views import country_statuses, report_labels, status_details
     from core.utils.session_context import get_session_cache_base
     from functionalities.report_generation.distribution_map import (
         COLOR_MAP,
@@ -69,7 +74,8 @@ def distribution_summary(universal_id: str) -> dict | None:
         _build_map_caption,
         _iso2_to_name,
     )
-    cs = country_statuses(load_memory(get_session_cache_base(create=False), universal_id))
+    memory = load_memory(get_session_cache_base(create=False), universal_id)
+    cs = country_statuses(memory)
     statuses = cs["statuses"]
     if not statuses and not cs["unmapped"]:
         return None
@@ -77,12 +83,33 @@ def distribution_summary(universal_id: str) -> dict | None:
     order = {"INTRODUCED": 0, "CONFLICT": 1, "UNCERTAIN": 2, "NATIVE": 3}
     eu = sorted(((iso2, s) for iso2, s in statuses.items() if iso2 in EU_COUNTRIES_ISO2), key=lambda x: (order.get(x[1], 9), x[0]))
     return {
+        "uid": universal_id,
         "eu": [(iso2, COLOR_MAP.get(status, "#999")) for iso2, status in eu],
         "caption": _build_map_caption(statuses, cs["is_part_native"], len(cs["unmapped"])),
-        "conflicts": [(_iso2_to_name(iso2), details.get(iso2, "")) for iso2 in sorted(
+        "conflicts": [(iso2, _iso2_to_name(iso2), details.get(iso2, "")) for iso2 in sorted(
             (i for i, s in statuses.items() if s == "CONFLICT"), key=_iso2_to_name)],
         "unmapped": [(u["locality"], SHORT_LABELS.get(u["status"], u["status"]), u["source"]) for u in cs["unmapped"]],
+        "statuses": statuses,
+        "statements": cs["statements"],
+        "records": {r["place"]: r for r in cs["conflicts"]},
+        "labels": report_labels(memory),  # a paper's title for its statements
     }
+
+
+def write_map_figures(universal_id: str, folder: Path) -> dict:
+    """Map job (#106): the live map's figures, one JSON file per extent, with
+    GBIF's image of every occurrence record (a few tile requests, no kaleido)."""
+    from core.fact_memory import load_memory
+    from core.fact_memory.views import country_statuses
+    from core.utils.json_io import write_text_atomic
+    from core.utils.session_context import get_session_cache_base
+    from functionalities.report_generation.map_renderer import map_figures
+    cs = country_statuses(load_memory(get_session_cache_base(create=False), universal_id))
+    written = {}
+    for extent, fig in map_figures(cs, interactive=True).items():
+        written[extent] = str(folder / f"distribution_map_{extent}.json")
+        write_text_atomic(written[extent], fig.to_json())
+    return written
 
 
 def extras(species_name: str, universal_id: str, fields: dict, sources: list, synonyms: list) -> dict:
@@ -176,52 +203,178 @@ def identity_ui(species_name: str, tax_data: dict, image_url: str | None, fields
 
 # ── Distribution ────────────────────────────────────────────────────────────
 
+# Plotly.js from the installed plotly package (no CDN), loaded with the first
+# map; shell.HEAD draws `.gias-map-plot[data-fig]` and sends clicks to `map_country`.
+PLOTLY_JS = HTMLDependency("plotly", plotly.__version__,
+                           source={"subdir": str(Path(plotly.__file__).parent / "package_data")},
+                           script={"src": "plotly.min.js"})
+
+
+def _flag(iso2: str) -> str:
+    return "".join(chr(0x1F1E6 + ord(c) - ord("A")) for c in iso2)
+
+
+def prefilled(output, first):
+    """An output that shows `first` until its first value comes: the same UI the
+    server is about to send, so the page does not jump when it arrives."""
+    output.append(first)
+    return output
+
+
 def map_ui(view, summary: dict | None):
-    """World / Europe maps in one card (enlargeable); EU presence and the
-    summary line in its footer. view = (status, error, png paths)."""
+    """The live map (#106) in one card (enlargeable): World / Europe tabs with the
+    legend under them, the clicked country's panel beside them (under them when
+    narrow), EU presence and the summary line in the footer.
+    view = (status, error, figure JSON paths)."""
+    from functionalities.report_generation.distribution_map import EXTENTS
     status, error, files = view
     if not files:
         if status in ACTIVE:
-            return ui.card(ui.card_header("Distribution & status"), ui.p("Rendering the distribution map… (10–40 s, once per species)"))
+            return ui.card(ui.card_header("Distribution & status"), ui.p("Drawing the distribution map…"))
         if status == "failed":
             return ui.p(f"Distribution map failed: {error}", class_="text-danger")
         if status == "done":
             return ui.p("No distribution data to map.")
         return None  # not started yet; the next pass starts it
-    panels = []
+    panels, meta = [], {}
     for path in files:
-        extent = path.rsplit("_", 1)[-1].removesuffix(".png")
-        data = base64.b64encode(Path(path).read_bytes()).decode()
-        panels.append(ui.nav_panel(extent.title(), ui.img(src=f"data:image/png;base64,{data}", alt=f"{extent} distribution map",
-                                                          class_="gias-map")))
+        extent = Path(path).stem.rsplit("_", 1)[-1]
+        fig = Path(path).read_text()
+        meta = meta or json.loads(fig)["layout"].get("meta") or {}
+        lon, lat, _zoom = EXTENTS[extent]
+        # The page keeps the extent's aspect ratio, so GBIF's image stays on the countries.
+        panels.append(ui.nav_panel(extent.title(), ui.div(
+            class_="gias-map-plot", data_fig=fig, data_uid=summary["uid"] if summary else "",
+            role="img", aria_label=f"{extent.title()} distribution map; click a country for what each source says",
+            style=f"aspect-ratio: {lon[1] - lon[0]} / {lat[1] - lat[0]};")))
+    legend = ui.div(*[ui.span(ui.span(class_=f"gias-swatch is-{e['kind']}", style=f"--swatch:{e['color']};"), e["label"],
+                              class_="gias-legend-item") for e in meta.get("legend", [])],
+                    class_="gias-map-legend")
     footer = None
     if summary:
-        footer = ui.div(
+        footer = ui.card_footer(
             ui.div(
                 ui.span(f"EU presence · {len(summary['eu'])}", class_="gias-eyebrow-sm me-2"),
-                *[ui.span(ui.span(class_="gias-dot", style=f"background:{colour};"),
-                          "".join(chr(0x1F1E6 + ord(c) - ord("A")) for c in iso2), f" {iso2}", class_="gias-eu-chip")
-                  for iso2, colour in summary["eu"]],
+                *[ui.span(ui.span(class_="gias-dot", style=f"background:{colour};"), _flag(iso2), f" {iso2}",
+                          class_="gias-eu-chip") for iso2, colour in summary["eu"]],
                 class_="d-flex flex-wrap align-items-center gap-1 mb-1",
             ) if summary["eu"] else None,
             ui.div(summary["caption"], " ", shell.help_icon(
                 "Map shows occurrences GIAS found across sources — absence from a country does not confirm absence; "
                 "this species may have spread further."), class_="gias-muted small"),
         )
-    return ui.navset_card_underline(*panels, title="Distribution & status", full_screen=True, footer=footer)
+    return ui.card(
+        ui.card_header("Distribution & status"),
+        ui.div(
+            ui.div(ui.navset_underline(*panels), legend,
+                   ui.div(meta["note"], class_="gias-muted small") if meta.get("note") else None,
+                   class_="gias-map-main"),
+            prefilled(ui.output_ui("map_country_panel"), country_panel(summary, None)),
+            class_="gias-map-grid",
+        ),
+        footer,
+        PLOTLY_JS,
+        full_screen=True, class_="gias-map-card",
+    )
+
+
+def country_panel(summary: dict | None, choice: dict | None):
+    """What each source says about the clicked country (#106): its status, the
+    sides where sources disagree (the conflict record, #25), then every source's
+    statements with their places and fact ids. choice = {uid, iso2} from the map
+    or the conflict table; a click from another species' map is ignored."""
+    from functionalities.report_generation.distribution_map import COLOR_MAP, LEGEND_LABELS, _iso2_to_name
+    if not summary:
+        return None
+    iso2 = choice.get("iso2") if choice and choice.get("uid") == summary["uid"] else None
+    statements = summary["statements"].get(iso2) if iso2 else None
+    if iso2 and not statements:  # grey land: no source GIAS collected names it
+        body = [ui.div(_flag(iso2), " ", ui.strong(_iso2_to_name(iso2)), class_="gias-country-name"),
+                ui.p("No source GIAS collected names this country for this species. That does not mean the "
+                     "species is absent: it may be there unrecorded.", class_="gias-muted small mb-0")]
+    elif not statements:
+        n = len(summary["conflicts"])
+        body = [ui.p("Click a country on the map to see what each source says about it.", class_="mb-1"),
+                ui.p(f"Sources disagree in {n} {'country' if n == 1 else 'countries'}, drawn in brown.",
+                     class_="gias-muted small mb-0") if n else None]
+    else:
+        name, status, record = _iso2_to_name(iso2), summary["statuses"][iso2], summary["records"].get(iso2)
+        body = [ui.div(_flag(iso2), " ", ui.strong(name), class_="gias-country-name"),
+                ui.span(LEGEND_LABELS[status], class_="gias-status-chip", style=f"--status:{COLOR_MAP[status]};"),
+                _conflict_box(record) if record and record["verdict"] == "conflict" else None,
+                ui.div("What each source says", class_="gias-eyebrow-sm mt-3"),
+                *_source_statements(statements, summary["labels"], iso2)]
+    # The output wrapper has no box of its own (display: contents), so the panel is this div.
+    return ui.div(ui.div("Country details", class_="gias-eyebrow-sm"), *body,
+                  class_="gias-country-panel", aria_live="polite")
+
+
+def _status_chip(status: str):
+    from functionalities.report_generation.distribution_map import COLOR_MAP, SHORT_LABELS
+    return ui.span(SHORT_LABELS.get(status, status), class_="gias-status-chip", style=f"--status:{COLOR_MAP[status]};")
+
+
+def _fact_ids(ids: list, shown: int = 3):
+    """Fact id chips: the first few, the rest behind "+N more"."""
+    chips = [ui.tags.code(f, class_="gias-fact-id") for f in ids]
+    more = ui.tags.details(ui.tags.summary(f"+{len(chips) - shown} more"), *chips[shown:]) if len(chips) > shown else None
+    return ui.span(*chips[:shown], more, class_="gias-fact-ids")
+
+
+def _conflict_box(record: dict):
+    """The native and introduced sides of a conflict record, each source with its facts."""
+    from core.fact_memory.views import shown_as
+    sides = [s for s in record["sides"] if s["value"] in ("NATIVE", "INTRODUCED")]
+    return ui.div(
+        ui.strong("Sources disagree: native or introduced"),
+        *[ui.div(_status_chip(value), *[ui.span(shown_as(s["source"]), " ", _fact_ids(s["fact_ids"]), class_="gias-side")
+                                       for s in sides if s["value"] == value], class_="gias-statement")
+          for value in ("NATIVE", "INTRODUCED")],
+        ui.p("GIAS shows both sides and does not pick one.", class_="gias-muted small mb-0"),
+        class_="gias-conflict-box",
+    )
+
+
+def _source_statements(statements: list, labels: dict, iso2: str) -> list:
+    """One block per source (each paper by its title), its statuses highest first,
+    each with the places it names (not the country itself) and its fact ids."""
+    from core.fact_memory.views import STATUS_PRIORITY, shown_as
+    from core.services.gazetteer import country_iso2
+    groups: dict = {}
+    for s in statements:
+        who = f"Paper · {labels.get(s['source_id'], s['source_id'])}" if s["source"] == "Papers" else shown_as(s["source"])
+        g = groups.setdefault(who, {}).setdefault(s["status"], {"places": [], "fact_ids": []})
+        if s["place"] and country_iso2(s["place"]) != iso2 and s["place"] not in g["places"]:
+            g["places"].append(s["place"])
+        g["fact_ids"] += [f for f in s["fact_ids"] if f not in g["fact_ids"]]
+    blocks = []
+    for who, by_status in sorted(groups.items()):
+        rows = []
+        for status, g in sorted(by_status.items(), key=lambda kv: -STATUS_PRIORITY[kv[0]]):
+            places = " · ".join(g["places"][:3]) + (f" · +{len(g['places']) - 3} more" if len(g["places"]) > 3 else "")
+            rows.append(ui.div(_status_chip(status), ui.span(places, class_="gias-muted small") if places else None,
+                               _fact_ids(g["fact_ids"]), class_="gias-statement"))
+        blocks.append(ui.div(ui.div(who, class_="gias-source-name", title=who), *rows, class_="gias-source-block"))
+    return blocks
 
 
 def distribution_details_ui(summary: dict | None):
-    """The conflicting-countries and marine-localities lists, collapsed."""
+    """The conflicting-countries and marine-localities lists, collapsed. Each
+    conflict row opens the same panel as clicking the country on the map."""
     if not summary:
         return None
     panels = []
     if summary["conflicts"]:
+        rows = [(ui.tags.button(name, type="button", class_="btn btn-link btn-sm p-0 text-start",
+                                onclick=f"giasShowCountry({json.dumps(summary['uid'])}, {json.dumps(iso2)})",
+                                aria_label=f"Show what each source says about {name}"), detail)
+                for iso2, name, detail in summary["conflicts"]]
         panels.append(ui.accordion_panel(
             f"⚠ Conflicting distribution data ({len(summary['conflicts'])})",
             ui.p("Sources disagree on whether the species is native or introduced in these countries. "
-                 "The map shows them in a distinct colour rather than picking a winner.", class_="small"),
-            _table(("Country", "Sources"), summary["conflicts"]),
+                 "The map shows them in a distinct colour rather than picking a winner. "
+                 "Click a country for each source's statements.", class_="small"),
+            _table(("Country", "Sources"), rows),
         ))
     if summary["unmapped"]:
         panels.append(ui.accordion_panel(

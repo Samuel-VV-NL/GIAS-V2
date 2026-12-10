@@ -60,6 +60,64 @@ HEAD = ui.head_content(
   window.addEventListener('load', draw);
 })();
 """),
+    # Distribution map (#106): `.gias-map-plot[data-fig]` holds a Plotly figure (JSON,
+    # Plotly.js comes with the map, knowledge_base.PLOTLY_JS). Drawn once it has a width
+    # (a hidden tab has none), never redrawn by a click: clicking a country sends
+    # {uid, iso2} to input `map_country`, which fills the panel beside the map.
+    ui.tags.script("""
+(function () {
+  var waits = 0;
+  function drawMaps() {
+    var todo = document.querySelectorAll('.gias-map-plot[data-fig]:not([data-drawn])');
+    if (!todo.length) return;
+    if (!window.Plotly) { if (waits++ < 40) setTimeout(drawMaps, 250); return; }
+    todo.forEach(function (el) {
+      if (!el.offsetWidth) return;
+      el.setAttribute('data-drawn', '1');
+      var fig = JSON.parse(el.getAttribute('data-fig'));
+      Plotly.newPlot(el, fig.data, fig.layout,
+                     {displayModeBar: false, responsive: true, scrollZoom: false, doubleClick: false})
+        .then(function () {
+          var bg = el.querySelector('.geo .layer.bg rect');  // takes every pointer event on the map
+          // Plotly reports a click on the country it last saw hovered; a tap or a
+          // scripted click can come without a mousemove, so send one first.
+          el.addEventListener('click', function (ev) {
+            if (bg) bg.dispatchEvent(new MouseEvent('mousemove', {clientX: ev.clientX, clientY: ev.clientY, bubbles: true}));
+          }, true);
+          el.on('plotly_hover', function () { if (bg) bg.style.cursor = 'pointer'; });
+          el.on('plotly_unhover', function () { if (bg) bg.style.cursor = ''; });
+          el.on('plotly_click', function (ev) {
+            var p = ev.points && ev.points[0];
+            if (p && p.customdata) window.giasShowCountry(el.dataset.uid, p.customdata[0]);
+          });
+        });
+    });
+  }
+  var reveal = false;
+  window.giasShowCountry = function (uid, iso2) {
+    reveal = true;
+    Shiny.setInputValue('map_country', {uid: uid, iso2: iso2}, {priority: 'event'});
+  };
+  // The panel sits under the map on a narrow screen, and above the conflict table:
+  // once its new content is in, bring it into view when its heading is out of sight.
+  // Shiny sends its events through jQuery, which loads after this script.
+  window.addEventListener('DOMContentLoaded', function () {
+    jQuery(document).on('shiny:value', function (ev) {
+      if (ev.name !== 'map_country_panel' || !reveal) return;
+      reveal = false;
+      setTimeout(function () {
+        var panel = document.querySelector('#map_country_panel .gias-country-panel');
+        if (!panel) return;
+        var r = panel.getBoundingClientRect();
+        if (r.top < 0 || r.top > window.innerHeight * 0.8) panel.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }, 0);
+    });
+  });
+  new MutationObserver(drawMaps).observe(document.documentElement, {childList: true, subtree: true});
+  document.addEventListener('shown.bs.tab', drawMaps);
+  window.addEventListener('load', drawMaps);
+})();
+"""),
     # Paper text (#102): a fact and its highlights find each other through
     # `data-keys` ({"topic|field": [fact ids]}) on .gias-paper-text. Ticking a fact
     # recolours its highlights here, in the browser: the text is never redrawn for

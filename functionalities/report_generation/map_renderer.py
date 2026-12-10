@@ -17,7 +17,34 @@ Gracefully degrades if kaleido is not installed.
 """
 
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
+
+
+def map_figures(cs: dict, interactive: bool = False) -> Dict[str, Any]:
+    """{extent: Plotly figure} for `views.country_statuses` output, one per extent
+    (world, europe): status fill, GBIF's image of every occurrence record (#175)
+    and the outline of countries approved papers name. The report exports them as
+    PNGs; the Knowledge base draws them live (`interactive`, #106). {} without
+    countries."""
+    from core.fact_memory.views import status_details
+    from functionalities.data_aggregation.api.gbif import get_density_image
+    from functionalities.report_generation.distribution_map import (
+        COLOR_MAP, EXTENTS, LEGEND_LABELS, SHORT_LABELS, _build_choropleth, build_distribution_dataframe,
+        gbif_legend, iso2_to_iso3)
+
+    df = build_distribution_dataframe(cs["statuses"], status_details(cs["per_country"], SHORT_LABELS))
+    if df is None:
+        return {}
+    gbif = cs["gbif_records"]
+    literature_iso3 = [iso for iso in (iso2_to_iso3(c) for c in cs["literature"]) if iso]
+    label, note = gbif_legend(gbif)
+    figures = {}
+    for extent, (lon, lat, zoom) in EXTENTS.items():
+        png = get_density_image(gbif["taxon_key"], lon, lat, zoom) if gbif.get("taxon_key") else None
+        layer = {"png": png, "label": label, "note": note} if png else None
+        figures[extent] = _build_choropleth(df, COLOR_MAP, LEGEND_LABELS, layer, literature_iso3, extent,
+                                            interactive=interactive)
+    return figures
 
 
 def render_distribution_map_png(
@@ -42,21 +69,13 @@ def render_distribution_map_png(
     """
     try:
         from core.fact_memory import load_memory
-        from core.fact_memory.views import country_statuses, status_details
+        from core.fact_memory.views import country_statuses
         from core.utils.session_context import get_session_cache_base
-        from functionalities.data_aggregation.api.gbif import get_density_image
         from functionalities.report_generation.distribution_map import (
-            EXTENTS,
             MAP_HEIGHT,
             MAP_WIDTH,
-            build_distribution_dataframe,
-            gbif_legend,
-            iso2_to_iso3,
             _iso2_to_name,
             SHORT_LABELS,
-            COLOR_MAP,
-            LEGEND_LABELS,
-            _build_choropleth,
         )
 
         cs = country_statuses(load_memory(get_session_cache_base(create=False), universal_id))
@@ -64,7 +83,6 @@ def render_distribution_map_png(
         if not statuses:
             print(f"INFO map_renderer: No country data found for '{universal_id}' — skipping map")
             return {}, [], []
-        details = status_details(cs["per_country"], SHORT_LABELS)
 
         # Per-source pairs (not a joined string) so the report can render each
         # source as a citation link beside its status.
@@ -84,22 +102,14 @@ def render_distribution_map_png(
         unmapped = [{"locality": u["locality"], "status": SHORT_LABELS.get(u["status"], u["status"]),
                      "source": u["source"]} for u in cs["unmapped"]]
 
-        df = build_distribution_dataframe(statuses, details)
-        if df is None:
+        figures = map_figures(cs)
+        if not figures:
             print(f"INFO map_renderer: No valid ISO-3 codes — skipping map")
             return {}, [], []
 
-        # GBIF's records (its own map, #175), and countries approved papers name (outline)
-        gbif = cs["gbif_records"]
-        literature_iso3 = [iso for iso in (iso2_to_iso3(c) for c in cs["literature"]) if iso]
-
         # --- Render one PNG per extent (world, europe) from the same merged data ---
         written: Dict[str, Path] = {}
-        for extent, (lon, lat, zoom) in EXTENTS.items():
-            png = get_density_image(gbif["taxon_key"], lon, lat, zoom) if gbif.get("taxon_key") else None
-            label, note = gbif_legend(gbif)
-            layer = {"png": png, "label": label, "note": note} if png else None
-            fig = _build_choropleth(df, COLOR_MAP, LEGEND_LABELS, layer, literature_iso3, extent)
+        for extent, fig in figures.items():
             dest = assets_dir / f"distribution_map_{extent}.png"
             try:
                 fig.write_image(str(dest), format='png', width=MAP_WIDTH, height=MAP_HEIGHT, scale=2)

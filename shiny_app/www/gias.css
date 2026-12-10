@@ -300,7 +300,38 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
   display:inline-block; font-size:.72rem; color:#8a5a00; background:var(--gold-soft);
   border:1px solid #f0d49a; border-radius:20px; padding:0 .45rem; cursor:help;
 }
-.gias-map{ width:100%; height:auto; }
+/* Distribution map (#106): the map and the clicked country's panel side by side,
+   stacked when the card is narrow (a card width, not the viewport's). */
+.gias-map-card{ container-type:inline-size; }
+.gias-map-grid{ display:grid; grid-template-columns:minmax(0, 1fr); gap:1rem; align-items:start; }
+@container (min-width: 760px){ .gias-map-grid{ grid-template-columns:minmax(0, 2.2fr) minmax(0, 1fr); } }
+.gias-map-main{ min-width:0; }
+.gias-map-plot{ width:100%; margin-top:.5rem; }
+.gias-map-legend{ display:flex; flex-wrap:wrap; gap:.25rem 1rem; margin:.5rem 0 .25rem; font-size:.85rem; color:var(--ink-2); }
+.gias-legend-item{ display:inline-flex; align-items:center; gap:.4rem; min-width:0; }
+.gias-swatch{ width:.8rem; height:.8rem; border-radius:2px; flex-shrink:0; }
+.gias-swatch.is-fill{ background:var(--swatch); opacity:.75; border:1px solid rgba(0,0,0,.08); }
+.gias-swatch.is-dot{ background:var(--swatch); border-radius:50%; }
+.gias-swatch.is-outline{ border:2px solid var(--swatch); }
+.gias-country-panel{ min-width:0; padding:.75rem; border:1px solid var(--line); border-radius:8px; background:var(--paper); }
+.gias-country-name{ font-size:1.15rem; margin-bottom:.25rem; overflow-wrap:anywhere; }
+.gias-status-chip{
+  display:inline-block; font-size:.78rem; font-weight:600; padding:1px .5rem; border-radius:20px; white-space:nowrap;
+  color:var(--ink); background:color-mix(in srgb, var(--status) 22%, white); border:1px solid color-mix(in srgb, var(--status) 55%, white);
+}
+.gias-conflict-box{
+  margin-top:.75rem; padding:.5rem .65rem; border-radius:6px;
+  background:color-mix(in srgb, #6b3f1d 8%, white); border-left:3px solid #6b3f1d;
+}
+.gias-statement{ display:flex; flex-wrap:wrap; align-items:baseline; gap:.3rem .5rem; margin-top:.35rem; min-width:0; }
+.gias-side{ display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:.3rem; min-width:0; font-size:.9rem; }
+.gias-source-block{ margin-top:.6rem; min-width:0; }
+.gias-source-name{ font-weight:600; font-size:.9rem; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gias-fact-ids{ display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:.25rem; min-width:0; }
+.gias-fact-id{ font-size:.75rem; color:var(--ink-2); background:var(--surface); border:1px solid var(--line); border-radius:3px; padding:0 .3rem; }
+.gias-fact-ids details{ display:inline; }
+.gias-fact-ids summary{ display:inline; cursor:pointer; font-size:.78rem; color:var(--ocean); }
+.gias-fact-ids details[open]{ display:flex; flex-wrap:wrap; gap:.25rem; flex-basis:100%; }
 .gias-topic-wrap{ display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:1rem; }
 .gias-topic-tile{
   display:flex; flex-direction:column; gap:.2rem; width:100%; height:100%; min-width:0; text-align:left;

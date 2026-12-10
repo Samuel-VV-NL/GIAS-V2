@@ -249,9 +249,14 @@ def country_statuses(memory: dict) -> dict:
 _SHOWN_AS = {"GBIF": "GBIF checklists"}
 
 
+def shown_as(source: str) -> str:
+    """A country-status source as the map names it ("GBIF checklists")."""
+    return _SHOWN_AS.get(source, source)
+
+
 def status_details(per_country: Dict[str, Dict[str, str]], short_labels: Dict[str, str]) -> Dict[str, str]:
     """{iso2: "EASIN: Introduced · GBIF checklists: Uncertain"}: who says what, for hover and tables."""
-    return {iso2: " · ".join(f"{_SHOWN_AS.get(db, db)}: {short_labels.get(st, st)}" for db, st in sorted(per.items()))
+    return {iso2: " · ".join(f"{shown_as(db)}: {short_labels.get(st, st)}" for db, st in sorted(per.items()))
             for iso2, per in per_country.items()}
 
 
