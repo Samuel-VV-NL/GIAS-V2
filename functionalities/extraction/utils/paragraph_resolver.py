@@ -325,9 +325,6 @@ class ParagraphResolver:
         # Dense paragraph embeddings for semantic scoring via Mistral embed API.
         # None if the API call fails — retrieval falls back to BM25-only silently.
         self._embeddings = self._build_embeddings()
-        # Tracks char_start positions of paragraphs already matched in this run.
-        # Used to penalise re-use of the same paragraph across different fields.
-        self._used_char_starts: set[int] = set()
 
     # ------------------------------------------------------------------ #
     # Index building                                                       #
@@ -543,12 +540,11 @@ class ParagraphResolver:
                 score = self._bm25_alpha * bm25 + (1 - self._bm25_alpha) * float(semantic_scores[i])
             else:
                 score = bm25
-            # Penalise paragraphs already assigned to another field in this run.
-            # Factor of 0.4 softens re-use enough that co-located facts in dense
-            # review paragraphs survive; the verifier's duplicate-passage pre-filter
-            # (≥80-char shared passage) is the hard safety net against genuine padding.
-            if para.char_start in self._used_char_starts:
-                score *= 0.4
+            # No penalty for a paragraph another field already used (#187): it pushed
+            # half of all queries onto a weaker, unrelated paragraph, and 94% of the
+            # verifier's "unverified" removals were those. Two facts in one paragraph
+            # get their own sentence windows; the same fact asked twice usually gets the
+            # same passage, which the verifier's duplicate-passage filter removes.
             if score > best_score:
                 best_score = score
                 best = para
@@ -644,7 +640,6 @@ class ParagraphResolver:
             print(f"[ParagraphResolver] No match for field '{field_name}' query: {query[:60]!r}")
             return json.dumps({"found": False, "text": "", "page_index": None})
 
-        self._used_char_starts.add(para.char_start)
         query_tokens = _tokenize(query)
         snippet = self._extract_best_window(query_tokens, para.text)
         print(f"[ParagraphResolver] '{field_name}': {len(snippet)} chars from {len(para.text)}-char paragraph")
