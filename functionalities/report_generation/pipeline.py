@@ -35,8 +35,8 @@ def _build_citation_map(universal_id: str) -> Dict[str, str]:
     """
     Build {source_name: "Author, Year"} map from sources_metadata.json.
 
-    Used by the narrative generator in APA mode so the AI can write
-    correct author-date inline citations.
+    Gives the author-date citations (APA, Harvard) and the short label a
+    paper's source chip shows in every reference style.
 
     Database sources get a fixed year (current year) since they are
     continuously updated. Research papers use metadata from extraction.
@@ -159,14 +159,9 @@ def run_report_generation_pipeline(
                 )
             }
 
-        # Build citation map for author-date styles (APA + Harvard).
-        # Both use the same {source_name: "Author, Year"} map; the marker
-        # format (comma vs no comma) is handled downstream in context_builder.
-        citation_map = (
-            _build_citation_map(universal_id)
-            if reference_style in ("apa", "harvard")
-            else {}
-        )
+        # {source_name: "Author, Year"}: author-date citations (APA, Harvard) and the
+        # short label a paper's chip shows in every style.
+        citation_map = _build_citation_map(universal_id)
 
         # ====================================================================
         # LOAD -> FILTER -> CLEAN -> PULL OUT TABLES -> NARRATIVE (plain calls, in order)
@@ -196,13 +191,9 @@ def run_report_generation_pipeline(
         narrative_component = NarrativeGeneratorComponent()
         if progress_callback:
             narrative_component.progress_callback = progress_callback
-        narrative = narrative_component.run(
-            cleaned_data=remaining_data, all_sources=all_sources, species_name=species_name,
-            reference_style=reference_style, citation_map=citation_map, universal_id=universal_id)
-        narratives = narrative.get('narratives', {})
-        ai_narrative_categories = narrative.get('ai_narrative_categories', [])
+        summaries = narrative_component.run(cleaned_data=remaining_data, species_name=species_name)["sections"]
 
-        if not narratives and not cleaned_data:
+        if not summaries and not cleaned_data:
             return {
                 'success': False,
                 'error': 'Pipeline produced no content for the selected categories.'
@@ -221,8 +212,7 @@ def run_report_generation_pipeline(
                 cleaned_data=cleaned_data,
                 remaining_data=remaining_data,
                 regulatory_status=regulatory_status,
-                narratives=narratives,
-                ai_narrative_categories=ai_narrative_categories,
+                summaries=summaries,
                 distribution_records=distribution_records,
                 all_sources=all_sources,
                 selected_categories=selected_categories,

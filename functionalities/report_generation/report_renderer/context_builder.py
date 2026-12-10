@@ -17,10 +17,9 @@ is cached persistently by phylopic.py.
 from __future__ import annotations
 
 import logging
-import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from functionalities.report_generation.display_utils import INTERNAL_SOURCE_LABELS
 from functionalities.report_generation.report_formatter import ReportDataBuilder
@@ -48,11 +47,10 @@ def build_report_context(
     cleaned_data: Dict[str, Any],
     remaining_data: Dict[str, Any],
     regulatory_status: List[Dict[str, Any]],
-    narratives: Dict[str, str],
+    summaries: Dict[str, Dict[str, Any]],
     distribution_records: List[Dict[str, Any]],
     all_sources: List[str],
     selected_categories: List[str],
-    ai_narrative_categories: Optional[List[str]] = None,
     reference_style: str = "numbered",
     citation_map: Optional[Dict[str, str]] = None,
     include: Optional[Dict[str, bool]] = None,
@@ -61,11 +59,12 @@ def build_report_context(
     """Return the `report` dict the template renders.
 
     Args:
-        cleaned_data: data_cleaner output (pre-extractor) — drives risk +
-            management blocks, which read fields the extractors later pop.
+        cleaned_data: data_cleaner output (pre-extractor) — drives the cover
+            verdict tiles and KPIs, which read fields the extractors later pop.
         remaining_data: regulatory_extractor.remaining_data — drives section
             facts (status + distribution already removed).
-        narratives: {category: section HTML} from narrative_generator.
+        summaries: {category: {summary, dropped, is_ai, error}} from
+            narrative_generator; sentences cite fact ids (#159).
         distribution_records: structured rows from distribution_extractor.
         selected_categories: Layer-1 selection, in display order.
         assets_dir: per-run dir for transient cover photo + map PNG.
@@ -85,55 +84,79 @@ def build_report_context(
     # taxonomy section; rendered as a standalone section if taxonomy isn't selected.
     external_ids = builder.build_external_ids(universal_id)
 
+    # References first: chapter citations and source chips link through them.
+    references = builder.build_references(
+        species_name, universal_id, all_sources, reference_style
+    )
+    if universal_id:
+        builder.link_paper_pages(references, universal_id)
+    cites = _source_citations(references, reference_style, citation_map)
+    memory = _load_memory(universal_id)
+    resolve = _fact_resolver(memory)
+    figures = _figures(memory, assets_dir)
+
     # --- sections (Layer-1 order) ----------------------------------------
-    ai_set = set(ai_narrative_categories or [])
     sections = []
-    for cat in _ordered_categories(selected_categories, remaining_data, narratives):
-        blocks = builder.build_section_blocks(cat, remaining_data.get(cat, {}), accepted_name=species_name)
+    appendix_countries = None
+    for cat in _ordered_categories(selected_categories, remaining_data, summaries):
+        fields = remaining_data.get(cat, {})
+        blocks = builder.build_section_blocks(cat, fields, accepted_name=species_name)
         if cat == "taxonomic_identity" and external_ids:
             blocks["clouds"].append(external_ids)
             external_ids = None
-        # Research extracts for this category (raw is_research_data entries).
-        # Skip fields the regulatory/distribution extractors already pulled out
-        # of the cleaned stream, so their quotes are not printed twice.
-        moved = set(cleaned_data.get(cat, {})) - set(remaining_data.get(cat, {}))
-        blocks["evidence"] = builder.build_evidence(
-            universal_id, cat, skip_fields=frozenset(moved))
-        narrative = _linkify_citations(narratives.get(cat, ""), reference_style)
-        if not narrative and not any(blocks[k] for k in
-                                     ("facts", "classification", "clouds",
-                                      "tables", "notes", "evidence")):
+        written = summaries.get(cat) or {}
+        # The citation goes before the sentence's closing stop: "… Saxifragales (GBIF, 2026)."
+        summary = []
+        for i in written.get("summary", []):
+            text = _italic(i["text"], species_name)
+            body = text.rstrip(".!?")
+            summary.append({"text": body, "end": text[len(body):] or ".",
+                            "cite": _cite(_by_source(i["fact_ids"], resolve), cites, reference_style)})
+        covered = {fid for i in written.get("summary", []) for fid in i["fact_ids"]}
+        # A short database value the summary already states is not printed again.
+        blocks["facts"] = [f for f in blocks["facts"]
+                           if not f.get("fact_ids") or not set(f["fact_ids"]) <= covered]
+        blocks["notes"] += _summary_notes(written)
+        countries = _shorten(blocks, figures)
+        if countries:
+            appendix_countries = countries
+        # Paper passages the summary does not cite: counted, and one click away in the package.
+        uncited = [e for entries in fields.values() if isinstance(entries, list)
+                   for e in entries if isinstance(e, dict)
+                   and builder._is_research_only(e.get("sources", []))
+                   and not set(e.get("fact_ids") or []) <= covered]
+        unsummarised = {"facts": len(uncited), "papers": len({s for e in uncited for s in e.get("sources", [])})}
+        if not summary and not uncited and not any(
+                blocks[k] for k in ("facts", "classification", "clouds", "tables", "notes")):
             continue
         sections.append({
             "title": builder._humanize_category_name(cat),
-            # flags the chapter the distribution maps + conflict/marine tables
-            # render under (template injects them at this section's end).
+            # flags the chapter the distribution maps (after the summary) and
+            # the conflict table (at the end) render in.
             "is_distribution": cat == "distribution_and_status",
-            # True when this section's prose came from the LLM (not the
-            # deterministic fallback) → template shows an "AI-assisted" badge.
-            "is_ai_generated": cat in ai_set,
-            "narrative": narrative,
+            # True when the summary came from the LLM → template shows an "AI-assisted" badge.
+            "is_ai_generated": bool(written.get("is_ai")) and bool(summary),
+            "summary": summary,
+            "figures": [figures[k] for k in _CHAPTER_FIGURES.get(cat, ()) if k in figures],
+            "unsummarised": unsummarised,
             **blocks,
         })
 
     # External IDs but no taxonomy section selected → emit a minimal section.
     if external_ids:
         sections.insert(0, {
-            "title": "Taxonomic Identity", "narrative": "", "is_distribution": False,
-            "is_ai_generated": False,
+            "title": "Taxonomic Identity", "is_distribution": False, "is_ai_generated": False,
+            "summary": [], "figures": [], "unsummarised": {"facts": 0, "papers": 0},
             "facts": [], "classification": None, "conflict": None,
-            "clouds": [external_ids], "tables": [], "notes": [], "evidence": [],
+            "clouds": [external_ids], "tables": [], "notes": [],
         })
+
+    # At a glance (#201): each chapter's first summary sentence, with its citation.
+    glance = [{"title": sec["title"], "anchor": f"sec-{i}", **sec["summary"][0]}
+              for i, sec in enumerate(sections, start=1) if sec["summary"]]
 
     visible_sources = [s for s in all_sources if s not in INTERNAL_SOURCE_LABELS]
     kpis = builder.build_kpis(cleaned_data, len(visible_sources))
-
-    # References + the per-source cross-reference handles fact chips link to.
-    references = builder.build_references(
-        species_name, universal_id, all_sources, reference_style
-    )
-    if universal_id:
-        builder.link_paper_pages(references, universal_id)
 
     return {
         "species": species,
@@ -153,45 +176,184 @@ def build_report_context(
             "verdict": _verdict_tiles(builder.build_risk_indicators(cleaned_data)),
         },
         "kpis": kpis,
+        "glance": glance,
         "sections": sections,
         "distribution_map_world_url": map_world_url,
         "distribution_map_europe_url": map_europe_url,
         "distribution_conflicts": distribution_conflicts,
         "distribution_unmapped": distribution_unmapped,
-        "management_priority": builder.build_management_matrix(cleaned_data),
-        "appendix": {"records": distribution_records or []},
+        "appendix": {"records": distribution_records or [], "countries": appendix_countries},
         "references": references,
-        "source_citations": _source_citations(references, reference_style, citation_map),
-        "evidence_overview": _evidence_overview(universal_id, builder),
+        "source_citations": cites,
+        "evidence_overview": _evidence_overview(memory, builder),
+        "figures": figures,
     }
 
 
-_CITATION_MARKER_RE = re.compile(r'\[(\d+(?:\s*,\s*\d+)*)\]')
+# =====================================================================
+# Chapter summaries: citations that open the fact (#159)
+# =====================================================================
+def _load_memory(universal_id: str) -> Optional[dict]:
+    """The species' fact memory, or None. Best-effort like the cover images: the
+    report still renders without it, only without links, figures and Appendix B."""
+    if not universal_id:
+        return None
+    try:
+        from functionalities.report_generation.report_formatter import _memory
+        return _memory(universal_id)
+    except Exception as e:
+        logger.warning("Fact memory unavailable for %s: %s", universal_id, e)
+        return None
 
 
-def _linkify_citations(html: str, reference_style: str) -> str:
-    """Make inline numbered citation markers in the AI narrative clickable.
+# Insights charts (#142) per chapter (#199); the source overview sits on its own.
+_CHAPTER_FIGURES = {
+    "taxonomic_identity": ("synonyms",),
+    "distribution_and_status": ("arrival",),
+    "introduction_pathways": ("pathways",),
+    "impacts": ("impacts",),
+}
 
-    For "numbered": '[3]' → '[<a href="#ref-3">3</a>]'
-    For "vancouver_superscript": '[3]' → '<sup><a href="#ref-3">3</a></sup>'
-    APA and Harvard use author-date markers — no numeric linkification needed.
-    """
-    if not html or reference_style not in ("numbered", "vancouver_superscript"):
-        return html
 
-    def _link_num(d: "re.Match") -> str:
-        n = d.group(0)
-        return f'<a href="#ref-{n}">{n}</a>'
+def _figures(memory: Optional[dict], assets_dir: Path) -> Dict[str, Dict[str, Any]]:
+    """The dashboard's charts as static SVG files for the PDF: {id: {title, takeaway,
+    gap, url}}. A chart with too little data has no url, only its gap note: never
+    an empty chart."""
+    if memory is None:
+        return {}
+    try:
+        from core import figures
+        from core.fact_memory import views
+        built = {
+            "synonyms": figures.synonyms(views.synonym_grid(memory)),
+            "arrival": figures.arrival(views.introductions(memory)),
+            "pathways": figures.pathways(views.pathways(memory)),
+            "impacts": figures.impacts(views.impacts(memory)),
+            "source_overview": figures.source_overview(views.source_overview(memory)),
+        }
+        out = {}
+        for key, fig in built.items():
+            url = ""
+            if fig.chart is not None:
+                path = assets_dir / f"figure_{key}.svg"
+                path.write_text(fig.svg(), encoding="utf-8")
+                url = path.as_uri()
+            out[key] = {"title": fig.title, "takeaway": fig.takeaway, "gap": fig.gap, "url": url}
+        return out
+    except Exception as e:
+        logger.warning("Report figures failed: %s", e)
+        return {}
 
-    if reference_style == "vancouver_superscript":
-        def _repl(m: "re.Match") -> str:
-            inner = re.sub(r"\d+", _link_num, m.group(1))
-            return f'<sup>{inner}</sup>'
-    else:
-        def _repl(m: "re.Match") -> str:
-            return f'[{re.sub(r"\d+", _link_num, m.group(1))}]'
 
-    return _CITATION_MARKER_RE.sub(_repl, html)
+def _fact_resolver(memory: Optional[dict]) -> Callable[[str], Optional[Dict[str, Any]]]:
+    """fact id -> {source, paper, href}: the source's name as the reference list
+    keys it, and where the fact sits in the evidence package (a paper passage on
+    its highlighted page, a database record in START_HERE's fact table, which
+    links on to the database reply)."""
+    if memory is None:
+        return lambda fid: None
+    from core.fact_memory import views
+    from core.fact_memory.evidence_package import paper_pages
+    pages = paper_pages(memory)
+    labels = views.report_labels(memory)
+    by_id = {e["fact_id"]: e for e in memory["evidence"]}
+
+    def resolve(fid: str) -> Optional[Dict[str, Any]]:
+        e = by_id.get(fid)
+        if not e:
+            return None
+        sid, paper = e["source_id"], e["source_type"] == "literature"
+        href = f"{pages[sid]}.html#{fid}" if paper and sid in pages else f"START_HERE.html#{fid}"
+        return {"source": labels.get(sid, sid), "paper": paper, "href": href}
+
+    return resolve
+
+
+def _by_source(fact_ids: List[str], resolve) -> List[Dict[str, Any]]:
+    """One entry per source the facts come from, in order, linking to that
+    source's first fact."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for fid in fact_ids:
+        r = resolve(fid)
+        if r and r["source"] not in INTERNAL_SOURCE_LABELS:
+            out.setdefault(r["source"], r)
+    return list(out.values())
+
+
+def _cite(refs: List[Dict[str, Any]], cites: Dict[str, Dict[str, Any]], style: str) -> Optional[Dict[str, Any]]:
+    """An inline citation in the reader's reference style, each part opening its fact:
+    numbered "[1,3]", Vancouver superscript, APA "(GBIF, 2026; Becker et al., 2023)",
+    Harvard "(GBIF 2026; Becker et al. 2023)". None when no source has a reference."""
+    numbered = style in ("numbered", "vancouver_superscript")
+    parts, seen = [], set()
+    for r in refs:
+        c = cites.get(r["source"])
+        if not c or c["n"] in seen:
+            continue
+        seen.add(c["n"])
+        parts.append({"n": c["n"], "text": str(c["n"]) if numbered else c["author_date"], "href": r["href"]})
+    if not parts:
+        return None
+    if numbered:
+        parts.sort(key=lambda p: p["n"])
+    return {"parts": parts, "sup": style == "vancouver_superscript",
+            "open": "[" if numbered else "(", "close": "]" if numbered else ")", "sep": "," if numbered else "; "}
+
+
+# Long lists (#200): the report shows the first rows and the count; the full list
+# is one click away in the evidence package, so nothing leaves the reader's reach.
+_MAX_ROWS = 6
+_MAX_CELL = 120
+# Database tables a chart draws in full (#199): the chart replaces the table.
+_DRAWN_BY = {"impact_on_sectors": "impacts", "cbd_pathways": "pathways"}
+
+
+def _shorten(blocks: Dict[str, Any], figures: Dict[str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Shorten a chapter's long tables in place: at most _MAX_ROWS rows and
+    _MAX_CELL characters a cell, each table saying how many rows it has and
+    whether texts were cut. A table its chart draws in full keeps only its count.
+    The country table is taken out and returned: the maps show it, Appendix A lists it."""
+    countries, kept = None, []
+    for t in blocks["tables"]:
+        t["total"] = len(t["rows"])
+        if t.get("field") == "countries":
+            countries = t
+            blocks["notes"].append(f"Status in {t['total']} countries: the full list is in Appendix A.")
+            continue
+        drawn = figures.get(_DRAWN_BY.get(t.get("field"), ""))
+        if drawn and drawn["url"]:
+            t["drawn"] = drawn["title"]
+            t["rows"] = []
+        else:
+            rows = t["rows"][:_MAX_ROWS]
+            t["cut"] = any(len(c) > _MAX_CELL for row in rows for c in row)
+            t["rows"] = [[c if len(c) <= _MAX_CELL else c[:_MAX_CELL - 1].rstrip() + "…" for c in row]
+                         for row in rows]
+        kept.append(t)
+    blocks["tables"] = kept
+    return countries
+
+
+def _italic(text: str, species_name: str) -> str:
+    """Mark the species name for italics (the template's *…* filter); the model
+    does not do it reliably."""
+    if not species_name or f"*{species_name}*" in text:
+        return text
+    return text.replace(species_name, f"*{species_name}*")
+
+
+def _summary_notes(written: Dict[str, Any]) -> List[str]:
+    """What the code check removed from a chapter's AI summary, and why (no hidden filters)."""
+    notes = []
+    if written.get("error"):
+        notes.append("The AI summary could not be written for this chapter. Its database values are "
+                     "listed below; every fact is in the evidence package.")
+    dropped = written.get("dropped") or []
+    if dropped:
+        reasons = "; ".join(dict.fromkeys(d["reason"] for d in dropped))
+        notes.append(f"{len(dropped)} AI-written {'sentence was' if len(dropped) == 1 else 'sentences were'} "
+                     f"removed by the code check: {reasons}.")
+    return notes
 
 
 # =====================================================================
@@ -202,9 +364,9 @@ def _source_citations(
     reference_style: str,
     citation_map: Optional[Dict[str, str]],
 ) -> Dict[str, Dict[str, str]]:
-    """Map each source key → {anchor, marker} so a fact's source chip can link
-    to its Sources-page entry (#ref-N) and show the citation marker the
-    narrative uses.
+    """Map each source key → {anchor, marker, n, author_date, short} so a fact's
+    source chip can link to its Sources-page entry (#ref-N) and show the
+    citation marker, and a chapter citation can be written in the reader's style.
 
     Marker formats by style:
       numbered            → "[3]"
@@ -239,8 +401,15 @@ def _source_citations(
             # "numbered" (default)
             marker = f"[{i}]"
 
-        entry = {"anchor": f"ref-{i}", "marker": marker}
-        out[key] = entry
+        cited = citation_map.get(key, "")
+        author_date = cited or key
+        if reference_style == "harvard":
+            author_date = author_date.replace(", ", " ", 1)
+        entry = {"anchor": f"ref-{i}", "marker": marker, "n": i, "author_date": author_date,
+                 # a chip's label: the database name ("GBIF, 2026" -> "GBIF"), or a paper's "Author et al., Year"
+                 "short": key if not cited or cited.startswith(key) else cited}
+        for name in (key, *(ref.get("aliases") or [])):  # a paper found twice has one reference
+            out.setdefault(name, entry)
         if key == "WRiMS":            # facts may carry either spelling
             out.setdefault("WoRMS", entry)
     return out
@@ -250,13 +419,13 @@ def _source_citations(
 # Section + fact shaping
 # =====================================================================
 def _ordered_categories(
-    selected: List[str], remaining_data: Dict[str, Any], narratives: Dict[str, str]
+    selected: List[str], remaining_data: Dict[str, Any], summaries: Dict[str, Any]
 ) -> List[str]:
     """Selected categories first (display order), then any extra categories
     that carry data but weren't in the selection list, de-duplicated."""
     seen = set()
     ordered = []
-    for cat in list(selected) + list(remaining_data.keys()) + list(narratives.keys()):
+    for cat in list(selected) + list(remaining_data.keys()) + list(summaries.keys()):
         if cat in seen:
             continue
         seen.add(cat)
@@ -383,23 +552,15 @@ def _distribution_map(universal_id: str, assets_dir: Path) -> tuple[str, str, li
     return "", "", [], []
 
 
-def _evidence_overview(universal_id: str, builder: ReportDataBuilder) -> Optional[Dict[str, Any]]:
+def _evidence_overview(memory: Optional[dict], builder: ReportDataBuilder) -> Optional[Dict[str, Any]]:
     """Appendix B (#59, #56): how the report rests on its sources, from the fact memory.
 
     Facts per section from databases vs papers, and a source x section table of
-    fact counts with the warnings it answers. Best-effort like the cover images:
-    the report still renders when the memory cannot be built.
+    fact counts with the warnings it answers.
     """
-    if not universal_id:
+    if memory is None:
         return None
-    try:
-        from core.fact_memory import load_memory
-        from core.fact_memory import views
-        from core.utils.session_context import get_session_cache_base
-        memory = load_memory(get_session_cache_base(create=False), universal_id)
-    except Exception as e:
-        logger.warning("Fact memory unavailable for %s: %s", universal_id, e)
-        return None
+    from core.fact_memory import views
     prov = views.provenance(memory)
     topics = [r["topic"] for r in prov["rows"]]
     label = builder._humanize_category_name

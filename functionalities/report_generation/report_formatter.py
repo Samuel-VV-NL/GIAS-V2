@@ -46,9 +46,6 @@ _OMIT_SECTION_FIELDS = frozenset(
     | {'normalized_countries', 'extracted_distribution'}  # drawn by the map
 )
 
-# Bracketed artefacts in extracted quotes: the source paper's own [N] reference
-# numbers and OCR tags such as [GLPANS] (the cleaner strips [N] from facts only).
-_OCR_TAG_RE = re.compile(r'\s*\[(?:\d+(?:\s*,\s*\d+)*|[A-Z]{4,})\]')
 
 # Record-table columns are curated for A4: drop machine/noise keys (ids, links,
 # refs, raw coordinates) and cap the rest, so wide source records stay scannable.
@@ -186,85 +183,6 @@ class ReportDataBuilder:
         return rows
 
     # =====================================================================
-    # MANAGEMENT PRIORITY MATRIX
-    # =====================================================================
-    def build_management_matrix(
-        self, cleaned_data: Dict[str, Any]
-    ) -> Optional[Dict[str, Any]]:
-        """Return {columns, rows} for the management-methods table, or None.
-
-        Populated from cleaned management_biosecurity fields. Cost, feasibility
-        and priority columns were dropped (#94): no source provides them, so
-        they were always '—'.
-        """
-        mgmt = cleaned_data.get('management_biosecurity', {})
-        if not mgmt:
-            return None
-
-        _method_fields = {
-            'mechanical_control': 'Mechanical control',
-            'chemical_control': 'Chemical control',
-            'biological_control': 'Biological control',
-            'trapping': 'Trapping',
-            'electrofishing': 'Electrofishing',
-            'eradication': 'Eradication',
-            'containment': 'Containment',
-            'surveillance': 'Surveillance / monitoring',
-            'prevention': 'Prevention / biosecurity',
-        }
-        _non_method_fields = frozenset({
-            'is_eu_concern', 'is_ms_concern', 'is_outermost_concern',
-            'is_horizon_scanning', 'concerned_outermost_regions',
-            'concerned_member_states', 'entry_into_force',
-            'study_design_type', 'study_duration',
-        })
-
-        def _best_entry(entries):
-            if not entries:
-                return None
-            return next(
-                (e for e in entries if e.get('agreement') in ('consensus', 'single')),
-                entries[0]
-            )
-
-        def _fact_snippet(fact) -> str:
-            if fact is None:
-                return '—'
-            # _chip_text reads a dict's description instead of printing its repr
-            s = ' '.join(self._chip_text(fact).split()).strip()
-            return (s[:80] + '…') if len(s) > 80 else s or '—'
-
-        def _row_sources(entry) -> str:
-            """Visible source keys for the row, joined for the src_chips macro."""
-            if not entry:
-                return '—'
-            vis = [s for s in entry.get('sources', []) if s not in INTERNAL_SOURCE_LABELS]
-            return ' · '.join(dict.fromkeys(vis)) or '—'
-
-        rows: List[List[str]] = []
-
-        for field, label in _method_fields.items():
-            best = _best_entry(mgmt.get(field, []))
-            if best:
-                rows.append([label, _fact_snippet(best.get('fact')), _row_sources(best)])
-
-        for field, entries in mgmt.items():
-            if field in _method_fields or field in _non_method_fields:
-                continue
-            best = _best_entry(entries)
-            if not best:
-                continue
-            rows.append([field.replace('_', ' ').title(),
-                         _fact_snippet(best.get('fact')),
-                         _row_sources(best)])
-
-        columns = ["Method / Evidence", "Detail", "Source"]
-        if not rows:
-            rows = [["—", "No management method data in sources", "—"]]
-        # source_col → template renders that column as clickable source chips.
-        return {"columns": columns, "rows": rows, "source_col": 2}
-
-    # =====================================================================
     # KPI TILES
     # =====================================================================
     def build_kpis(
@@ -390,7 +308,7 @@ class ReportDataBuilder:
                 # records — gather across ALL entries so no source's rows are lost
                 records = [r for e in entries
                            for r in (e.get('fact') or []) if isinstance(r, dict)]
-                self._route_records(blocks, label, records, self._all_sources(entries))
+                self._route_records(blocks, field, label, records, self._all_sources(entries))
             elif isinstance(fact, list):
                 # scalar list (e.g. synonyms) — union the lists across all entries.
                 cloud = self._scalar_cloud(
@@ -496,7 +414,7 @@ class ReportDataBuilder:
         return self._scalar_str(value)
 
     def _route_records(
-        self, blocks: Dict[str, Any], label: str,
+        self, blocks: Dict[str, Any], field: str, label: str,
         records: List[Dict[str, Any]], sources: List[str],
     ) -> None:
         """Send a list of record dicts to the right block: a chip cloud when the
@@ -523,6 +441,7 @@ class ReportDataBuilder:
 
         table = self._records_table(label, records, cols[:_MAX_TABLE_COLS], sources)
         if table:
+            table["field"] = field  # lets the report swap a table its chart draws in full (#200)
             blocks["tables"].append(table)
 
     def _classification(
@@ -605,7 +524,7 @@ class ReportDataBuilder:
         order.sort(key=lambda k: (-len(groups[k]["names"]), groups[k]["label"]))
         rows = [[groups[k]["label"], ", ".join(groups[k]["names"])] for k in order]
         return {"caption": "Vernacular names", "columns": ["Language", "Names"],
-                "rows": rows}
+                "rows": rows, "field": "vernacular_names"}
 
     def _countries_table(self, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Distribution countries → a table. Prefers normalized_countries
@@ -628,7 +547,7 @@ class ReportDataBuilder:
             if triples:
                 triples.sort(key=lambda t: t[0])
                 return {"caption": "Countries & status", "columns": ["Country", "Status"],
-                        "rows": [[t[0], t[1]] for t in triples]}
+                        "rows": [[t[0], t[1]] for t in triples], "field": "countries"}
 
         pc = self._best_entry(fields.get('present_in_countries', []))
         if pc and isinstance(pc.get('fact'), list):
@@ -642,7 +561,7 @@ class ReportDataBuilder:
             if names:
                 names.sort()
                 return {"caption": "Countries", "columns": ["Country", "Status"],
-                        "rows": [[n, 'Present (EASIN)'] for n in names]}
+                        "rows": [[n, 'Present (EASIN)'] for n in names], "field": "countries"}
         return None
 
     @staticmethod
@@ -760,49 +679,6 @@ class ReportDataBuilder:
             return None
         items = [{"text": f"{db} {val}"} for db, (val, _) in by_db.items()]
         return {"label": "External identifiers", "code": True, "items": items}
-
-    # =====================================================================
-    # RESEARCH EVIDENCE  (approved paper passages → quoted extracts)
-    # =====================================================================
-    def build_evidence(
-        self, universal_id: str, category: str, skip_fields: frozenset = frozenset(),
-    ) -> List[Dict[str, Any]]:
-        """Return research extracts for one category as
-        [{quote, source, passage?, verdict?}]: the approved paper passages filed under it
-        in the fact memory. Deduped by (quote, source); a quote contained in a
-        longer quote of the same source is dropped (fields of one paragraph).
-        `skip_fields` are fields already shown elsewhere (e.g. the regulatory box)."""
-        if not universal_id or not category:
-            return []
-        from core.fact_memory.evidence_package import paper_pages
-
-        memory = _memory(universal_id)
-        titles = {s["source_id"]: s.get("label") or s.get("upload_name") for s in memory["sources"]}
-        pages = paper_pages(memory)
-        out: List[Dict[str, Any]] = []
-        seen: set = set()
-        for e in memory["evidence"]:
-            if (e["source_type"] != "literature" or e["status"] != "kept" or not e.get("in_knowledge_base")
-                    or e["topic"] != category or e["field"] in skip_fields):
-                continue
-            quote = (e.get('quote') or e.get('value') or '')
-            quote = ' '.join(_OCR_TAG_RE.sub('', str(quote)).split()).strip()
-            source = (titles.get(e["source_id"]) or 'Research Source').strip()
-            if not quote or source in INTERNAL_SOURCE_LABELS:
-                continue
-            key = (quote.lower(), source.lower())
-            if key in seen:
-                continue
-            seen.add(key)
-            item: Dict[str, Any] = {"quote": quote, "source": source}
-            if e["source_id"] in pages:  # the passage, highlighted, in the evidence package (#104)
-                item["passage"] = f"{pages[e['source_id']]}.html#{e['fact_id']}"
-            if e.get('verdict'):
-                item["verdict"] = e['verdict']
-            out.append(item)
-        lowered = [(o['quote'].lower(), o['source']) for o in out]
-        return [o for o, (q, src) in zip(out, lowered)
-                if not any(q != q2 and q in q2 and src == s2 for q2, s2 in lowered)]
 
     # =====================================================================
     # REFERENCES
@@ -947,27 +823,6 @@ class ReportDataBuilder:
             else:
                 research_sources.append((s, s, citation, aliases))
         return research_sources
-
-    def citation_numbers(self, universal_id: str, sources: List[str]) -> Dict[str, int]:
-        """{source key: reference number} in appearance order, identical to the
-        numbering of build_references (databases first, then research papers).
-        The narrative uses this so its inline [N] cannot drift from the list."""
-        visible = [s for s in sources if s not in INTERNAL_SOURCE_LABELS]
-        title_to_citation = {
-            meta.get('title', '').strip().lower(): meta
-            for meta in self._load_sources_metadata(universal_id).values()
-            if meta.get('title')
-        }
-        numbers: Dict[str, int] = {}
-        db_sources = [s for s in visible if s in _DB_FULL_NAMES]
-        for i, s in enumerate(db_sources, start=1):
-            numbers[s] = i
-        for i, (key, _, _, aliases) in enumerate(
-                self._dedupe_research_sources(visible, title_to_citation),
-                start=len(db_sources) + 1):
-            for k in [key, *aliases]:
-                numbers[k] = i
-        return numbers
 
     @staticmethod
     def _to_ref(formatted: str) -> Dict[str, str]:

@@ -35,8 +35,7 @@ def facts_by_field(memory: dict, topic: str, tagged: bool = False, also_fields: 
     view also shows (#58); `also_fields` adds kept records of those fields
     whatever their kind (the identity card shows the authority, a housekeeping field).
     """
-    labels = {s["source_id"]: (s.get("db") if s["source_type"] == "database" else None) or s.get("label")
-              or s["source_id"] for s in memory["sources"]}
+    labels = report_labels(memory)
     chosen = [e for e in facts(memory) if (topic in e["tags"] if tagged else e["topic"] == topic)]
     chosen += [e for e in memory["evidence"] if not tagged and e["field"] in also_fields and e["status"] == "kept"]
     out: Dict[str, List[dict]] = defaultdict(list)
@@ -57,6 +56,13 @@ def facts_by_field(memory: dict, topic: str, tagged: bool = False, also_fields: 
             lists[key] = entry
         out[e["field"]].append(entry)
     return dict(out)
+
+
+def report_labels(memory: dict) -> Dict[str, str]:
+    """{source_id: the name a fact's source goes by in the report}: the database
+    name, or the paper's title. The report's reference list is keyed by these."""
+    return {s["source_id"]: (s.get("db") if s["source_type"] == "database" else None) or s.get("label")
+            or s["source_id"] for s in memory["sources"]}
 
 
 def topic_counts(memory: dict) -> Dict[str, Tuple[int, int]]:

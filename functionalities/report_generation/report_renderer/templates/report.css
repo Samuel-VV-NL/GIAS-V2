@@ -186,19 +186,12 @@ a.src{ text-decoration:none; }                      /* chip is a link → no und
    Verbatim quote + confidence/verdict badges. Long quotes simply
    flow and may break across pages (no avoid) — that's fine.
    ============================================================ */
-.evidence{ border:1px solid var(--line); border-radius:var(--r-md); background:var(--paper); padding:13px 16px; margin:0 0 13px; }
-.evidence__q{ font-family:var(--serif); font-size:10.5pt; line-height:1.55; color:#22303a; margin:0 0 9px; }
-.evidence__q::before{ content:"\201C"; color:var(--slate-2); }
-.evidence__q::after{ content:"\201D"; color:var(--slate-2); }
-.evidence__m{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .badge{ font-family:var(--mono); font-size:8pt; font-weight:600; letter-spacing:.03em; padding:2px 8px; border-radius:5px; display:inline-flex; gap:5px; align-items:center; }
 .badge--verified{ background:var(--kelp-soft); color:#1f6c5f; }
 .badge--partial{ background:var(--gold-soft); color:#8a6a1f; }
 .badge--high{ background:var(--cyan-wash); color:var(--ocean-700); }
 .badge--medium{ background:var(--paper-2); color:var(--slate); }
 .badge--ai{ background:var(--cyan-wash); color:var(--ocean-700); }   /* AI-assisted narrative marker */
-.evidence__cite{ font-family:var(--mono); font-size:8pt; color:var(--slate); }
-a.evidence__cite{ text-decoration:none; }
 a.evidence__passage{ color:var(--ocean); text-decoration:none; font-family:var(--mono); font-size:8pt; }
 
 /* ============================================================
@@ -214,6 +207,15 @@ a.evidence__passage{ color:var(--ocean); text-decoration:none; font-family:var(-
    7 · NARRATIVE  (Layer 4 LLM prose) + omitted-data note
    ============================================================ */
 .narrative{ margin:0 0 15px; }
+a.cite{ color:var(--ocean); text-decoration:none; }          /* inline citation: opens the fact in the package */
+.chartfig{ margin:4px 0 16px; }
+.glance{ margin:0 0 16px; }
+.glance__row{ margin:0 0 7px; line-height:1.5; }
+.glance__t{ font-weight:700; color:var(--ocean-700); text-decoration:none; margin-right:4px; }
+.glance__pkg{ font-size:9pt; color:var(--ink-2); margin:0 0 16px; }
+.glance__hint{ color:var(--slate-2); }
+.chartfig img{ width:100%; height:auto; }
+.chartfig-cap{ font-size:9pt; line-height:1.45; color:var(--ink-2); margin-top:4px; }
 .ai-note{ font-family:var(--mono); font-size:7.5pt; color:var(--ocean-700); letter-spacing:.03em; text-transform:uppercase; margin:0 0 6px; }
 .ai-method-note{ font-size:8.5pt; color:var(--slate); border-left:3px solid var(--cyan-wash); padding:8px 12px; margin:14px 0 18px; line-height:1.5; }
 .appendix-page{ break-before:page; }
