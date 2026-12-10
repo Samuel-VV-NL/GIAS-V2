@@ -16,11 +16,45 @@ body{ padding-top:var(--bar); }
   padding:0 clamp(12px,3vw,24px); background:var(--surface); border-bottom:1px solid var(--line); }
 .x-species{ font-family:var(--serif); font-style:italic; font-weight:500; font-size:17px; color:var(--ocean-900);
   text-decoration:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
-.x-what{ color:var(--slate); font-size:13px; white-space:nowrap; }
-.x-btn{ margin-left:auto; flex:none; font:600 13px var(--sans); color:#fff; background:var(--ocean-900); border:0;
+.x-views{ display:flex; gap:4px; margin-left:auto; }
+.x-views a{ font:500 14px var(--sans); color:var(--ink-2); text-decoration:none; padding:7px 11px; border-radius:var(--r-sm); white-space:nowrap; }
+.x-views a[aria-current]{ color:var(--ocean-900); background:var(--cyan-wash); }
+.x-views a:hover{ color:var(--ocean-900); }
+.x-btn{ flex:none; font:600 13px var(--sans); color:#fff; background:var(--ocean-900); border:0;
   border-radius:var(--r-sm); padding:8px 13px; cursor:pointer; }
 .x-btn:hover{ background:var(--ocean-700); }
 :focus-visible{ outline:2px solid var(--ocean); outline-offset:2px; }
+
+/* ---------- two views (#211): the overview, or the report with its panel ---------- */
+body.x-on-overview .page, body.x-on-overview .x-panel, body.x-on-overview .x-line{ display:none !important; }
+body:not(.x-on-overview) .x-overview{ display:none; }
+body.x-on-overview{ padding-right:0; }
+
+/* ---------- the overview ---------- */
+.x-overview{ max-width:52rem; margin:0 auto; padding:clamp(28px,6vw,64px) clamp(16px,4vw,32px) 72px; container-type:inline-size; }
+.x-ov__name{ font-family:var(--serif); font-style:italic; font-weight:500; font-size:clamp(38px,9cqi,64px); line-height:1.02; color:var(--ocean-900); margin:0; letter-spacing:-.015em; }
+.x-ov__common{ font-family:var(--serif); font-size:20px; color:var(--ink-2); margin:6px 0 18px; }
+.x-ov__status{ list-style:none; margin:0 0 14px; padding:0; display:flex; flex-wrap:wrap; gap:6px 18px; font-size:15px; }
+.x-ov__status span{ color:var(--slate); }
+.x-ov__built{ max-width:40rem; color:var(--ink-2); font-size:16px; margin:0; }
+.x-overview h2{ font-family:var(--serif); font-weight:500; font-size:26px; color:var(--ocean-900); margin:48px 0 8px; }
+.x-lede{ max-width:40rem; color:var(--ink-2); margin:0 0 14px; }
+.x-steps{ list-style:none; counter-reset:step; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:28px; margin:12px 0 0; padding:0; }
+.x-steps li{ counter-increment:step; min-width:0; }
+.x-steps li::before{ content:counter(step); display:inline-grid; place-items:center; width:28px; height:28px; border-radius:50%;
+  background:var(--ocean-900); color:#fff; font:600 14px var(--sans); margin-bottom:8px; }
+.x-steps h3{ font:600 16px var(--sans); margin:0 0 4px; color:var(--ink); }
+.x-steps p{ margin:0 0 8px; color:var(--ink-2); font-size:15px; }
+.x-demo{ font-size:15px; line-height:1.55; color:var(--ink) !important; background:var(--surface); border:1px solid var(--line); border-radius:var(--r-sm); padding:10px 12px; }
+.x-btn--quiet{ display:inline-block; text-decoration:none; color:var(--ocean-900); background:var(--surface); border:1px solid var(--line); }
+.x-btn--quiet:hover{ background:var(--cyan-wash); }
+.x-graph{ background:var(--surface); border:1px solid var(--line); border-radius:var(--r-lg); padding:6px 14px 14px; }
+.x-graph svg.net{ border:0; background:none; max-height:44rem; }
+.x-downloads{ list-style:none; margin:0; padding:0; border-top:1px solid var(--line); }
+.x-downloads li{ display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; padding:12px 0; border-bottom:1px solid var(--line); }
+.x-downloads b{ font-weight:600; }
+.x-downloads span{ flex:1 1 18rem; min-width:0; color:var(--slate); font-size:14px; }
+@container (max-width:40rem){ .x-steps{ grid-template-columns:1fr; gap:20px; } }
 
 /* ---------- the report, as one column ---------- */
 .page{ width:auto; max-width:46rem; min-height:0; margin:24px auto; padding:clamp(18px,4vw,44px);
@@ -31,6 +65,8 @@ body{ padding-top:var(--bar); }
 .toc__row::after{ content:none; }                    /* page numbers are the PDF's */
 .section{ margin-top:52px; }
 .section:first-of-type{ margin-top:28px; }
+/* the PDF keeps a source chip on one line; on a narrow screen it may wrap inside its cell */
+.page .src{ white-space:normal; max-width:100%; flex-wrap:wrap; }
 @container (max-width:30rem){
   .cols-2{ column-count:1; }
   .cover__idrow{ flex-direction:column; align-items:flex-start; }
@@ -112,7 +148,7 @@ body.x-open{ padding-right:var(--panel); }
   .x-panel{ top:auto; left:0; width:auto; height:72dvh; border-left:0; border-top:1px solid var(--line);
     border-radius:var(--r-lg) var(--r-lg) 0 0; box-shadow:0 -10px 30px rgba(16,42,56,.14); }
   .page{ zoom:1; }
-  .x-what{ display:none; }
+  .x-views a{ padding:7px 8px; }
 }
 
 @media print{

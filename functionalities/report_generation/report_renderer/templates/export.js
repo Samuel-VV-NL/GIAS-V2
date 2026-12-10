@@ -22,10 +22,11 @@
   let anchor = null;
   history.scrollRestoration = "manual";
 
+  const shown = (el) => el && el.isConnected && el.offsetParent !== null;
   function keepInView(change) {
-    const top = anchor && anchor.isConnected ? anchor.getBoundingClientRect().top : null;
+    const top = shown(anchor) ? anchor.getBoundingClientRect().top : null;
     change();
-    if (top !== null) window.scrollBy(0, anchor.getBoundingClientRect().top - top);
+    if (top !== null && shown(anchor)) window.scrollBy(0, anchor.getBoundingClientRect().top - top);
   }
 
   function h(tag, attrs, ...kids) {
@@ -122,7 +123,7 @@
 
   // The line from the citation (in the report's margin) to its evidence in the panel.
   function drawLine(animate) {
-    const show = !panel.hidden && !NARROW.matches && target && target.isConnected && anchor && anchor.isConnected
+    const show = !panel.hidden && !NARROW.matches && target && target.isConnected && shown(anchor)
       && !panel.contains(anchor);
     if (!show) { path.setAttribute("d", ""); dot.setAttribute("r", 0); return; }
     const a = anchor.getBoundingClientRect(), page = anchor.closest(".page")?.getBoundingClientRect() || a;
@@ -175,6 +176,21 @@
     ];
   }
 
+  // Two views (#211): the overview (no address, or #overview) and the report
+  // (everything else, the panel included). Switching keeps the address the truth,
+  // so Back/Forward moves between them.
+  function view() {
+    const overview = !location.hash || location.hash === "#overview";
+    const was = document.body.classList.contains("x-on-overview");
+    document.body.classList.toggle("x-on-overview", overview);
+    document.querySelectorAll(".x-views a").forEach((a) => a.toggleAttribute("aria-current", (a.dataset.view === "overview") === overview));
+    if (overview !== was) {  // the view changed: its target was hidden when the browser scrolled
+      const el = !overview && location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      if (overview || location.hash === "#report") window.scrollTo(0, 0);
+      else if (el) el.scrollIntoView();
+    }
+  }
+
   function open(hash) {
     const m = ROUTE.exec(decodeURIComponent(hash));
     if (!m) return false;
@@ -201,23 +217,66 @@
     const a = e.target.closest("a[href^='#']");
     if (!a || !ROUTE.test(decodeURIComponent(a.getAttribute("href")))) return;
     document.querySelectorAll(".x-on").forEach((x) => x.classList.remove("x-on"));
-    if (!panel.contains(a)) { a.classList.add("x-on"); anchor = a; }
+    if (!panel.contains(a)) {
+      // a citation on the overview opens the report at the same citation, so the
+      // line and the reader's place belong to the report
+      const twin = a.closest(".x-overview") && document.querySelector(`.page a.cite[href="${CSS.escape(a.getAttribute("href"))}"]`);
+      anchor = twin || a;
+      anchor.classList.add("x-on");
+      if (twin) { pendingScroll = twin; }
+    }
     if (a.getAttribute("href") === location.hash) { e.preventDefault(); open(location.hash); }
   });
-  addEventListener("hashchange", () => { if (!open(location.hash)) close(); });
+  let pendingScroll = null;
+  addEventListener("hashchange", () => {
+    view();
+    if (pendingScroll) { pendingScroll.scrollIntoView({ block: "center" }); pendingScroll = null; }
+    if (!open(location.hash)) close();
+  });
+  view();
+
+  // The provenance graph's dots open their topic or source here: its own script
+  // follows only page links, so a click on a dot with an in-file route is taken first.
+  const net = document.querySelector(".x-graph svg.net");
+  if (net) {
+    const go = (e) => {
+      const dot = e.target.closest(".gnode");
+      const href = dot && dot.dataset.href;
+      if (!href || !ROUTE.test(href)) return;
+      if (e.type === "keydown" && e.key !== "Enter") return;
+      e.stopImmediatePropagation();
+      location.hash = href;
+    };
+    net.addEventListener("click", go, true);
+    net.addEventListener("keydown", go, true);
+  }
   panel.querySelector(".x-close").addEventListener("click", close);
   addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) close(); });
   if (location.hash) open(location.hash);
 
-  // Export to PDF: the PDF travels inside the file (built once, with it); this saves it.
-  document.querySelector("[data-download-pdf]").addEventListener("click", () => {
-    const el = document.getElementById("x-pdf");
-    const bytes = Uint8Array.from(atob(el.textContent.trim()), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-    const a = h("a", { href: url, download: el.dataset.filename });
+  function save(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = h("a", { href: url, download: name });
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-  });
+  }
+  // Export to PDF: the PDF travels inside the file (built once, with it); this saves it.
+  document.querySelectorAll("[data-download-pdf]").forEach((b) => b.addEventListener("click", () => {
+    const el = document.getElementById("x-pdf");
+    save(new Blob([Uint8Array.from(atob(el.textContent.trim()), (c) => c.charCodeAt(0))], { type: "application/pdf" }),
+         el.dataset.filename);
+  }));
+  // Every fact as a spreadsheet, from the facts this file holds (one row each).
+  document.querySelectorAll("[data-download-csv]").forEach((b) => b.addEventListener("click", () => {
+    const cols = ["fact_id", "topic", "field", "value", "source", "source_type", "status", "counted", "page", "locator", "quote"];
+    const cell = (v) => { const s = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const rows = Object.entries(DATA.facts).map(([id, f]) => {
+      const src = DATA.sources[f.source] || { name: f.source, type: "" };
+      return [id, topicLabel(f.topic), f.field, f.value, src.name, src.type, f.status, f.counted, f.page, f.locator, f.quote].map(cell).join(",");
+    });
+    const name = document.getElementById("x-pdf").dataset.filename.replace(/\.pdf$/, "") + "_facts.csv";
+    save(new Blob(["\ufeff" + [cols.join(","), ...rows].join("\n")], { type: "text/csv" }), name);
+  }));
 })();
