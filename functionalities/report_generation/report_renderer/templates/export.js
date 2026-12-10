@@ -6,12 +6,16 @@
 // #topic/<key> a chapter's facts, #source/<id> one source's facts, #facts all.
 // The links are in the address, so the browser's Back button and a link from
 // outside (file.html#fact/F-...) work too. Text from the data goes in as text,
-// never as HTML.
+// never as HTML; the one exception is a paper's highlighted text (#210), which the
+// renderer built with markdown-it, raw HTML off, every value escaped.
 (() => {
   const DATA = JSON.parse(document.getElementById("x-data").textContent);
   const panel = document.querySelector(".x-panel");
   const body = panel.querySelector(".x-panel__body");
   const ROUTE = /^#(fact|topic|source|facts)(?:\/(.*))?$/;
+  const NARROW = matchMedia("(max-width: 60rem)");  // the panel is a sheet: no line
+  const line = document.querySelector(".x-line"), path = line.querySelector("path"), dot = line.querySelector("circle");
+  let target = null;  // what the open fact shows: its highlighted passage, record or quote
   // The link the reader clicked. Opening or closing the panel changes the report
   // column's width, so everything above reflows; this link stays where it was on
   // screen, also on Back/Forward (which the page handles itself, not the browser).
@@ -47,19 +51,100 @@
     const src = DATA.sources[f.source] || { name: f.source, type: "", citation: "", url: "" };
     const paper = src.type === "literature";
     return [
-      h("p", { class: "x-kind" }, paper ? `Paper${f.page ? `, page ${f.page}` : ""}` : `Database record${src.retrieved ? `, retrieved ${src.retrieved}` : ""}`),
-      h("h2", { class: "x-title" }, src.name),
-      src.citation && src.citation !== src.name ? h("p", { class: "x-ref" }, src.citation) : null,
-      src.url ? h("p", { class: "x-actions" }, h("a", { href: src.url, target: "_blank", rel: "noopener" }, paper ? "Open at the publisher" : `Open on ${src.name.split(" ")[0]}`)) : null,
-      h("p", { class: "x-status" }, h("code", {}, id), " ", statusText(f, src)),
+      // stays at the top while the paper scrolls under it
+      h("div", { class: "x-head" },
+        h("p", { class: "x-kind" }, paper ? `${src.upload ? "Paper you uploaded" : "Paper"}${f.page ? `, page ${f.page}` : ""}`
+                                          : `Database record${src.retrieved ? `, retrieved ${src.retrieved}` : ""}`),
+        h("h2", { class: "x-title" }, src.name),
+        src.citation && src.citation !== src.name ? h("p", { class: "x-ref" }, src.citation) : null,
+        src.url ? h("p", { class: "x-actions" }, h("a", { href: src.url, target: "_blank", rel: "noopener" }, paper ? "Open at the publisher" : `Open on ${src.name.split(" ")[0]}`)) : null,
+        h("p", { class: "x-status" }, h("code", {}, id), " ", statusText(f, src))),
       h("p", { class: "x-field" }, `${topicLabel(f.topic)}: ${f.field || "value"}`),
-      paper ? h("blockquote", { class: "x-quote" }, f.quote || f.value) : h("p", { class: "x-value" }, f.value),
-      !paper && f.locator ? h("p", { class: "x-note" }, "Where in the reply: ", h("code", {}, f.locator)) : null,
+      paper ? paperEvidence(f) : recordEvidence(f),
       h("p", { class: "x-more" },
         h("a", { href: `#topic/${f.topic}` }, `All facts in ${topicLabel(f.topic)}`), " ",
         h("a", { href: `#source/${f.source}` }, `All facts from ${src.name}`)),
     ];
   }
+
+  // A paper fact: the paper's own text, scrolled to the passage, highlighted from
+  // its stored char positions (never searched). Without full text (licence), or
+  // when the passage has no position, the passage as stored, saying why.
+  function paperEvidence(f) {
+    const text = DATA.papers[f.source];
+    const quote = h("blockquote", { class: "x-quote", "data-target": "" }, f.quote || f.value);
+    if (!text) return [quote, h("p", { class: "x-note" }, "The paper's full text is not in this file (its licence is unknown): this is the passage as GIAS extracted it.")];
+    const paper = h("div", { class: "x-paper", "data-paper": "" });
+    paper.innerHTML = text;  // built by the renderer: markdown-it, raw HTML off, escaped
+    if (f.placed) return [paper];
+    return [h("p", { class: "x-note x-unplaced" }, "GIAS could not place this passage in the paper's text, so here it is as stored:"), quote, paper];
+  }
+
+  // A database fact: the record at the reply's JSON pointer, as received.
+  function recordEvidence(f) {
+    const cell = (v) => (v !== null && typeof v === "object" ? JSON.stringify(v) : String(v ?? ""));
+    const r = f.record;
+    const shown = r !== null && typeof r === "object" && !Array.isArray(r)
+      ? h("table", { class: "x-record", "data-target": "" },
+          Object.entries(r).filter(([, v]) => v !== null && v !== "" && !(Array.isArray(v) && !v.length))
+            .map(([k, v]) => h("tr", {}, h("th", {}, k.replace(/_/g, " ")), h("td", {}, cell(v)))))
+      : h("p", { class: "x-value", "data-target": "" }, Array.isArray(r) ? r.map(cell).join("; ") : cell(r ?? f.value));
+    return [shown, f.locator ? h("p", { class: "x-note" }, "Where in the reply: ", h("code", {}, f.locator)) : null];
+  }
+
+  // After a fact view is in place: mark its passage, fade the others, scroll to it.
+  function focusFact(id) {
+    const paper = body.querySelector("[data-paper]");
+    target = body.querySelector("[data-target]");
+    if (paper) {
+      paper.querySelectorAll("mark").forEach((m) => { if ((m.dataset.facts || "").split(" ").includes(id)) m.classList.add("on"); });
+      if (paper.querySelector("mark.on")) { paper.classList.add("focus"); target = paper.querySelector("mark.on"); }
+      if (window.giasStackTags) giasStackTags(paper);
+    }
+  }
+
+  // Scroll the panel to the evidence, and again once its layout has settled (the
+  // panel has just appeared, so the first measurement can be off; a background tab
+  // runs no animation frame until it is shown), then draw the line.
+  function showTarget() {
+    const place = () => {
+      const head = body.querySelector(".x-head")?.offsetHeight || 0;
+      if (target) body.scrollTop += target.getBoundingClientRect().top - body.getBoundingClientRect().top - head - 48;
+    };
+    place();
+    drawLine(false);
+    requestAnimationFrame(() => { place(); drawLine(true); });
+    // the paper's serif may still be loading the first time: text reflows when it lands
+    document.fonts.ready.then(() => { place(); drawLine(false); });
+  }
+  // Load the paper text's face now, so the first paper opened does not reflow.
+  document.fonts.load("400 16px Newsreader").catch(() => {});
+
+  // The line from the citation (in the report's margin) to its evidence in the panel.
+  function drawLine(animate) {
+    const show = !panel.hidden && !NARROW.matches && target && target.isConnected && anchor && anchor.isConnected
+      && !panel.contains(anchor);
+    if (!show) { path.setAttribute("d", ""); dot.setAttribute("r", 0); return; }
+    const a = anchor.getBoundingClientRect(), page = anchor.closest(".page")?.getBoundingClientRect() || a;
+    const t = target.getBoundingClientRect(), b = body.getBoundingClientRect();
+    const p = { left: b.left, bottom: b.bottom, top: b.top + (body.querySelector(".x-head")?.offsetHeight || 0) };
+    if (a.bottom < p.top || a.top > p.bottom) { path.setAttribute("d", ""); dot.setAttribute("r", 0); return; }
+    const x1 = Math.min(page.right + 8, p.left - 8), y1 = a.top + a.height / 2;
+    const x2 = Math.max(p.left + 6, t.left - 4);
+    const y2raw = t.top + Math.min(t.height, 24) / 2, y2 = Math.max(p.top + 8, Math.min(p.bottom - 8, y2raw));
+    const mid = (x1 + x2) / 2;
+    path.setAttribute("d", `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`);
+    path.classList.toggle("off", y2 !== y2raw);  // the passage is scrolled out of the panel: dashed
+    dot.setAttribute("cx", x1); dot.setAttribute("cy", y1); dot.setAttribute("r", 4);
+    if (animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const len = path.getTotalLength();
+      path.animate([{ strokeDasharray: `${len}`, strokeDashoffset: `${len}` }, { strokeDasharray: `${len}`, strokeDashoffset: "0" }],
+                   { duration: 450, easing: "ease-out" });
+    }
+  }
+  addEventListener("scroll", () => drawLine(false), { passive: true });
+  body.addEventListener("scroll", () => drawLine(false), { passive: true });
+  addEventListener("resize", () => { if (window.giasStackTags) giasStackTags(body); drawLine(false); });
 
   function listView(kind, key) {
     const all = Object.entries(DATA.facts).filter(([, f]) => kind === "facts" || (kind === "topic" ? f.topic === key : f.source === key));
@@ -96,12 +181,17 @@
     body.replaceChildren(...[m[1] === "fact" ? factView(m[2]) : listView(m[1], m[2])].flat(Infinity).filter(Boolean));
     keepInView(() => { panel.hidden = false; document.body.classList.add("x-open"); });
     body.scrollTop = 0;
+    target = null;
+    if (m[1] === "fact") focusFact(m[2]);
     body.focus({ preventScroll: true });
+    showTarget();
     return true;
   }
 
   function close() {
     keepInView(() => { panel.hidden = true; document.body.classList.remove("x-open"); });
+    target = null;
+    drawLine(false);
     document.querySelectorAll(".x-on").forEach((a) => a.classList.remove("x-on"));
     if (ROUTE.test(decodeURIComponent(location.hash))) history.pushState(null, "", location.pathname + location.search);
   }

@@ -118,10 +118,12 @@ def package_routes(memory: dict) -> Dict[str, str]:
     return routes
 
 
-def export_index(memory: dict) -> dict:
+def export_index(memory: dict, markdown: Optional[Dict[str, str]] = None, full_text: bool = False) -> dict:
     """What the interactive file shows about each fact, source and topic (#209):
-    {facts: {fact_id: {...}}, sources: {source_id: {...}}, topics: {key: label}}.
-    Every fact row is listed, counted or not, so no citation opens nothing."""
+    {facts: {fact_id: {...}}, sources: {source_id: {...}}, topics: {key: label},
+    papers: {source_id: highlighted full text}}. Every fact row is listed, counted
+    or not, so no citation opens nothing. A database fact carries its record: the
+    value at its locator's JSON pointer, as the reply holds it (#210)."""
     counted = {e["fact_id"] for e in facts(memory)}
     names = _source_names(memory)
     rows = [e for e in memory["evidence"] if e["field_kind"] in FACT_KINDS]
@@ -129,15 +131,50 @@ def export_index(memory: dict) -> dict:
         "facts": {e["fact_id"]: {"topic": e["topic"], "field": (e["field"] or "").replace("_", " "),
                                  "value": _readable(e["value"]), "quote": _passage_text(e) if e["source_type"] == "literature" else "",
                                  "page": e.get("page"), "source": e["source_id"], "status": e["status"],
-                                 "counted": e["fact_id"] in counted, "locator": e.get("locator") or ""}
+                                 "counted": e["fact_id"] in counted, "locator": e.get("locator") or "",
+                                 "placed": e.get("char_start") is not None,
+                                 "record": e["value"] if e["source_type"] == "database" else None}
                   for e in rows},
         "sources": {s["source_id"]: {"name": names.get(s["source_id"], s["source_id"]), "type": s["source_type"],
                                      "citation": _citation(s) if s["source_type"] == "literature" else (s.get("label") or ""),
                                      "url": f"https://doi.org/{s['doi']}" if s.get("doi") else (s.get("url") or ""),
-                                     "retrieved": (s.get("retrieved_at") or "")[:10]}
+                                     "retrieved": (s.get("retrieved_at") or "")[:10],
+                                     "upload": bool(s.get("user_upload"))}
                     for s in memory["sources"]},
         "topics": {t: _topic_label(t) for t in sorted({e["topic"] for e in rows if e.get("topic")})},
+        "papers": paper_views(memory, markdown or {}, full_text),
     }
+
+
+def full_text_allowed(src: dict, full_text: bool) -> bool:
+    """A paper's full text may be shown: the user's own upload, or the user chose
+    full text for their own use (licence policy, #57). The package and the
+    interactive file follow the same rule."""
+    return full_text or bool(src.get("user_upload"))
+
+
+def _spans(passages: List[dict]) -> List[dict]:
+    """The highlight spans of a paper's placed passages (stored char positions)."""
+    return [{"start": p["char_start"], "end": p["char_end"], "fact_id": p["fact_id"],
+             "status": highlight_status(p), "topic": p["topic"]}
+            for p in passages if p.get("char_start") is not None]
+
+
+def paper_views(memory: dict, markdown: Dict[str, str], full_text: bool) -> Dict[str, str]:
+    """{source_id: the paper's text as HTML, every extracted passage highlighted}
+    for each paper whose full text may be shown (#210): the same highlight_html,
+    colours and states as the app and the package; topic tags open the topic
+    inside the interactive file (#topic/<key>)."""
+    out = {}
+    for src in memory["sources"]:
+        text = markdown.get(src.get("local_id"))
+        if src["source_type"] != "literature" or not text or not full_text_allowed(src, full_text):
+            continue
+        passages = [e for e in memory["evidence"] if e["source_id"] == src["source_id"]]
+        tints = topic_tints(p["topic"] for p in passages)
+        out[src["source_id"]] = page_dividers(highlight_html(text, _spans(passages), tints,
+                                                             lambda topic: f"#topic/{topic}"))
+    return out
 
 
 def _topic_label(key: str) -> str:
@@ -470,7 +507,7 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
     def tag_href(topic: str) -> str:
         return f"../../{topic_links[topic]}" if topic in topic_links else ""
 
-    include_full = bool(markdown) and (full_text or src.get("user_upload"))
+    include_full = bool(markdown) and full_text_allowed(src, full_text)
     head = (f"<h1>{html.escape(src.get('label') or src['source_id'])}</h1>"
             f"<p class='muted'>{html.escape(_citation(src))}</p>")
     if src.get("user_upload"):
@@ -479,10 +516,7 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
     tints = topic_tints(p["topic"] for p in passages)
     head += _highlight_legend(tints, tag_href)
     if include_full:
-        spans = [{"start": p["char_start"], "end": p["char_end"], "fact_id": p["fact_id"],
-                  "status": highlight_status(p), "topic": p["topic"]}
-                 for p in passages if p.get("char_start") is not None]
-        body = (head + f'<div class="paper">{page_dividers(highlight_html(markdown, spans, tints, tag_href))}</div>'
+        body = (head + f'<div class="paper">{page_dividers(highlight_html(markdown, _spans(passages), tints, tag_href))}</div>'
                 f"<script>{TAG_STACK_JS}giasStackTags();addEventListener('resize',function(){{giasStackTags();}});</script>")
         md_lines += [markdown, ""]
     else:

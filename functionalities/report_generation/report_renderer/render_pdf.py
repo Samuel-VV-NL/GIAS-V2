@@ -119,6 +119,8 @@ def render_report_html(context: dict, pdf_bytes: bytes, pdf_filename: str) -> st
     inside, so it opens anywhere with no other files and no network. Package
     links open inside the file (see _package_link); `context["export"]` comes
     from build_report_context."""
+    from core.fact_memory.evidence_package import TAG_STACK_JS
+
     export = context["export"]
     css = _inline_fonts((TEMPLATES_DIR / "report.css").read_text(encoding="utf-8")
                         + (TEMPLATES_DIR / "export.css").read_text(encoding="utf-8"))
@@ -126,5 +128,6 @@ def render_report_html(context: dict, pdf_bytes: bytes, pdf_filename: str) -> st
         report=context, assets=str(TEMPLATES_DIR), interactive=True, package_routes=export["routes"],
         inline_css=Markup(css), data_json=_script_json(export["index"]),
         pdf_b64=base64.b64encode(pdf_bytes).decode(), pdf_filename=pdf_filename,
-        script=Markup((TEMPLATES_DIR / "export.js").read_text(encoding="utf-8")))
+        # the paper view's margin tags stack as in the app and the package (#184, #210)
+        script=Markup(TAG_STACK_JS + (TEMPLATES_DIR / "export.js").read_text(encoding="utf-8")))
     return _inline_images(html_str)
