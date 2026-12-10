@@ -30,7 +30,7 @@ Run the checks below and output one verdict per field.
 
 ## CHECK 1: IS THIS ABOUT [SPECIES_NAME]?
 
-Does [SPECIES_NAME] take part in the fact: as its subject, object or agent, or as one of the species the statement is explicitly about? Judge the sentence that states the field's fact.
+Does [SPECIES_NAME] take part in the fact: as its subject, object or agent, or as one of the species the statement is explicitly about?
 
 - **wrong_species**: the fact is about another species, or about a genus or group as a whole ("*Dreissena* spp.", "crayfish", "invasive macrophytes", "gelatinous zooplankton") and [SPECIES_NAME] is not named in it. A statement about the group does not prove anything about [SPECIES_NAME], even though [SPECIES_NAME] belongs to the group.
 - The `Reasoning` line was written by the extractor. It is not evidence of which species a sentence is about: judge the passage text.
@@ -211,12 +211,14 @@ participate in them.)
 Return ONLY a valid JSON object — no markdown fences, no explanations, no text before or after. Example structure:
 
     {
-      "field_name_1": {"verdict": "verified", "confidence": "high", "keep": [0, 2]},
-      "field_name_2": {"verdict": "wrong_species", "confidence": "high"},
-      "field_name_3": {"verdict": "unverified", "confidence": "low"},
-      "field_name_4": {"verdict": "synthesized", "confidence": "high"},
-      "field_name_5": {"verdict": "partial", "confidence": "medium", "keep": [1]}
+      "field_name_1": {"about": "[SPECIES_NAME]", "verdict": "verified", "confidence": "high", "keep": [0, 2]},
+      "field_name_2": {"about": "Dreissena spp.", "verdict": "wrong_species", "confidence": "high"},
+      "field_name_3": {"about": "[SPECIES_NAME]", "verdict": "unverified", "confidence": "low"},
+      "field_name_4": {"about": "[SPECIES_NAME], humans", "verdict": "synthesized", "confidence": "high"},
+      "field_name_5": {"about": "not named", "verdict": "partial", "confidence": "medium", "keep": [1]}
     }
+
+Write `about` FIRST for every field: the organism or organisms the field's fact is about, as the passage names them: a species, a genus ("Dreissena spp."), a group ("crayfish", "plants", "invasive species"), a pathogen, or "not named". Then decide the verdict from it: `about` does not include [SPECIES_NAME] (or one of its name variants, or a referent pointing back to it) → **wrong_species**; "not named" → the STUDY SPECIES RULE decides.
 
 Include `keep` ONLY for kept verdicts (`verified` / `partial`). Omit it for `wrong_species`, `unverified`, `figure_reference`, and `synthesized`.
 
