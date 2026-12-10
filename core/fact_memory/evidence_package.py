@@ -87,9 +87,13 @@ def paper_pages(memory: dict) -> Dict[str, str]:
 
 
 def topic_pages(memory: dict) -> Dict[str, str]:
-    """Each topic's page in the package, without extension (topics/<topic>, #186)."""
+    """Each topic's page in the package, without extension (topics/<topic>, #186).
+
+    Only topics with facts: record metadata (ids, timestamps) is never a fact, so
+    its topic would get an empty page."""
     used: set = set()
-    return {t: f"{_TOPICS}/{_unique(_slug(t), used)}" for t in sorted({e["topic"] for e in memory["evidence"] if e.get("topic")})}
+    topics = {e["topic"] for e in memory["evidence"] if e.get("topic") and e["field_kind"] in FACT_KINDS}
+    return {t: f"{_TOPICS}/{_unique(_slug(t), used)}" for t in sorted(topics)}
 
 
 def _topic_label(key: str) -> str:
