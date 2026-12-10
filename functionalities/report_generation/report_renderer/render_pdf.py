@@ -23,7 +23,6 @@ import re
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-import pydyf  # WeasyPrint's PDF writer, used by its finisher hook
 from jinja2 import Environment, FileSystemLoader, pass_context, select_autoescape
 from markupsafe import Markup, escape
 from weasyprint import HTML
@@ -43,36 +42,20 @@ def _emphasis(text: str) -> Markup:
 
 _env.filters["emphasis"] = _emphasis
 
-# Links into the evidence package (#104): the report sits at the package's top
-# level, wherever it is unzipped, so these must stay relative. WeasyPrint makes
-# every relative link absolute against base_url (the templates folder), so the
-# template marks package links with this prefix and the finisher strips it.
-_PACKAGE_LINK = "gias-package:"
-
-
+# The PDF links only inside itself or to the web: PDF viewers drop links into local
+# files (Zen/Firefox pdf.js, Chrome; #202). Package paths are opened by the
+# interactive file instead.
 @pass_context
 def _package_link(ctx, path: str) -> str:
-    """A link into the evidence package. In the PDF, the package path (see above);
-    in the interactive file (#209), where it opens inside the file: a fact
+    """Where a package path opens inside the interactive file (#209): a fact
     (path#F-...) at #fact/F-..., any other path through `package_routes`. A path
     with no route raises, so a link the file cannot open never ships silently."""
-    routes = ctx.get("package_routes")
-    if routes is None:
-        return f"{_PACKAGE_LINK}{path}"
+    routes = ctx["package_routes"]
     base, _, fragment = path.partition("#")
     return f"#fact/{fragment}" if fragment.startswith("F-") else routes[base]
 
 
 _env.filters["package_link"] = _package_link
-
-
-def _relative_package_links(document, pdf) -> None:
-    """WeasyPrint finisher: `gias-package:sources/...` link targets become `sources/...`."""
-    for obj in pdf.objects:
-        action = obj.get("A") if isinstance(obj, pydyf.Dictionary) else None
-        uri = action.get("URI") if isinstance(action, pydyf.Dictionary) else None
-        if isinstance(uri, pydyf.String) and str(uri.string).startswith(_PACKAGE_LINK):
-            action["URI"] = pydyf.String(str(uri.string)[len(_PACKAGE_LINK):])
 
 
 def render_report_pdf(context: dict) -> tuple:
@@ -93,7 +76,7 @@ def render_report_pdf(context: dict) -> tuple:
     chapter_pages = {sec["topic"]: first_page[f"sec-{i}"]
                      for i, sec in enumerate(context.get("sections", []), start=1)
                      if sec.get("topic") and f"sec-{i}" in first_page}
-    return document.write_pdf(finisher=_relative_package_links), chapter_pages
+    return document.write_pdf(), chapter_pages
 
 
 # ---------------------------------------------------------------------------
