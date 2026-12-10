@@ -13,6 +13,8 @@ from urllib.parse import quote
 
 from shiny import ui
 
+from core.fact_memory.evidence_package import TAG_STACK_JS
+
 from shiny_app.home_content import PRINCIPLES, SCREENS, STEP_CONTENT
 from shiny_app.icons import GLYPH_ICONS, STEP_ICONS, _svg_wrap
 
@@ -62,7 +64,7 @@ HEAD = ui.head_content(
     # `data-keys` ({"topic|field": [fact ids]}) on .gias-paper-text. Ticking a fact
     # recolours its highlights here, in the browser: the text is never redrawn for
     # a tick. Reads data attributes only, never writes HTML.
-    ui.tags.script("""
+    ui.tags.script(TAG_STACK_JS + """
 (function () {
   function textEl() { return document.querySelector('.gias-paper-text[data-keys]'); }
   function keys() { var t = textEl(); return t ? JSON.parse(t.getAttribute('data-keys')) : {}; }
@@ -88,11 +90,14 @@ HEAD = ui.head_content(
         dot.style.background = tints[topic];
       });
     });
+    giasStackTags(t);  // margin tags (#184) never overlap
   }
   var queued = false;
   function later() { if (!queued) { queued = true; requestAnimationFrame(function () { queued = false; sync(); }); } }
   document.addEventListener('change', function (e) { if (e.target.closest('.gias-fact[data-key]')) sync(); });
   new MutationObserver(later).observe(document.documentElement, {childList: true, subtree: true});
+  window.addEventListener('resize', later);
+  document.addEventListener('toggle', later, true);  // a closed text has no layout to stack
   document.addEventListener('click', function (e) {
     var page = e.target.closest('[data-show-page]');
     if (page) {
@@ -108,14 +113,12 @@ HEAD = ui.head_content(
     if (show) {
       e.preventDefault();
       var t = textEl(); if (!t) return;
-      var ids = keys()[show.getAttribute('data-show-in-text')] || [], anchor = null;
-      for (var i = 0; i < ids.length && !anchor; i++) anchor = document.getElementById(ids[i]);
-      if (!anchor) { flash(show); return; }  // not placed in the text
-      var mark = anchor;
-      while (mark && mark.tagName !== 'MARK') mark = mark.nextElementSibling;
+      var ids = keys()[show.getAttribute('data-show-in-text')] || [], mark = null;
+      for (var i = 0; i < ids.length && !mark; i++) mark = t.querySelector('mark[data-facts~="' + ids[i] + '"]');
+      if (!mark) { flash(show); return; }  // not placed in the text
       var details = t.closest('details'); if (details) details.open = true;
-      (mark || anchor).scrollIntoView({block: 'center', behavior: 'smooth'});
-      if (mark) flash(mark);
+      mark.scrollIntoView({block: 'center', behavior: 'smooth'});
+      flash(mark);
       return;
     }
     var hit = e.target.closest('.gias-paper-text mark[data-facts]');

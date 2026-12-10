@@ -19,6 +19,7 @@ from typing import Any
 
 from shiny import ui
 
+from core.fact_memory.evidence_package import short_label
 from core.registries.topic_registry import StandardTopicRegistry
 from shiny_app import research_service
 from shiny_app.jobs import ACTIVE
@@ -626,8 +627,9 @@ def _provenance(source: dict, via: str):
 def _text_legend(tints: dict):
     """Which colour is which topic in this paper, and what faded and struck mean."""
     return ui.p(
-        *[ui.span(topic_label(t), class_="hl-tag", style=f"--hl:{tint}") for t, tint in tints.items()],
-        " · ", ui.tags.mark("faded", class_="unticked"), " unticked or not merged · ",
+        *[ui.span(ui.span(short_label(topic_label(t)), class_="hl-code"), topic_label(t), class_="hl-tag",
+                  style=f"--hl:{tint}") for t, tint in tints.items()],
+        " · striped: several topics · ", ui.tags.mark("faded", class_="unticked"), " unticked or not merged · ",
         ui.tags.mark("struck", class_="removed"), " removed by the verifier. Click a highlight to find its fact; "
         "\"show in text\" or \"p. N\" on a fact jumps into the text.", class_="gias-muted small")
 

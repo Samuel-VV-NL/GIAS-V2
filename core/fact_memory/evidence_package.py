@@ -51,6 +51,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from markdown_it import MarkdownIt
+
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.store import load_memory, paper_markdown
 from core.fact_memory.views import facts, key_numbers, provenance, source_labels
@@ -159,52 +161,188 @@ def topic_tints(topics) -> Dict[str, str]:
 _STATUS_RANK = {"kept": 0, "unticked": 1, "removed": 2}
 
 
+def _md_image(self, tokens, idx, options, env):
+    """A figure the OCR names but the page does not hold: its name, not a broken image."""
+    return f'<span class="hl-figure">[{html.escape(tokens[idx].content or "figure")}]</span>'
+
+
+def _md_link_open(self, tokens, idx, options, env):
+    """Links in a paper open in a new tab, so the app stays open."""
+    tokens[idx].attrSet("target", "_blank")
+    tokens[idx].attrSet("rel", "noopener")
+    return self.renderToken(tokens, idx, options, env)
+
+
+# The paper is OCR markdown, shown rendered (#184): headings, lists and tables as
+# the paper has them. markdown-it is Shiny's own dependency; raw HTML is off, so a
+# paper's text can never add markup or script to the page.
+_MD = MarkdownIt("commonmark", {"html": False}).enable("table")
+_MD.add_render_rule("image", _md_image)
+_MD.add_render_rule("link_open", _md_link_open)
+
+# Highlights go into the markdown as private-use markers and become HTML after it
+# is rendered, so each one stays on its exact characters whatever markdown does
+# around it. A marker never sits where markdown reads syntax: a line's block marker
+# (heading, list, quote), a table row's pipes, a table rule, a page marker, a
+# link's brackets or address, an escape, emphasis (* _) or code (`). A highlight is cut there into pieces, each within one
+# line and never across emphasis or code marks, so the HTML always nests.
+_OPEN, _ANCHOR, _END, _CLOSE = "", "", "", ""
+_MARKERS = re.compile("[-]")
+_MARKER_OUT = re.compile("(|)(\\d+)|")
+_LEFTOVER = re.compile("[-]|%EE%80%8[0-3]")  # one markdown moved into an address
+_BLOCK_MARK = re.compile(r"[ \t]{0,3}(?:#{1,6}[ \t]+|[-*+][ \t]+|\d{1,9}[.)][ \t]+|>[ \t]?)*")
+_NO_HIGHLIGHT_LINE = re.compile(r"(?:## Page \d+|\s*\|?[\s:|-]*-[\s:|-]*\|?)[ \t]*$")
+_SYNTAX = re.compile(r"\]\([^)\n]*\)|<[a-zA-Z][a-zA-Z0-9+.-]*:[^>\s]*>|!\[|\\[!-/:-@\[-`{-~]|\*+|_+|`+|[\[\]]")
+
+
+def _blocked(text: str) -> bytearray:
+    """1 for each character a highlight marker may not sit before (see above)."""
+    blocked = bytearray(len(text))
+    for m in _SYNTAX.finditer(text):
+        blocked[m.start():m.end()] = b"\x01" * (m.end() - m.start())
+    start = 0
+    while start <= len(text):
+        end = text.find("\n", start)
+        end = len(text) if end < 0 else end
+        line = text[start:end]
+        if _NO_HIGHLIGHT_LINE.match(line) and ("|" in line or line.startswith("## Page")):
+            blocked[start:end + 1] = b"\x01" * (min(end + 1, len(text)) - start)
+        else:
+            prefix = _BLOCK_MARK.match(line).end()
+            blocked[start:start + prefix] = b"\x01" * prefix
+            if line.lstrip().startswith("|"):
+                for i, ch in enumerate(line):
+                    if ch == "|":
+                        blocked[start + i] = 1
+            if end < len(text):
+                blocked[end] = 1  # the newline: a piece never crosses lines
+        start = end + 1
+    return blocked
+
+
+def _runs(text: str, blocked: bytearray, a: int, b: int):
+    """[a, b) as the runs of characters a marker may wrap; whitespace-only runs dropped."""
+    i = a
+    while i < b:
+        while i < b and blocked[i]:
+            i += 1
+        j = i
+        while j < b and not blocked[j]:
+            j += 1
+        if j > i and text[i:j].strip():
+            yield i, j
+        i = j
+
+
+def _ordered_topics(spans: List[dict], tints: Dict[str, str]) -> List[str]:
+    order = list(tints)
+    return sorted({s.get("topic") or "" for s in spans}, key=lambda t: (order.index(t) if t in order else len(order), t))
+
+
+def _mark_open(covering: List[dict], tints: Optional[Dict[str, str]]) -> str:
+    """A highlight piece: its facts, the most used one's status, and with `tints`
+    every topic's colour (stripes when several topics cover the same words)."""
+    ids = " ".join(s["fact_id"] for s in covering)
+    lead = min(covering, key=lambda s: _STATUS_RANK.get(s["status"], 2))
+    cls = {"kept": "", "unticked": ' class="unticked"'}.get(lead["status"], ' class="removed"')
+    if tints is None:
+        return f'<mark{cls} title="{html.escape(ids)}" data-facts="{html.escape(ids)}">'
+    topics = _ordered_topics(covering, tints)
+    colours = [tints.get(t, _OTHER_TINT) for t in topics]
+    stripes = ("" if len(colours) == 1 else ";background:repeating-linear-gradient(135deg,"
+               + ",".join(f"{c} {i * .5:g}em {(i + 1) * .5:g}em" for i, c in enumerate(colours)) + ")")
+    title = " · ".join(_topic_label(t) for t in topics)
+    return (f'<mark{cls} style="--hl:{colours[0]}{stripes}" data-topic="{html.escape(" ".join(topics))}" '
+            f'title="{html.escape(title)}" data-facts="{html.escape(ids)}">')
+
+
+def short_label(label: str) -> str:
+    """A topic's code for a narrow margin: its words' initials ("Detection &
+    Monitoring" -> "DM"), or a one-word topic's first three letters ("Imp")."""
+    words = [w for w in re.split(r"[\s&/,-]+", label) if w and w.lower() not in ("and", "of", "the")]
+    return "".join(w[0] for w in words).upper() if len(words) > 1 else label[:3]
+
+
+def _anchor_html(facts_here: List[dict], tints: Optional[Dict[str, str]]) -> str:
+    """Where facts start: an anchor per fact (`#F-...` links land here) and, with
+    `tints`, their topics' tags, which the page's CSS puts in the left margin
+    (full names, or codes when the margin is narrow; the name stays on hover)."""
+    out = "".join(f'<span id="{html.escape(s["fact_id"])}"></span>' for s in facts_here)
+    if tints is None:
+        return out
+    tags = []
+    for t in _ordered_topics(facts_here, tints):
+        label = html.escape(_topic_label(t))
+        tags.append(f'<span class="hl-tag" style="--hl:{tints.get(t, _OTHER_TINT)}" title="{label}">'
+                    f'<span class="hl-full">{label}</span><span class="hl-short">{html.escape(short_label(_topic_label(t)))}</span></span>')
+    return f'{out}<span class="hl-tags">{"".join(tags)}</span>'
+
+
 def highlight_html(text: str, spans: List[dict], tints: Optional[Dict[str, str]] = None) -> str:
-    """The text, escaped, with <mark> segments for the spans (start, end, fact_id,
-    status: kept, unticked or removed; topic when `tints` is given). A segment
-    covered by several facts takes the most used one's status and topic. Each fact
-    gets an anchor at its start so `#F-...` links land on it, and with `tints` a
-    tag naming its topic. Shared by the evidence package and the app (#102).
+    """The paper's markdown rendered as HTML, with <mark> pieces for the spans
+    (start, end, fact_id, status: kept, unticked or removed; topic when `tints` is
+    given). Each fact gets an anchor where its first piece starts, so `#F-...`
+    links land on it, and with `tints` a tag group naming its topics. Shared by the
+    evidence package and the app (#102, #184).
     """
+    text = _MARKERS.sub(" ", text)  # same length: the offsets still hold
+    blocked = _blocked(text)
     bounds = sorted({0, len(text)} | {s["start"] for s in spans} | {s["end"] for s in spans})
-    starts: Dict[int, List[dict]] = {}
-    for s in spans:
-        starts.setdefault(s["start"], []).append(s)
-    out = []
+    pieces = []
     for a, b in zip(bounds, bounds[1:]):
-        tagged = set()
-        for s in starts.get(a, []):
-            out.append(f'<span id="{html.escape(s["fact_id"])}"></span>')
-            if tints is not None and s.get("topic") not in tagged:
-                tagged.add(s.get("topic"))
-                out.append(f'<span class="hl-tag" style="--hl:{tints.get(s.get("topic"), _OTHER_TINT)}">'
-                           f'{html.escape(_topic_label(s.get("topic") or ""))}</span>')
-        segment = html.escape(text[a:b])
         covering = [s for s in spans if s["start"] <= a and s["end"] >= b]
         if covering:
-            ids = " ".join(s["fact_id"] for s in covering)
-            lead = min(covering, key=lambda s: _STATUS_RANK.get(s["status"], 2))
-            cls = {"kept": "", "unticked": ' class="unticked"'}.get(lead["status"], ' class="removed"')
-            style = (f' style="--hl:{tints.get(lead.get("topic"), _OTHER_TINT)}" data-topic="{html.escape(lead.get("topic") or "")}"'
-                     if tints is not None else "")
-            out.append(f'<mark{cls}{style} title="{html.escape(ids)}" data-facts="{html.escape(ids)}">{segment}</mark>')
-        else:
-            out.append(segment)
-    return "".join(out)
+            pieces += [(x, y, covering) for x, y in _runs(text, blocked, a, b)]
+    starts: Dict[int, List[dict]] = defaultdict(list)
+    for s in spans:
+        first = next((p for p in pieces if p[0] >= s["start"] and any(c is s for c in p[2])), None)
+        if first:  # a fact with no piece (only syntax or blank) has no anchor: "not placed"
+            starts[first[0]].append(s)
+    groups = list(starts.items())
+    inserts = [(y, 0, _CLOSE) for x, y, _ in pieces]  # at one spot: close, then anchor, then open
+    inserts += [(pos, 1, f"{_ANCHOR}{n}{_END}") for n, (pos, _) in enumerate(groups)]
+    inserts += [(x, 2, f"{_OPEN}{n}{_END}") for n, (x, y, _) in enumerate(pieces)]
+    source, last = [], 0
+    for pos, _, marker in sorted(inserts, key=lambda t: (t[0], t[1])):
+        source += [text[last:pos], marker]
+        last = pos
+    source.append(text[last:])
+
+    def put(m) -> str:
+        if m.group(0) == _CLOSE:
+            return "</mark>"
+        n = int(m.group(2))
+        return _mark_open(pieces[n][2], tints) if m.group(1) == _OPEN else _anchor_html(groups[n][1], tints)
+
+    return _LEFTOVER.sub("", _MARKER_OUT.sub(put, _MD.render("".join(source))))
 
 
-_PAGE_LINE = re.compile(r"(?m)^## Page (\d+)[ \t]*$")
+_PAGE_HEADING = re.compile(r"<h2>Page (\d+)</h2>")
 
 
 def page_dividers(highlighted: str) -> str:
-    """The OCR's "## Page N" lines (pdf_to_markdown) as visible page dividers, each
-    with an id (page-N) so links can jump to the start of a page. Applied to
-    highlight_html's escaped output; the text offsets are untouched."""
-    return _PAGE_LINE.sub(r'<span class="hl-page" id="page-\1" data-page="\1">Page \1</span>', highlighted)
+    """The OCR's "## Page N" lines (pdf_to_markdown), rendered as headings by
+    highlight_html, as page dividers, each with an id (page-N) so links can jump to
+    the start of a page. The text offsets are untouched."""
+    return _PAGE_HEADING.sub(r'<div class="hl-page" id="page-\1" data-page="\1">Page \1</div>', highlighted)
+
+
+# Margin tags never overlap (#184): each tag group starts below the one before it.
+# Shared by the app (shell.HEAD) and the package's paper pages; reads layout only.
+TAG_STACK_JS = """function giasStackTags(root){var prev=-1e9;
+(root||document).querySelectorAll('.hl-tags').forEach(function(g){g.style.marginTop='';
+if(getComputedStyle(g).position!=='absolute')return;var r=g.getBoundingClientRect();
+if(r.height&&r.top<prev+2)g.style.marginTop=(prev+2-r.top)+'px';if(r.height)prev=g.getBoundingClientRect().bottom;});}"""
 
 
 _PAGE_CSS = """:root{color-scheme:light}body{background:#fff;font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#102A38}
-pre{white-space:pre-wrap;font-family:inherit;line-height:1.5}
+.paper{position:relative;padding-left:8.5rem;line-height:1.55}.paper h1{font-size:1.3rem}.paper h2{font-size:1.1rem}
+.paper h3,.paper h4,.paper h5,.paper h6{font-size:1rem}
+.hl-tags{position:absolute;left:0;width:7.75rem;display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin-top:.2em}
+.hl-tags .hl-tag{white-space:normal;text-align:right;margin-right:0}.hl-figure{color:#6A828F;font-style:italic}
+.hl-short,.hl-code{display:none}.hl-code{font-weight:700;margin-right:.3em}
+@media (max-width:40rem){.paper{padding-left:3.2rem}.hl-tags{width:2.6rem}.hl-tags .hl-full{display:none}
+.hl-tags .hl-short,.hl-code{display:inline}}
 mark{background:var(--hl,#CFEAF0);color:inherit;padding:0 1px;border-radius:2px}mark.unticked{opacity:.45}
 mark.removed{opacity:.55;text-decoration:line-through;text-decoration-color:#C0392B;text-decoration-thickness:1.5px}
 .hl-tag{display:inline-block;font:600 .68rem system-ui,sans-serif;background:var(--hl,#CFEAF0);color:#102A38;
@@ -241,9 +379,9 @@ def _highlight_legend(tints: Dict[str, str]) -> str:
     """Which colour is which topic on this paper, and what faded and struck mean."""
     if not tints:
         return ""
-    topics = "".join(f'<span class="hl-tag" style="--hl:{tint}">{html.escape(_topic_label(t))}</span>'
-                     for t, tint in tints.items())
-    return (f"<p class='muted'>{topics} · <mark class='unticked'>faded</mark> not used · "
+    topics = "".join(f'<span class="hl-tag" style="--hl:{tint}"><span class="hl-code">{html.escape(short_label(_topic_label(t)))}'
+                     f'</span>{html.escape(_topic_label(t))}</span>' for t, tint in tints.items())
+    return (f"<p class='muted'>{topics} · striped: several topics · <mark class='unticked'>faded</mark> not used · "
             "<mark class='removed'>struck</mark> removed by the verifier</p>")
 
 
@@ -261,7 +399,8 @@ def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_
         spans = [{"start": p["char_start"], "end": p["char_end"], "fact_id": p["fact_id"],
                   "status": highlight_status(p), "topic": p["topic"]}
                  for p in passages if p.get("char_start") is not None]
-        body = head + f"<pre>{page_dividers(highlight_html(markdown, spans, tints))}</pre>"
+        body = (head + f'<div class="paper">{page_dividers(highlight_html(markdown, spans, tints))}</div>'
+                f"<script>{TAG_STACK_JS}giasStackTags();addEventListener('resize',function(){{giasStackTags();}});</script>")
         md_lines += [markdown, ""]
     else:
         body = head + ("<p class='muted'>Full text not included (licence unknown). "

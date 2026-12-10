@@ -453,11 +453,32 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-chart-table > summary{ font-size:.85rem; color:var(--slate); cursor:pointer; }
 
 /* Paper text with highlights (#102): the colours match the evidence package's pages (#173). */
-.gias-paper{ border-top:1px solid var(--line); padding-top:.75rem; }
+.gias-paper{ border-top:1px solid var(--line); padding-top:.75rem; container-type:inline-size; }
 .gias-paper-summary{ cursor:pointer; font-weight:600; color:var(--ink); }
+/* The paper's markdown, rendered (#184); topic tags sit in the left gutter. */
 .gias-paper-text{
-  white-space:pre-wrap; overflow-wrap:anywhere; font-size:.9rem; line-height:1.6; color:var(--ink);
-  max-height:70vh; overflow:auto; padding:.75rem 1rem; border:1px solid var(--line); border-radius:9px; background:#fff;
+  position:relative; overflow-wrap:anywhere; font-size:.9rem; line-height:1.6; color:var(--ink);
+  max-height:70vh; overflow:auto; padding:.75rem 1rem .75rem 8.5rem; border:1px solid var(--line); border-radius:9px; background:#fff;
+}
+.gias-paper-text h1{ font-size:1.15rem; } .gias-paper-text h2{ font-size:1.02rem; }
+.gias-paper-text h3, .gias-paper-text h4, .gias-paper-text h5, .gias-paper-text h6{ font-size:.95rem; }
+.gias-paper-text :is(h1,h2,h3,h4,h5,h6){ margin:1rem 0 .4rem; font-weight:700; }
+.gias-paper-text p{ margin:0 0 .65rem; }
+.gias-paper-text table{ border-collapse:collapse; font-size:.82rem; margin:0 0 .75rem; display:block; overflow-x:auto; }
+.gias-paper-text :is(td,th){ border:1px solid var(--line); padding:.2rem .4rem; vertical-align:top; }
+.hl-tags{
+  position:absolute; left:.5rem; width:7.5rem; display:flex; flex-direction:column; align-items:flex-end; gap:2px; margin-top:.2em;
+}
+.hl-tags .hl-tag{ white-space:normal; text-align:right; margin-right:0; }
+.hl-figure{ color:var(--slate); font-style:italic; }
+.hl-short, .hl-code{ display:none; }
+.hl-code{ font-weight:700; margin-right:.3em; }
+/* A narrow panel keeps the margin, with topic codes ("DM"); the name shows on hover and in the legend. */
+@container (max-width: 34rem){
+  .gias-paper-text{ padding-left:3.4rem; }
+  .hl-tags{ left:.4rem; width:2.6rem; }
+  .hl-tags .hl-full{ display:none; }
+  .hl-tags .hl-short, .gias-paper .hl-code{ display:inline; }
 }
 .gias-paper-text mark, .gias-paper mark{ background:var(--hl, #CFEAF0); color:inherit; padding:0 1px; border-radius:2px; }
 .gias-paper-text mark{ cursor:pointer; }
