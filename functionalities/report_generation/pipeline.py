@@ -28,7 +28,7 @@ from functionalities.report_generation.narrative_generator import NarrativeGener
 from functionalities.report_generation.distribution_extractor import DistributionTableExtractor
 from functionalities.report_generation.regulatory_status_extractor import RegulatoryStatusExtractor
 from functionalities.report_generation.report_renderer.context_builder import build_report_context
-from functionalities.report_generation.report_renderer.render_pdf import render_report_pdf
+from functionalities.report_generation.report_renderer.render_pdf import render_report_html, render_report_pdf
 
 
 def _build_citation_map(universal_id: str) -> Dict[str, str]:
@@ -119,7 +119,6 @@ def run_report_generation_pipeline(
             - pdf_bytes: bytes (if successful)
             - report_filename: str (if successful)
             - categories_included: List[str] (if successful)
-            - chapter_pages: {topic: first page of its chapter} (if successful)
             - error: str (if failed)
     """
     # Merge caller's include flags over the defaults (None → all on).
@@ -206,6 +205,10 @@ def run_report_generation_pipeline(
         if progress_callback:
             progress_callback(0.85, "Generating PDF...")
 
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        safe_name = species_name.replace(' ', '_').replace('/', '_')
+        pdf_filename = f"{safe_name}_dashboard_report_{timestamp}.pdf"
+
         with tempfile.TemporaryDirectory() as assets_dir:
             context = build_report_context(
                 species_name=species_name,
@@ -222,11 +225,19 @@ def run_report_generation_pipeline(
                 include=effective_include,
                 assets_dir=assets_dir,
             )
-            pdf_bytes, chapter_pages = render_report_pdf(context)
-
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        safe_name = species_name.replace(' ', '_').replace('/', '_')
-        pdf_filename = f"{safe_name}_dashboard_report_{timestamp}.pdf"
+            pdf_bytes = render_report_pdf(context)
+            # index.html and its assets for the folder package (#209, #212), inside the
+            # same assets folder (its images are copied from there). Its failure never
+            # costs the PDF.
+            html_error = None
+            try:
+                html_files = render_report_html(context)
+            except Exception as e:
+                html_error = f"{type(e).__name__}: {e}"
+                print(f"\nERROR RGP: interactive report failed: {html_error}")
+                import traceback
+                traceback.print_exc()
+                html_files = None
 
         # ====================================================================
         # RETURN SUCCESS
@@ -235,9 +246,12 @@ def run_report_generation_pipeline(
             'success': True,
             'pdf_bytes': pdf_bytes,
             'report_filename': pdf_filename,
+            # index.html and its assets/ for the package (#212), or None when they
+            # failed (the PDF still stands); html_error says why, so the Report page
+            # can show it
+            'html_files': html_files,
+            'html_error': html_error,
             'categories_included': categories_included,
-            # {topic: page its chapter starts on}: the evidence package links to it (#202)
-            'chapter_pages': chapter_pages,
         }
 
     except Exception as e:

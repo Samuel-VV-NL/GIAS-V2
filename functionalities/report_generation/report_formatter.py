@@ -777,19 +777,17 @@ class ReportDataBuilder:
         return refs
 
     def link_paper_pages(self, references: List[Dict[str, Any]], universal_id: str) -> None:
-        """Give each paper reference its highlighted page in the evidence package
-        (`package_page`, #104), matched by title as build_references keys them."""
-        from core.fact_memory.evidence_package import paper_pages
-
+        """Give each paper reference where its paper opens in index.html
+        (`package_page`: #source/<id>, #104, #212), matched by title as
+        build_references keys them."""
         memory = _memory(universal_id)
-        pages = paper_pages(memory)
-        by_title = {title.strip().lower(): pages[s["source_id"]] for s in memory["sources"]
-                    if s["source_id"] in pages for title in (s.get("label"), s.get("upload_name")) if title}
+        by_title = {title.strip().lower(): s["source_id"] for s in memory["sources"]
+                    if s["source_type"] == "literature" for title in (s.get("label"), s.get("upload_name")) if title}
         for ref in references:
             for name in (ref.get("key"), *(ref.get("aliases") or [])):
-                page = by_title.get(str(name or "").strip().lower())
-                if page:
-                    ref["package_page"] = f"{page}.html"
+                sid = by_title.get(str(name or "").strip().lower())
+                if sid:
+                    ref["package_page"] = f"#source/{sid}"
                     break
 
     @staticmethod

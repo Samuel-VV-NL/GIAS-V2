@@ -29,10 +29,21 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>GIAS Report · {{ report.species.name }}</title>
-  <link rel="stylesheet" href="report.css" />
+  {#- index.html (#209) loads its styles from assets/ beside it; WeasyPrint reads report.css -#}
+  {% if interactive %}<link rel="stylesheet" href="assets/gias.css" />{% else %}<link rel="stylesheet" href="report.css" />{% endif %}
 </head>
 <body>
+  {% block shell_top %}{% endblock %}
+  {#- a way into the evidence. In the interactive file: a link that opens it beside
+      the report. In the PDF: the same words, no link, saying where to look. PDF
+      viewers drop links into local files (Zen/Firefox, Chrome: #202), so the PDF's
+      links stay inside the PDF or go online. -#}
+  {% macro evidence(href, text, cls="evidence__passage") -%}
+  {%- if interactive %}<a class="{{ cls }}" href="{{ href }}">&#9656; {{ text }}</a>
+  {%- else %}<span class="{{ cls }}">{{ text }} in the interactive report</span>{% endif -%}
+  {%- endmacro %}
 
   {#- source chip: links to its Sources-page entry (#ref-N) with the same
       citation marker the narrative uses ("[3]" numbered / "(2026)" APA /
@@ -51,7 +62,7 @@
   {% macro cite(c) -%}
   {%- if c and report.include.provenance -%}
     {%- if c.sup %}<sup>{% else %} {{ c.open }}{% endif -%}
-    {%- for p in c.parts %}{% if not loop.first %}{{ c.sep }}{% endif %}<a class="cite" href="{{ p.href|package_link }}">{{ p.text }}</a>{% endfor -%}
+    {%- for p in c.parts %}{% if not loop.first %}{{ c.sep }}{% endif %}<a class="cite" href="{{ p.href if interactive else '#' ~ p.ref }}">{{ p.text }}</a>{% endfor -%}
     {%- if c.sup %}</sup>{% else %}{{ c.close }}{% endif -%}
   {%- endif -%}
   {%- endmacro %}
@@ -152,7 +163,7 @@
     {# ---------- AI METHODOLOGY NOTE ---------- #}
     {% if report.sections | selectattr('is_ai_generated') | list %}
     <div class="ai-method-note keep">
-      <b>About AI-assisted summaries</b> — In chapters marked <em>AI-assisted summary</em>, the summary was written by a language model from that chapter's facts only. Code then checked every sentence: it must cite facts of the chapter, and every number in it must appear in those facts; sentences that fail are removed and the chapter says so. Each citation opens its fact in the evidence package: the highlighted passage in the paper, or the database record.
+      <b>About AI-assisted summaries</b> — In chapters marked <em>AI-assisted summary</em>, the summary was written by a language model from that chapter's facts only. Code then checked every sentence: it must cite facts of the chapter, and every number in it must appear in those facts; sentences that fail are removed and the chapter says so. {% if interactive %}Each citation opens its fact: the passage in the paper, or the database record.{% else %}Each citation leads to its source in the reference list; the interactive report (.html) built with this PDF opens the fact itself: the passage in the paper, or the database record.{% endif %}
     </div>
     {% endif %}
 
@@ -190,10 +201,7 @@
     {% endif %}
 
     {% if report.figures.source_overview %}{{ chart(report.figures.source_overview) }}{% endif %}
-    <p class="glance__pkg">Every fact behind this report, with its passage or database record:
-      <a class="evidence__passage" href="{{ 'START_HERE.html'|package_link }}">&#9656; START_HERE</a> ·
-      <a class="evidence__passage" href="{{ 'provenance.html'|package_link }}">&#9656; provenance graph</a>
-      <span class="glance__hint">(links work when this PDF is opened from the unzipped evidence package)</span></p>
+    {% if not interactive %}<p class="glance__pkg">Every fact behind this report, with its passage or database record, is in the interactive report (.html) built with it: there, each citation opens its fact beside the text.</p>{% endif %}
 
     {# ---------- SECTIONS (Layer 1 selection) ---------- #}
     {% for sec in report.sections %}
@@ -204,18 +212,18 @@
           <h2>{{ sec.title }}</h2>
           {% if sec.subtitle %}<p class="sec-sub">{{ sec.subtitle }}</p>{% endif %}
           {#- the chapter's page in the evidence package: every fact behind it (#202) -#}
-          {% if sec.topic_count %}<a class="sec-facts" href="{{ sec.topic_href|package_link }}">&#9656; all {{ sec.topic_count.facts }} fact{{ 's' if sec.topic_count.facts != 1 }} from {{ sec.topic_count.sources }} source{{ 's' if sec.topic_count.sources != 1 }}</a>{% endif %}
+          {% if sec.topic_count %}{{ evidence(sec.topic_href, "all %d fact%s from %d source%s" % (sec.topic_count.facts, "s" if sec.topic_count.facts != 1 else "", sec.topic_count.sources, "s" if sec.topic_count.sources != 1 else ""), "sec-facts") }}{% endif %}
         </div>
       </div><div class="sec-rule"></div></div>
 
       {# Layer 4 summary, each sentence citing its facts (#159) #}
-      {% if sec.is_ai_generated %}<p class="ai-note">AI-assisted summary — each citation opens its fact in the evidence package.</p>{% endif %}
+      {% if sec.is_ai_generated %}<p class="ai-note">AI-assisted summary — {{ 'each citation opens its fact' if interactive else 'each citation leads to its source in the reference list' }}.</p>{% endif %}
       {% if sec.summary %}
       <div class="narrative doc"><p>{% for s in sec.summary %}{{ s.text|emphasis }}{{ cite(s.cite) }}{{ s.end }}{% if not loop.last %} {% endif %}{% endfor %}</p></div>
       {% endif %}
       {#- the sources this chapter rests on, each opening its file in the package (#202) -#}
       {% if sec.sources_line and report.include.provenance %}
-      <p class="chapter-sources">From {% for c in sec.sources_line %}<a class="src {{ 'is-paper' if c.paper else 'is-' ~ c.label|lower }}" href="{{ c.href|package_link }}">{{ '¶' if c.paper else '◆' }} {{ c.label }}<b class="src__ref">{{ c.n }}</b></a>{% endfor %}</p>
+      <p class="chapter-sources">From {% for c in sec.sources_line %}<a class="src {{ 'is-paper' if c.paper else 'is-' ~ c.label|lower }}" {% if interactive %} href="{{ c.href }}"{% elif c.ref %} href="#{{ c.ref }}"{% endif %}>{{ '¶' if c.paper else '◆' }} {{ c.label }}<b class="src__ref">{{ c.n }}</b></a>{% endfor %}</p>
       {% endif %}
       {# Figures (#199): the distribution maps, then the dashboard's charts, each with its code-written takeaway #}
       {% if sec.is_distribution %}
@@ -279,7 +287,7 @@
 
       {# Layer 2 structured tables (header repeats across pages); long ones shortened, with their count (#200) #}
       {% for t in sec.tables %}
-      {% if t.drawn %}<p class="omitted">{{ t.caption }}: {{ t.total }} record{{ 's' if t.total != 1 }}, drawn in full in “{{ t.drawn }}” above. <a class="evidence__passage" href="{{ sec.topic_href|package_link }}">&#9656; the records in the evidence package</a></p>
+      {% if t.drawn %}<p class="omitted">{{ t.caption }}: {{ t.total }} record{{ 's' if t.total != 1 }}, drawn in full in “{{ t.drawn }}” above. {{ evidence(sec.topic_href, "the records") }}</p>
       {% else %}
       {% if t.caption %}<h3 class="blk">{{ t.caption }}</h3>{% endif %}
       <table class="tbl">
@@ -288,13 +296,13 @@
           {% for row in t.rows %}<tr>{% for cell in row %}{% set is_src = t.source_col is defined and t.source_col is not none and loop.index0 == t.source_col %}<td>{% if is_src %}<div class="src-cell">{{ src_chips(cell) }}</div>{% else %}{{ cell }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
         </tbody>
       </table>
-      {% if t.total and (t.total > t.rows|length or t.cut) %}<p class="omitted">{% if t.total > t.rows|length %}Showing {{ t.rows|length }} of {{ t.total }} rows{% else %}All {{ t.total }} rows{% endif %}{% if t.cut %}; long texts shortened (…){% endif %}. <a class="evidence__passage" href="{{ sec.topic_href|package_link }}">&#9656; the full list in the evidence package</a></p>{% endif %}
+      {% if t.total and (t.total > t.rows|length or t.cut) %}<p class="omitted">{% if t.total > t.rows|length %}Showing {{ t.rows|length }} of {{ t.total }} rows{% else %}All {{ t.total }} rows{% endif %}{% if t.cut %}; long texts shortened (…){% endif %}. {{ evidence(sec.topic_href, "the full list") }}</p>{% endif %}
       {% endif %}
       {% endfor %}
 
       {# Paper passages the summary does not cite: counted, one click away in the package #}
       {% set u = sec.unsummarised %}
-      {% if u.facts %}<p class="omitted">{{ 'More facts' if sec.summary else 'Facts' }} behind this chapter: {{ u.facts }} from {{ u.papers }} paper{{ 's' if u.papers != 1 }}. <a class="evidence__passage" href="{{ sec.topic_href|package_link }}">&#9656; open them, highlighted, in the evidence package</a></p>{% endif %}
+      {% if u.facts %}<p class="omitted">{{ 'More facts' if sec.summary else 'Facts' }} behind this chapter: {{ u.facts }} from {{ u.papers }} paper{{ 's' if u.papers != 1 }}. {{ evidence(sec.topic_href, "open them" if interactive else "all of them") }}</p>{% endif %}
 
       {# notes: what the summary's code check removed, and other dropped data #}
       {% for n in sec.notes %}<p class="omitted"><svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:3px"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="9" y1="9" x2="15" y2="9"/><line x1="9" y1="15" x2="15" y2="15"/></svg>{{ n }}</p>{% endfor %}
@@ -368,8 +376,7 @@
         <div><h2>Appendix · evidence overview</h2>
           <p class="sec-sub">{{ ev.numbers.facts }} facts: {{ ev.numbers.database_facts }} from databases (&#9670;), {{ ev.numbers.paper_facts }} from papers (&#182;).
             {{ ev.numbers.not_facts }} database records (ids, metadata, empty) and {{ ev.numbers.passages_removed }} removed paper passages are not counted.
-            Every fact, with its passage highlighted, is in the evidence package built with this report: open START_HERE.html.
-            The &#9656; links open a highlighted passage when this PDF is opened from the unzipped package folder.</p></div></div><div class="sec-rule"></div></div>
+            {% if not interactive %}Every fact, with its passage or record, is in the interactive report (.html) built with this PDF.{% endif %}</p></div></div><div class="sec-rule"></div></div>
       <table class="tbl tbl-evidence">
         <thead><tr><th>Section</th><th class="num">&#9670; databases</th><th class="num">&#182; papers</th></tr></thead>
         <tbody>{% for r in ev.by_topic %}<tr><td class="k">{{ r.topic }}</td><td class="num">{{ r.database }}</td><td class="num">{{ r.literature }}</td></tr>{% endfor %}</tbody>
@@ -389,15 +396,16 @@
       <div class="sec"><div class="sec-row"><span class="sec-no">C</span>
         <div><h2>Sources &amp; provenance</h2></div></div><div class="sec-rule"></div></div>
       {% if report.references %}
+      {% if not interactive %}<p class="sec-sub">The interactive report (.html) built with this PDF lists every source under the same number, with each fact it gave and the passage or record it came from.</p>{% endif %}
       <div class="cols-2" style="font-size:9pt;line-height:1.5;color:var(--ink-2)">
         {% for r in report.references %}
         <div id="ref-{{ loop.index }}" style="margin-bottom:7px"><b style="color:var(--ocean)">[{{ loop.index }}]</b> {{ r.citation }}
           {%- if r.variant_links %}
           {%- for v in r.variant_links %}
-          <div class="ref-link"><span class="sci">{{ v.name }}</span> <a class="mono" href="{{ v.url }}">{{ v.url }}</a>{% if v.introduced_url %} · <a class="mono" href="{{ v.introduced_url }}">introduced register</a>{% endif %}{% if v.package_file %} · <a class="evidence__passage" href="{{ v.package_file|package_link }}">&#9656; reply in the package</a>{% endif %}</div>
+          <div class="ref-link"><span class="sci">{{ v.name }}</span> <a class="mono" href="{{ v.url }}">{{ v.url }}</a>{% if v.introduced_url %} · <a class="mono" href="{{ v.introduced_url }}">introduced register</a>{% endif %}{% if v.package_file and interactive %} · {{ evidence(v.package_file, "open beside the report") }}{% endif %}</div>
           {%- endfor %}
           {%- elif r.link %} <a class="mono" href="{{ r.link }}">{{ r.link }}</a>{% endif %}
-          {%- if r.package_page %} <a class="evidence__passage" href="{{ r.package_page|package_link }}">&#9656; highlighted passages</a>{% endif %}</div>
+          {%- if r.package_page and interactive %} {{ evidence(r.package_page, "open beside the report") }}{% endif %}</div>
         {% endfor %}
       </div>
       {% endif %}
@@ -412,5 +420,6 @@
     {% endif %}
 
   </section>
+  {% block shell_end %}{% endblock %}
 </body>
 </html>

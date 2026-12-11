@@ -1,40 +1,42 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The GIAS Authors
 
-"""Evidence package (#57, #104): one zip with the report, every fact, its source
-and the passage. Built with every report.
+"""Evidence package (#57, #104, #208): the report and every fact behind it, as one
+folder that index.html navigates. Built with every report; downloaded as a zip.
 
-Layout: one folder named after the zip, so unzipping never spills files (links
-work after unzipping; open START_HERE.html):
+Layout: one folder named after the zip (extract it whole, then open index.html):
 
-    START_HERE.html       what this is, how to use and read it, section x source
-                          table, sources and facts, each fact linking to its source
-    report.pdf            the report the package was built with
-    provenance.html       sections <-> sources as a diagram, each section opening
-                          into its facts (offline, no library)
-    README.txt            two lines: unzip, open START_HERE.html
-    sources/papers/<title>.html  a paper with every extracted passage highlighted
-    sources/papers/<title>.md    the same as markdown, highlights as Obsidian ^block ids
-    sources/databases/<DB>/<name>.json  the API replies as received, with timestamps
-    sources/uploads/      user-uploaded PDFs only (see licence policy)
-    notes/                Obsidian notes: Report.md, topics/, databases/; with the
-                          papers' .md they form a vault whose graph is the provenance
-    data/                 the machine-readable layer, with its own README.txt
-                          (quick start and every column explained):
-        facts.csv / .jsonl, observations.csv / .jsonl (fact memory, #53),
-        evidence.sqlite (the same as one linked database, #95), sources.json
-        (a source's "file" is its path from the package folder), build_log.json,
-        run_log.jsonl (when the search logged one)
+    index.html          the report for the screen with its navigator (overview,
+                        views, the evidence pane); written by render_report_html
+    assets/             its styles, fonts, script and images
+    report.pdf          the same report as a PDF
+    README.txt          extract the folder, open index.html
+    papers/<folder>/    one folder per paper, its name at most 40 plain characters:
+        index.html      the paper on its own, every extracted passage highlighted
+                        (or its passages, when its full text may not be shown)
+        paper.js        the same highlighted text for index.html's pane, loaded
+                        only when one of its citations is opened
+        paper.pdf       the original PDF, where the licence rule allows it
+        paper.md        the paper for Obsidian, highlights as ^block ids
+    databases/<DB>/     index.html (every record, anchored by its JSON pointer)
+                        and the API replies as received, with their timestamps
+    notes/              Obsidian notes: Report.md, topics/, databases/; with the
+                        papers' .md they form a vault whose graph is the provenance
+    data/               index.js (what index.html shows about every fact and
+                        source) and the machine-readable layer, with its own
+                        README.txt: facts.csv / .jsonl, observations.csv / .jsonl
+                        (fact memory, #53), evidence.sqlite (one linked database,
+                        #95), sources.json, build_log.json, run_log.jsonl
 
 Highlights are placed by code from the character offsets stored in the fact
 memory, never by searching the text again. Overlapping passages are split into
 segments; each <mark> lists every fact that covers it.
 
 Licence policy (proposal in #57, legal questions still open): nothing about
-licences is stored by the source finders yet, so by default the full text of a
-paper is included only for the user's own uploads; for every other paper the
-package holds its citation, DOI, page and the extracted passages. `full_text`
-includes the full markdown of every paper, for the user's own use.
+licences is stored by the source finders yet, so by default a paper's full text
+and PDF go in only for the user's own uploads; for every other paper the package
+holds its citation, DOI, page and the extracted passages. `full_text` adds every
+paper's full text and PDF, for the user's own use.
 """
 
 import csv
@@ -46,6 +48,7 @@ import math
 import re
 import sqlite3
 import tempfile
+import unicodedata
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -55,21 +58,21 @@ from markdown_it import MarkdownIt
 
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.store import load_memory, paper_markdown
-from core.fact_memory.views import facts, key_numbers, provenance, source_labels
+from core.fact_memory.views import facts, provenance, source_labels
 from core.registries.topic_registry import StandardTopicRegistry
 
-_SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+_WORD = re.compile(r"[^A-Za-z0-9]+")
 
-_PAPERS, _DATABASES, _UPLOADS, _DATA = "sources/papers", "sources/databases", "sources/uploads", "data"
-_TOPICS = "topics"
-
-
-def _slug(source_id: str) -> str:
-    return _SAFE.sub("_", source_id).strip("._")[:80] or "source"
+# The folder package (#208, re-scoped 2026-12-10): index.html navigates papers/,
+# databases/ and data/ beside it.
+_PAPERS, _DATABASES, _DATA = "papers", "databases", "data"
+# Windows' 260-character path limit, under a user's own extraction folders: a
+# paper folder's name stays short and plain (#212).
+_FOLDER_MAX = 40
 
 
 def _unique(name: str, used: set) -> str:
-    """`name`, or name_2, name_3… when two papers share a title."""
+    """`name`, or name_2, name_3… when two notes share a title."""
     candidate, n = name, 2
     while candidate in used:
         candidate, n = f"{name}_{n}", n + 1
@@ -77,34 +80,160 @@ def _unique(name: str, used: set) -> str:
     return candidate
 
 
-def paper_pages(memory: dict) -> Dict[str, str]:
-    """Each paper's page in the package, without extension (sources/papers/<title>),
-    named after its title. The report links to these too (#104), so both read the
-    names from here and never disagree."""
+def _ascii_words(text: str) -> List[str]:
+    plain = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode()
+    return [w for w in _WORD.split(plain) if w]
+
+
+def _folder_name(words: List[str], used: set) -> str:
+    """Words joined by '-', cut at a word boundary within _FOLDER_MAX characters,
+    unique in the package (-2, -3 on a clash, still within the limit)."""
+    name = ""
+    for w in words:
+        longer = f"{name}-{w}" if name else w[:_FOLDER_MAX]
+        if len(longer) > _FOLDER_MAX:
+            break
+        name = longer
+    name = name or "source"
+    candidate, n = name, 2
+    while candidate in used:
+        suffix = f"-{n}"
+        candidate, n = name[:_FOLDER_MAX - len(suffix)].rstrip("-") + suffix, n + 1
+    used.add(candidate)
+    return candidate
+
+
+_INITIALS = re.compile(r"(?:[A-Z]\.?){1,3}")
+
+
+def _surname(author: str) -> str:
+    """"Becker, Y. M." -> Becker; "Yves Becker" -> Becker; "Shen N" -> Shen (a
+    name written surname-first, initials after)."""
+    if "," in author:
+        return author.split(",")[0].strip()
+    words = author.split()
+    if len(words) > 1 and _INITIALS.fullmatch(words[-1]):
+        return words[0]
+    return words[-1] if words else ""
+
+
+def paper_folders(memory: dict) -> Dict[str, str]:
+    """Each paper's folder in the package: papers/<Author-Year-short-title>, at
+    most 40 plain characters (#212). The report, the index and the notes read the
+    names from here, so they never disagree."""
     used: set = set()
-    return {src["source_id"]: f"{_PAPERS}/{_unique(_slug(src.get('label') or src['source_id']), used)}"
-            for src in memory["sources"] if src["source_type"] == "literature"}
-
-
-def topic_pages(memory: dict) -> Dict[str, str]:
-    """Each topic's page in the package, without extension (topics/<topic>, #186).
-
-    Only topics with facts: record metadata (ids, timestamps) is never a fact, so
-    its topic would get an empty page."""
-    used: set = set()
-    topics = {e["topic"] for e in memory["evidence"] if e.get("topic") and e["field_kind"] in FACT_KINDS}
-    return {t: f"{_TOPICS}/{_unique(_slug(t), used)}" for t in sorted(topics)}
+    out = {}
+    for src in memory["sources"]:
+        if src["source_type"] != "literature":
+            continue
+        author = _ascii_words(_surname((src.get("authors") or [""])[0]))[:1]
+        year = [str(src["year"])] if src.get("year") else []
+        title = [w.lower() for w in _ascii_words(src.get("label") or src["source_id"])]
+        out[src["source_id"]] = f"{_PAPERS}/{_folder_name([*author, *year, *title], used)}"
+    return out
 
 
 def source_files(memory: dict) -> Dict[str, str]:
-    """Each source's file in the package, from the package folder: a paper's
-    highlighted page, a database's reply as received. The report links to these
-    too (#202), so both read the paths from here and never disagree."""
+    """Each source's file in the package, from the package folder: a paper's page
+    (papers/<folder>/index.html), a database's reply as received
+    (databases/<DB>/<name>.json)."""
     uid = memory["build_log"]["universal_id"]
-    pages = paper_pages(memory)
+    folders = paper_folders(memory)
     return {src["source_id"]: (f"{_DATABASES}/{src['file'].split(f'{uid}/', 1)[1]}"
-                               if src["source_type"] == "database" else f"{pages[src['source_id']]}.html")
+                               if src["source_type"] == "database" else f"{folders[src['source_id']]}/index.html")
             for src in memory["sources"]}
+
+
+def _record_anchor(locator: str) -> str:
+    """A database record's anchor on its database page: the reply file's name and
+    the record's JSON pointer ("GBIF/x.json#/descriptions/1" -> "x/descriptions/1")."""
+    path, _, pointer = locator.partition("#")
+    return Path(path).stem + pointer
+
+
+def export_index(memory: dict) -> dict:
+    """What index.html shows about each fact, source and topic (#209):
+    {facts: {fact_id: {...}}, sources: {source_id: {...}}, topics: {key: label}}.
+    Every fact row is listed, counted or not, so no citation opens nothing. A
+    database fact carries its record (the value at its locator's JSON pointer, as
+    the reply holds it, #210); each fact names its page in the package. Paper
+    texts are not here: each loads from its own folder when opened (#210)."""
+    counted = {e["fact_id"] for e in facts(memory)}
+    names = _source_names(memory)
+    folders = paper_folders(memory)
+    files = source_files(memory)
+    rows = [e for e in memory["evidence"] if e["field_kind"] in FACT_KINDS]
+
+    def page(e: dict) -> str:
+        if e["source_type"] == "literature":
+            return f"{folders[e['source_id']]}/index.html#{e['fact_id']}"
+        return f"{_DATABASES}/{e.get('db') or Path(files[e['source_id']]).parent.name}/index.html#{_record_anchor(e.get('locator') or '')}"
+
+    return {
+        "facts": {e["fact_id"]: {"topic": e["topic"], "field": (e["field"] or "").replace("_", " "),
+                                 "value": _readable(e["value"]), "quote": _passage_text(e) if e["source_type"] == "literature" else "",
+                                 "page": e.get("page"), "source": e["source_id"], "status": e["status"],
+                                 "counted": e["fact_id"] in counted, "locator": e.get("locator") or "",
+                                 "placed": e.get("char_start") is not None,
+                                 "record": e["value"] if e["source_type"] == "database" else None,
+                                 "at": page(e)}
+                  for e in rows},
+        "sources": {s["source_id"]: {"name": names.get(s["source_id"], s["source_id"]), "type": s["source_type"],
+                                     "citation": _citation(s) if s["source_type"] == "literature" else (s.get("label") or ""),
+                                     "url": f"https://doi.org/{s['doi']}" if s.get("doi") else (s.get("url") or ""),
+                                     "retrieved": (s.get("retrieved_at") or "")[:10],
+                                     "upload": bool(s.get("user_upload")),
+                                     "folder": (folders[s["source_id"]] if s["source_type"] == "literature"
+                                                else str(Path(files[s["source_id"]]).parent)) + "/"}
+                    for s in memory["sources"]},
+        "topics": {t: _topic_label(t) for t in sorted({e["topic"] for e in rows if e.get("topic")})},
+    }
+
+
+def full_text_allowed(src: dict, full_text: bool) -> bool:
+    """A paper's full text (and its PDF) may go in the package: the user's own
+    upload, or the user chose full text for their own use (licence policy, #57)."""
+    return full_text or bool(src.get("user_upload"))
+
+
+def _paper_pdf(workspace: Path, src: dict) -> Path:
+    """Where a paper's PDF sits in the workspace (it may not be there)."""
+    return workspace / "research_pdfs" / f"{src['local_id']}.pdf"
+
+
+def own_use_adds(workspace: Path, universal_id: str) -> bool:
+    """True when a package for the user's own use holds more than one for sharing
+    (#213): a paper the user did not upload has its text or its PDF in the
+    workspace. Otherwise the two would be the same, and one download is enough."""
+    workspace = Path(workspace)
+    memory = load_memory(workspace, universal_id)
+    markdown = paper_markdown(workspace, universal_id)
+    return any(src["source_type"] == "literature" and not full_text_allowed(src, False)
+               and (markdown.get(src.get("local_id")) or _paper_pdf(workspace, src).is_file())
+               for src in memory["sources"])
+
+
+def _spans(passages: List[dict]) -> List[dict]:
+    """The highlight spans of a paper's placed passages (stored char positions)."""
+    return [{"start": p["char_start"], "end": p["char_end"], "fact_id": p["fact_id"],
+             "status": highlight_status(p), "topic": p["topic"]}
+            for p in passages if p.get("char_start") is not None]
+
+
+def paper_views(memory: dict, markdown: Dict[str, str], full_text: bool,
+                topic_href: Callable[[str], str] = lambda topic: f"#topic/{topic}") -> Dict[str, str]:
+    """{source_id: the paper's text as HTML, every extracted passage highlighted}
+    for each paper whose full text may be shown (#210): the same highlight_html,
+    colours and states as the app; topic tags link to `topic_href(topic)`."""
+    out = {}
+    for src in memory["sources"]:
+        text = markdown.get(src.get("local_id"))
+        if src["source_type"] != "literature" or not text or not full_text_allowed(src, full_text):
+            continue
+        passages = [e for e in memory["evidence"] if e["source_id"] == src["source_id"]]
+        tints = topic_tints(p["topic"] for p in passages)
+        out[src["source_id"]] = page_dividers(highlight_html(text, _spans(passages), tints, topic_href))
+    return out
 
 
 def _topic_label(key: str) -> str:
@@ -364,43 +493,37 @@ if(getComputedStyle(g).position!=='absolute')return;var r=g.getBoundingClientRec
 if(r.height&&r.top<prev+2)g.style.marginTop=(prev+2-r.top)+'px';if(r.height)prev=g.getBoundingClientRect().bottom;});}"""
 
 
-_PAGE_CSS = """:root{color-scheme:light}body{background:#fff;font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#102A38}
-.paper{position:relative;padding-left:8.5rem;line-height:1.55}.paper h1{font-size:1.3rem}.paper h2{font-size:1.1rem}
-.paper h3,.paper h4,.paper h5,.paper h6{font-size:1rem}
-.hl-tags{position:absolute;left:0;width:7.75rem;display:flex;flex-direction:column;align-items:flex-end;gap:2px;margin-top:.2em}
-.hl-tags .hl-tag{white-space:normal;text-align:right;margin-right:0}.hl-figure{color:#6A828F;font-style:italic}
-.hl-short,.hl-code{display:none}.hl-code{font-weight:700;margin-right:.3em}
-@media (max-width:40rem){.paper{padding-left:3.2rem}.hl-tags{width:2.6rem}.hl-tags .hl-full{display:none}
-.hl-tags .hl-short,.hl-code{display:inline}}
-mark{background:var(--hl,#CFEAF0);color:inherit;padding:0 1px;border-radius:2px}mark.unticked{opacity:.45}
-mark.removed{opacity:.55;text-decoration:line-through;text-decoration-color:#C0392B;text-decoration-thickness:1.5px}
-.hl-tag{display:inline-block;font:600 .68rem system-ui,sans-serif;background:var(--hl,#CFEAF0);color:#102A38;
-border:1px solid rgba(16,42,56,.25);border-radius:3px;padding:0 .3rem;margin-right:3px;vertical-align:1px;white-space:nowrap}
-.hl-page{display:block;margin:1rem 0 .4rem;padding-top:.3rem;border-top:1px solid #DBE6EA;color:#6A828F;
-font:600 .75rem system-ui,sans-serif}table{border-collapse:collapse;width:100%;font-size:.85rem}
-td,th{border:1px solid #DBE6EA;padding:.3rem .4rem;vertical-align:top;text-align:left}
-.muted{color:#6A828F}.report-link a{font-weight:600}.wide{overflow-x:auto}.num{text-align:right}
-.report{display:inline-block;margin:.5rem 0 1rem;padding:.5rem 1rem;border-radius:6px;background:#102A38;color:#fff;
-text-decoration:none}a.hl-tag{text-decoration:none}
-.pkg-nav{position:sticky;top:0;z-index:10;background:#fff;display:flex;flex-wrap:wrap;gap:.3rem 1.1rem;align-items:center;
-padding:.55rem 0;margin:-1rem 0 1rem;border-bottom:1px solid #DBE6EA;font-size:.92rem}.pkg-nav details{position:relative}
-.pkg-nav summary{cursor:pointer;color:#0B5CAD}.pkg-nav ul{position:absolute;left:0;top:1.7rem;z-index:11;background:#fff;
-border:1px solid #DBE6EA;border-radius:6px;box-shadow:0 4px 14px rgba(16,42,56,.12);margin:0;padding:.4rem .8rem;
-list-style:none;min-width:16rem;max-width:min(32rem,90vw);max-height:60vh;overflow:auto}.pkg-nav li{padding:.15rem 0}
-.facts li{margin:.25rem 0}"""
+# A paper page opened at a fact (papers/<folder>/index.html#F-...) puts that
+# passage in focus, as index.html's pane does. Reads the address and data
+# attributes only, never writes HTML.
+_FOCUS_JS = """(function(){function focus(){var id=decodeURIComponent(location.hash.slice(1)),p=document.querySelector('.x-paper');
+if(!p)return;p.classList.remove('focus');p.querySelectorAll('mark.on').forEach(function(m){m.classList.remove('on');});
+if(!id)return;var hit=0;p.querySelectorAll('mark').forEach(function(m){if((m.dataset.facts||'').split(' ').indexOf(id)>=0){m.classList.add('on');hit=1;}});
+if(hit)p.classList.add('focus');}focus();addEventListener('hashchange',focus);})();"""
 
 
-def _page(title: str, body: str, extra_css: str = "") -> str:
-    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{html.escape(title)}</title>'
-            f"<style>{_PAGE_CSS}{extra_css}</style></head><body>{body}</body></html>")
+def _page_shell(title: str, species: str, body: str, up: str = "../../") -> str:
+    """A page of the folder package in the report's design (assets/gias.css), with
+    the top bar back into index.html (#212). Its text is all here, so it still
+    reads if the styles are missing."""
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>'
+            f'<link rel="stylesheet" href="{up}assets/gias.css"></head><body class="x-page">'
+            f'<header class="x-bar"><a class="x-species" href="{up}index.html">{html.escape(species)}</a>'
+            f'<nav class="x-views" aria-label="Views">'
+            + "".join(f'<a href="{up}index.html#{v.lower()}">{v}</a>' for v in ("Overview", "Report", "Sources", "Facts"))
+            + f'</nav></header><main class="x-sheet">{body}</main>'
+            f"<script>{TAG_STACK_JS}giasStackTags();addEventListener('resize',function(){{giasStackTags();}});"
+            f"{_FOCUS_JS}</script></body></html>")
 
 
 def _citation(src: dict) -> str:
     authors = ", ".join(src.get("authors") or [])
     parts = [authors, f"({src['year']})" if src.get("year") else "", src.get("label") or "",
              src.get("journal") or "", f"doi:{src['doi']}" if src.get("doi") else (src.get("url") or "")]
-    # Strip each part's own full stop so initials do not end in "..".
-    return ". ".join(p.rstrip(".") for p in parts if p)
+    # Drop each part's own full stop so initials do not end in ".."; an ellipsis
+    # (a title cut short) stays as it is (#226).
+    return ". ".join(p[:-1] if p.endswith(".") and not p.endswith("...") else p for p in parts if p)
 
 
 def _passage_text(p: dict) -> str:
@@ -424,57 +547,91 @@ def _highlight_legend(tints: Dict[str, str], tag_href: Optional[Callable[[str], 
     if not tints:
         return ""
     topics = "".join(_topic_tag(t, tint, tag_href(t) if tag_href else "") for t, tint in tints.items())
-    return (f"<p class='muted'>{topics} · striped: several topics · <mark class='unticked'>faded</mark> not used · "
+    return (f"<p class='x-legend'>{topics} · striped: several topics · <mark class='unticked'>faded</mark> not used · "
             "<mark class='removed'>struck</mark> removed by the verifier</p>")
 
 
-def _paper_files(src: dict, passages: List[dict], markdown: Optional[str], full_text: bool,
-                 topic_links: Optional[Dict[str, str]] = None):
-    """(html, md) for one paper: full text with highlights when allowed, else passages only.
-    `topic_links`: each topic's page from the package folder; its tags link there (#186)."""
-    topic_links = topic_links or {}
+def _paper_page(src: dict, passages: List[dict], text_html: Optional[str], has_pdf: bool, species: str) -> str:
+    """papers/<folder>/index.html: the paper on its own (#212). Its text with every
+    extracted passage highlighted when its full text may be shown (licence rule),
+    else its passages with their page; each passage anchored by its fact id, which
+    index.html links to. Topic tags and the fact list lead back into index.html."""
+    tints = topic_tints(p["topic"] for p in passages)
 
     def tag_href(topic: str) -> str:
-        return f"../../{topic_links[topic]}" if topic in topic_links else ""
+        return f"../../index.html#topic/{topic}"
 
-    include_full = bool(markdown) and (full_text or src.get("user_upload"))
-    head = (f"<h1>{html.escape(src.get('label') or src['source_id'])}</h1>"
-            f"<p class='muted'>{html.escape(_citation(src))}</p>")
-    if src.get("user_upload"):
-        head += "<p class='muted'>Provided by the user (upload).</p>"
-    md_lines = [f"# {src.get('label') or src['source_id']}", "", _citation(src), ""]
-    tints = topic_tints(p["topic"] for p in passages)
-    head += _highlight_legend(tints, tag_href)
-    if include_full:
-        spans = [{"start": p["char_start"], "end": p["char_end"], "fact_id": p["fact_id"],
-                  "status": highlight_status(p), "topic": p["topic"]}
-                 for p in passages if p.get("char_start") is not None]
-        body = (head + f'<div class="paper">{page_dividers(highlight_html(markdown, spans, tints, tag_href))}</div>'
-                f"<script>{TAG_STACK_JS}giasStackTags();addEventListener('resize',function(){{giasStackTags();}});</script>")
-        md_lines += [markdown, ""]
+    url = f"https://doi.org/{src['doi']}" if src.get("doi") else (src.get("url") or "")
+    actions = (('<a class="x-btn x-btn--quiet" href="paper.pdf">Open the PDF</a> ' if has_pdf else "")
+               + (f'<a class="x-btn x-btn--quiet" href="{html.escape(url)}" target="_blank" rel="noopener">'
+                  "Open at the publisher</a>" if url else ""))
+    head = (f'<p class="x-kind">{"Paper you uploaded" if src.get("user_upload") else "Paper"}</p>'
+            f'<h1 class="x-title">{html.escape(src.get("label") or src["source_id"])}</h1>'
+            f'<p class="x-ref">{html.escape(_citation(src))}</p>'
+            + (f'<p class="x-actions">{actions}</p>' if actions else "") + _highlight_legend(tints, tag_href))
+    if text_html is not None:
+        body, unplaced = f'<div class="x-paper">{text_html}</div>', [p for p in passages if p.get("char_start") is None]
+        if unplaced:
+            body += "<h2>Passages with no place in the text</h2>"
     else:
-        body = head + ("<p class='muted'>Full text not included (licence unknown). "
-                       "Extracted passages, with page:</p>")
-    unplaced = [p for p in passages if not include_full or p.get("char_start") is None]
+        body, unplaced = ("<p class='x-note'>The paper's full text is not in this package (its licence is unknown): "
+                          "here are the passages GIAS extracted, with their page.</p>"), passages
     for p in unplaced:
-        cls = {"kept": "", "unticked": ' class="unticked"', "removed": ' class="removed"'}[highlight_status(p)]
         tint = tints.get(p["topic"], _OTHER_TINT)
-        body += (f'<p id="{html.escape(p["fact_id"])}">{_topic_tag(p["topic"], tint, tag_href(p["topic"]))}'
-                 f'<mark{cls} style="--hl:{tint}">{html.escape(_passage_text(p))}</mark>'
-                 f' <span class="muted">— page {p.get("page")}, {p["topic"]}, {p["status"]}</span></p>')
-    # Back into the package: each fact to its highlight on this page, or its row in START_HERE.
-    rows = "".join(f"<tr><td><a href='#{html.escape(p['fact_id'])}'>{html.escape(p['fact_id'])}</a></td>"
-                   f"<td>{_topic_tag(p['topic'], tints.get(p['topic'], _OTHER_TINT), tag_href(p['topic']))}</td>"
-                   f"<td>{html.escape(p['status'])}</td>"
-                   f"<td><a href='../../START_HERE.html#{html.escape(p['fact_id'])}'>row in START_HERE</a></td></tr>"
-                   for p in passages)
-    if rows:
-        body += f"<h2>Facts from this paper</h2><table>{rows}</table>"
-    md_lines += ["## Highlights", ""]
+        body += (f'<blockquote class="x-quote" id="{html.escape(p["fact_id"])}">'
+                 f'{_topic_tag(p["topic"], tint, tag_href(p["topic"]))} <mark class="{highlight_status(p)}" '
+                 f'style="--hl:{tint}">{html.escape(_passage_text(p))}</mark> '
+                 f'<span class="x-src">page {html.escape(str(p.get("page") or "?"))}</span></blockquote>')
+    items = "".join(f'<li><a href="../../index.html#fact/{html.escape(p["fact_id"])}">'
+                    f'{html.escape((p.get("field") or "").replace("_", " ") or p["fact_id"])}</a> '
+                    f'<span class="x-src">{html.escape(_topic_label(p["topic"]))}, {html.escape(p["status"])}</span></li>'
+                    for p in passages)
+    if items:
+        body += f'<h2>Facts from this paper</h2><ul class="x-facts">{items}</ul>'
+    return _page_shell(src.get("label") or src["source_id"], species, head + body)
+
+
+def _paper_md(src: dict, passages: List[dict], text: Optional[str], feeds: str) -> str:
+    """papers/<folder>/paper.md: the paper for Obsidian (#104): its text when it may
+    be shown, then every passage as a block with its fact id (^F-...)."""
+    lines = [f"# {src.get('label') or src['source_id']}", "", feeds, "", _citation(src), ""]
+    if text:
+        lines += [text, ""]
+    lines += ["## Highlights", ""]
     for p in passages:
-        quote = _passage_text(p).replace("\n", " ")
-        md_lines += [f"> {quote}", f"> — page {p.get('page')}, {p['topic']}, {p['status']} ^{p['fact_id']}", ""]
-    return _page(src.get("label") or src["source_id"], body), "\n".join(md_lines)
+        lines += [f"> {_passage_text(p).replace(chr(10), ' ')}",
+                  f"> — page {p.get('page')}, {p['topic']}, {p['status']} ^{p['fact_id']}", ""]
+    return "\n".join(lines)
+
+
+def _database_page(db: str, sources: List[dict], rows: Dict[str, List[dict]], files: Dict[str, str],
+                   species: str) -> str:
+    """databases/<DB>/index.html: every record the database gave, readable, grouped
+    by the name it was found under and by field (#212). Each record is anchored by
+    its reply file and JSON pointer, so index.html links straight to it."""
+    parts = []
+    for s in sources:
+        file = Path(files[s["source_id"]]).name
+        groups: Dict[str, List[dict]] = defaultdict(list)
+        for e in rows.get(s["source_id"], []):
+            groups[e["field"] or ""].append(e)
+        tables = "".join(
+            f'<h3 class="x-group">{html.escape(field.replace("_", " ") or "other")}</h3><table class="x-records"><tbody>'
+            + "".join(f'<tr id="{html.escape(_record_anchor(e.get("locator") or ""))}">'
+                      f'<th>{html.escape((e.get("locator") or "").partition("#")[2])}</th>'
+                      f'<td>{html.escape(_short(_readable(e["value"]), 600))}</td>'
+                      f'<td><a href="../../index.html#fact/{html.escape(e["fact_id"])}">{html.escape(e["status"])}</a></td></tr>'
+                      for e in group) + "</tbody></table>"
+            for field, group in sorted(groups.items()))
+        found = ", ".join(s.get("found_by_names") or []) or s.get("label") or db
+        link = (f', <a href="{html.escape(s["url"])}" target="_blank" rel="noopener">open on {html.escape(db)}</a>'
+                if s.get("url") else "")
+        parts.append(f'<section><h2 class="x-title">{html.escape(found)}</h2><p class="x-ref">Retrieved '
+                     f'{html.escape((s.get("retrieved_at") or "")[:10])}: <a href="{html.escape(file)}">the reply as '
+                     f'received ({html.escape(file)})</a>{link}</p>'
+                     f'{tables or "<p class=x-note>No facts from this reply.</p>"}</section>')
+    return _page_shell(db, species, f'<p class="x-kind">Database</p><h1 class="x-title">{html.escape(db)}</h1>'
+                       + "".join(parts))
 
 
 _NOTES = "notes"
@@ -493,7 +650,7 @@ def _wikilink(target: str, alias: str) -> str:
 def _obsidian_notes(memory: dict, links: Dict[str, str], report_topics: Optional[List[str]],
                     has_report: bool) -> tuple:
     """Obsidian notes (#104): open the package folder as a vault and its graph view
-    shows what provenance.html shows. Papers and databases link to the topics they
+    shows what index.html's overview graph shows. Papers and databases link to the topics they
     feed, topics link to the report note, and each fact links to its highlighted
     block in the paper's .md (^fact-id). Returns ({path: text} for notes/, and
     {source_id: "Feeds: ..." line} for each paper's .md)."""
@@ -508,7 +665,7 @@ def _obsidian_notes(memory: dict, links: Dict[str, str], report_topics: Optional
     for s in p["sources"]:
         sid = s["source_id"]
         if kind.get(sid) == "literature" and sid in links:
-            target[sid] = links[sid].removesuffix(".html")
+            target[sid] = links[sid].rsplit("/", 1)[0] + "/paper"
         else:
             target[sid] = f"{_NOTES}/databases/{_unique(_note_name(labels.get(sid, sid)), used)}"
     by_pair = defaultdict(list)
@@ -558,51 +715,6 @@ def _obsidian_notes(memory: dict, links: Dict[str, str], report_topics: Optional
             notes[f"{target[sid]}.md"] = "\n".join(
                 [f"# {labels.get(sid, sid)}", "", f"Database reply as received: {reply}", "", line, ""])
     return notes, feeds
-
-
-def _provenance_table(memory: dict) -> str:
-    """Which sources each report section rests on (#59), as plain HTML: one row per
-    source and one column per section, so any number of papers grows the table
-    down, not across. The Shiny page draws the same view (insights.provenance_ui);
-    core cannot import Shiny code."""
-    p = provenance(memory)
-    if not p["rows"]:
-        return "<p class='muted'>No facts in any section yet.</p>"
-    names, kind = _source_names(memory), {s["source_id"]: s["source_type"] for s in memory["sources"]}
-    mark = {"database": "◆ ", "literature": "¶ "}
-    head = "".join(f"<th>{html.escape(_topic_label(r['topic']))}</th>" for r in p["rows"])
-    body = "".join(
-        f"<tr><th title='{html.escape(s['label'])}'>{html.escape(mark.get(kind.get(s['source_id']), '') + names[s['source_id']])}</th>"
-        + "".join(f"<td class='num'>{r['counts'].get(s['source_id'], '')}</td>" for r in p["rows"])
-        + f"<td class='num'><strong>{s['facts']}</strong></td></tr>"
-        for s in p["sources"] if s["facts"])
-    totals = "".join(f"<td class='num'><strong>{r['total']}</strong></td>" for r in p["rows"])
-    note = (f"<p class='muted'>Sections resting on one source: "
-            f"{html.escape(', '.join(_topic_label(t) for t in p['single_source_sections']))}.</p>"
-            if p["single_source_sections"] else "")
-    return (f"<div class='wide'><table><tr><th>Source</th>{head}<th>Total</th></tr>{body}"
-            f"<tr><th>Total</th>{totals}<td></td></tr></table></div>{note}")
-
-
-_GRAPH_CSS = """svg{width:100%;height:auto;font:13px system-ui,sans-serif}
-.node{cursor:pointer;outline:none}.node rect{fill:#F4F8F9;stroke:#93A7B1}.node.sec rect{fill:#E6F1F4;stroke:#102A38}
-.node text{fill:#102A38;dominant-baseline:middle}.edge{fill:none;stroke:#6A828F;stroke-opacity:.45}
-.node.rep rect{fill:#D99A1E;stroke:#102A38}.node.rep text{font-weight:700}.edge.to-report{stroke:#D99A1E;stroke-opacity:.7}
-svg.focus .edge{stroke-opacity:.07}svg.focus .edge.on{stroke-opacity:.9;stroke:#102A38}
-svg.focus .node{opacity:.3}svg.focus .node.on{opacity:1}
-details{margin:.35rem 0}summary{cursor:pointer}details details{margin-left:1.2rem}"""
-
-# Point at a box: only its lines stay; click a section: its facts open below.
-# Reads ids from data attributes only, never writes HTML.
-_GRAPH_JS = """const svg=document.querySelector('svg.prov');
-function clear(){svg.classList.remove('focus');svg.querySelectorAll('.on').forEach(x=>x.classList.remove('on'));}
-svg.querySelectorAll('[data-node]').forEach(n=>{const id=n.dataset.node;
- function show(){clear();svg.classList.add('focus');n.classList.add('on');
-  svg.querySelectorAll('.edge').forEach(e=>{if(e.dataset.a===id||e.dataset.b===id){e.classList.add('on');
-   svg.querySelector('[data-node="'+(e.dataset.a===id?e.dataset.b:e.dataset.a)+'"]').classList.add('on');}});}
- n.addEventListener('mouseenter',show);n.addEventListener('focus',show);
- n.addEventListener('mouseleave',clear);n.addEventListener('blur',clear);
- n.addEventListener('click',()=>{const d=document.getElementById(id);if(d){d.open=true;d.scrollIntoView({behavior:'smooth'});}});});"""
 
 
 _NET_CSS = """svg.net{width:100%;height:auto;max-height:80vh;border:1px solid #DBE6EA;border-radius:8px;
@@ -655,10 +767,7 @@ def _source_name(src: Optional[dict], label: str) -> str:
     if not src or src.get("source_type") != "literature" or not src.get("authors"):
         return label
 
-    def surname(author: str) -> str:
-        return author.split(",")[0].strip() if "," in author else author.split()[-1]
-
-    names = [surname(a) for a in src["authors"] if a and a.strip()]
+    names = [_surname(a) for a in src["authors"] if a and a.strip()]
     if not names:
         return label
     who = names[0] if len(names) == 1 else f"{names[0]} & {names[1]}" if len(names) == 2 else f"{names[0]} et al."
@@ -818,10 +927,10 @@ def provenance_graph_html(memory: dict, links: Optional[Dict[str, str]] = None,
                           topic_links: Optional[Dict[str, str]] = None, click_input: str = "") -> str:
     """The sources -> topics -> report graph as one self-contained HTML fragment
     (legend, SVG, its scoped styles and script), from any species' fact memory.
-    The package's provenance.html and the app's Knowledge base both show this
-    (#104). `links` maps sources to their files in the package; the app passes
+    The package's index.html (its overview, #211) and the app's Knowledge base both
+    show this (#104). `links` maps sources to their views in the package; the app passes
     none and opens a dot's facts through `click_input` instead.
-    `topic_links`: each topic's page (#186); without it a topic dot opens its
+    `topic_links`: each topic's view (#186); without it a topic dot opens its
     section further down the page.
     `report_topics`: the sections the report includes; None counts every one.
     `click_input`: the app's Shiny input that a click on a topic or source sends
@@ -843,26 +952,6 @@ def _count(n: int, word: str) -> str:
 
 def _short(text: str, n: int) -> str:
     return text if len(text) <= n else text[:n - 1].rstrip() + "…"
-
-
-def _fact_target(e: dict, links: Dict[str, str]) -> str:
-    """Where a fact id links: its highlighted passage, or the database reply it came from."""
-    link = links.get(e["source_id"], "")
-    return f"{link}#{e['fact_id']}" if e["source_type"] == "literature" else link
-
-
-def _nav(up: str, has_report: bool, topics: List[tuple], papers: List[tuple]) -> str:
-    """The link bar at the top of every page (#186): the start page, the report,
-    the graph, and menus of every topic and every paper, so any page is one click
-    from any other. `up` leads from the page to the package folder; `topics` and
-    `papers` are (name, path from the package folder). Plain HTML, no script."""
-    def menu(title: str, items: List[tuple]) -> str:
-        return (f"<details><summary>{title} ({len(items)})</summary><ul>"
-                + "".join(f'<li><a href="{up}{html.escape(path)}">{html.escape(name)}</a></li>' for name, path in items)
-                + "</ul></details>") if items else ""
-    return (f'<nav class="pkg-nav"><a href="{up}START_HERE.html">Start</a>'
-            + (f'<a href="{up}report.pdf">Report</a>' if has_report else "")
-            + f'<a href="{up}provenance.html">Graph</a>{menu("Topics", topics)}{menu("Papers", papers)}</nav>')
 
 
 def _readable(value) -> str:
@@ -890,11 +979,6 @@ def _counted_split(memory: dict, keep: Callable[[dict], bool]):
     return [e for e in rows if e["fact_id"] in counted_ids], [e for e in rows if e["fact_id"] not in counted_ids]
 
 
-def _cite(text: str, href: Optional[str]) -> str:
-    """A link in the package; plain text in the app, which has no files to open."""
-    return html.escape(text) if href is None else f'<a href="{html.escape(href)}">{html.escape(text)}</a>'
-
-
 def _fact_li(text: str, cite: str, why: str) -> str:
     """One fact: its value, where it came from (`cite`, HTML) and, if not counted, why."""
     return (f"<li>{html.escape(_short(text, 300))}" + (f" — {cite}" if cite else "")
@@ -911,17 +995,11 @@ def _fact_lists(rows: List[dict], key: Callable[[dict], str], heading: Callable[
                    for k, group in sorted(groups.items()))
 
 
-def topic_facts_html(topic: str, memory: dict, names: Dict[str, str], in_report: bool,
-                     links: Optional[Dict[str, str]] = None, report_page: Optional[int] = None) -> str:
+def topic_facts_html(topic: str, memory: dict, names: Dict[str, str], in_report: bool) -> str:
     """One topic's facts (#186, #197): the sources that feed it, its facts grouped
     by field, then the facts the knowledge base does not count, each with the
-    reason, so a highlight's tag never leads to a page without its passage.
-    The body of the package's topics/<topic>.html and of the app's graph panel.
-    `links`: the package's files (source -> path from the package folder), so each
-    fact links to its passage or database reply from topics/; None in the app.
-    `report_page`: in the package, the page its chapter starts on in report.pdf,
-    linked (#202)."""
-    package = links is not None
+    reason. The body of the app's graph panel (the package's index.html shows a
+    topic itself, #211)."""
     counted, left_out = _counted_split(memory, lambda e: e["topic"] == topic)
     per_source = Counter(e["source_id"] for e in counted)
     kind = {s["source_id"]: s["source_type"] for s in memory["sources"]}
@@ -929,36 +1007,30 @@ def topic_facts_html(topic: str, memory: dict, names: Dict[str, str], in_report:
 
     def item(e: dict, why: str = "") -> str:
         page = f", p. {e['page']}" if e.get("page") and e["source_type"] == "literature" else ""
-        href = f"../{_fact_target(e, links)}" if package else None
-        return _fact_li(_readable(e["value"]), _cite(names.get(e["source_id"], e["source_id"]) + page, href), why)
+        return _fact_li(_readable(e["value"]), html.escape(names.get(e["source_id"], e["source_id"]) + page), why)
 
     def by_field(rows: List[dict], why=lambda e: "") -> str:
         return _fact_lists(rows, lambda e: e["field"] or "", lambda f: f.replace("_", " ") or "other",
                            lambda e: item(e, why(e)))
 
     def source(sid: str, n: int) -> str:
-        href = "../" + links.get(sid, "") if package else None
-        return (f'<li>{mark.get(kind.get(sid), "")}{_cite(names.get(sid, sid), href)} '
+        return (f'<li>{mark.get(kind.get(sid), "")}{html.escape(names.get(sid, sid))} '
                 f'<span class="muted">· {_count(n, "fact")}</span></li>')
 
     sources = "".join(source(sid, n) for sid, n in per_source.most_common())
-    where = "In the package, but not" if package else "Not"
     return (f"<p class='muted'>{_count(len(counted), 'fact')} from {_count(len(per_source), 'source')} in the "
             f"knowledge base · {'a section of the report' if in_report else 'not in this report'}."
-            + (" Each fact links to the passage highlighted in its paper, or to the database reply." if package else "")
             + "</p>"
-            + (f'<p class="report-link"><a href="../report.pdf#page={report_page}">&#9656; Read this chapter in the '
-               f'report (page {report_page})</a></p>' if package and in_report and report_page else "")
             + (f"<h2>Sources</h2><ul>{sources}</ul><h2>Facts</h2>{by_field(counted)}" if counted
                else "<p class='muted'>No facts in the knowledge base for this topic.</p>")
-            + (f"<h2>Not counted ({len(left_out)})</h2><p class='muted'>{where} in the knowledge base or the "
+            + (f"<h2>Not counted ({len(left_out)})</h2><p class='muted'>Not in the knowledge base or the "
                f"report; each says why.</p>{by_field(left_out, _not_counted_reason)}" if left_out else ""))
 
 
 def _source_facts_html(source_id: str, memory: dict) -> str:
     """One source's facts grouped by topic (#197), then the ones the knowledge base
-    does not count, each with the reason. The app's graph panel; in the package a
-    source's dot opens its own page instead."""
+    does not count, each with the reason. The app's graph panel (the package's
+    index.html shows a source itself, #212)."""
     counted, left_out = _counted_split(memory, lambda e: e["source_id"] == source_id)
     src = next(s for s in memory["sources"] if s["source_id"] == source_id)
 
@@ -992,240 +1064,33 @@ def node_facts(memory: dict, kind, key, report_topics: Optional[List[str]] = Non
     return None
 
 
-def _topic_page(topic: str, memory: dict, links: Dict[str, str], names: Dict[str, str], in_report: bool,
-                report_page: Optional[int] = None) -> str:
-    """topics/<topic>.html (#186): one topic's facts, each linking to its passage,
-    and to its chapter in report.pdf when it starts on `report_page` (#202)."""
-    label = _topic_label(topic)
-    return _page(label, f"<h1>{html.escape(label)}</h1>"
-                 + topic_facts_html(topic, memory, names, in_report, links, report_page))
-
-
-def _provenance_page(memory: dict, links: Dict[str, str], has_report: bool,
-                     report_topics: Optional[List[str]] = None, topic_links: Optional[Dict[str, str]] = None) -> str:
-    """provenance.html (#59, #104): sources -> topics -> the report, offline.
-
-    Drawn by code (no chart library, nothing fetched): an Obsidian-style graph
-    with the report in the middle, then the same links as a flow (sources, then
-    sections, then the report, thicker with more facts). Below them every section
-    opens into its sources and their facts, collapsed by default, so the page also
-    works without JavaScript. `report_topics`: the sections the report includes;
-    None counts every section as in it."""
-    species = memory["build_log"].get("species_name") or memory["build_log"]["universal_id"]
-    p = provenance(memory)
-    rows, sources = p["rows"], [s for s in p["sources"] if s["facts"]]
-    topic_links = topic_links or {}
-    head = f"<h1>Provenance · <em>{html.escape(species)}</em></h1>"
-    if not rows:
-        return _page(f"Provenance · {species}", head + "<p class='muted'>No facts in any section yet.</p>")
-    meta = {s["source_id"]: s for s in memory["sources"]}
-    names = _source_names(memory)
-    kind = {sid: s["source_type"] for sid, s in meta.items()}
-    in_report = set(report_topics) if report_topics is not None else {r["topic"] for r in rows}
-    mark = {"database": "◆ ", "literature": "¶ "}
-    # Sources on the left flow into the sections they support, and those into the report.
-    src_w, sec_x, sec_w, rep_x, width, box_h = 330, 470, 260, 860, 1000, 26
-    height = max(len(rows), len(sources)) * 34 + 10
-
-    def y(i: int, n: int) -> float:
-        return round(5 + (i + 0.5) * (height - 10) / n, 1)
-
-    edges, nodes = [], []
-    mid, rep_mid, rep_y = (src_w + sec_x) / 2, (sec_x + sec_w + rep_x) / 2, height / 2
-    for i, r in enumerate(rows):
-        label = _topic_label(r["topic"])
-        for j, s in enumerate(sources):
-            n = r["counts"].get(s["source_id"])
-            if n:
-                ys, yt = y(j, len(sources)), y(i, len(rows))
-                edges.append(
-                    f'<path class="edge" data-a="t{i}" data-b="s{j}" stroke-width="{1 + 1.6 * math.log2(1 + n):.1f}" '
-                    f'marker-end="url(#arrow)" d="M{src_w},{ys} C{mid},{ys} {mid},{yt} {sec_x - 6},{yt}"><title>'
-                    f'{html.escape(s["label"])} → {html.escape(label)}: {_count(n, "fact")}</title></path>')
-        if r["topic"] in in_report:
-            yt = y(i, len(rows))
-            edges.append(
-                f'<path class="edge to-report" data-a="t{i}" data-b="r" stroke-width="2.5" marker-end="url(#arrow)" '
-                f'd="M{sec_x + sec_w},{yt} C{rep_mid},{yt} {rep_mid},{rep_y} {rep_x - 6},{rep_y}"><title>'
-                f'{html.escape(label)} → the report</title></path>')
-        out = "" if r["topic"] in in_report else " (not in this report)"
-        nodes.append(
-            f'<g class="node sec" data-node="t{i}" tabindex="0"><title>{html.escape(label)}: {_count(r["total"], "fact")} '
-            f'from {_count(r["n_sources"], "source")}{out}</title><rect x="{sec_x}" y="{y(i, len(rows)) - box_h / 2}" '
-            f'width="{sec_w}" height="{box_h}" rx="6"/><text x="{sec_x + 10}" y="{y(i, len(rows))}">'
-            f'{html.escape(_short(label, 30))} · {r["total"]}</text></g>')
-    for j, s in enumerate(sources):
-        text = mark.get(kind.get(s["source_id"]), "") + names[s["source_id"]]
-        nodes.append(
-            f'<g class="node" data-node="s{j}" tabindex="0"><title>{html.escape(s["label"])}: '
-            f'{_count(s["facts"], "fact")}</title><rect x="0" y="{y(j, len(sources)) - box_h / 2}" width="{src_w}" '
-            f'height="{box_h}" rx="6"/><text x="10" y="{y(j, len(sources))}">{html.escape(_short(text, 40))} · '
-            f'{s["facts"]}</text></g>')
-    nodes.append(
-        f'<g class="node rep" data-node="r" tabindex="0"><title>The report</title><rect x="{rep_x}" '
-        f'y="{rep_y - 20}" width="{width - rep_x}" height="40" rx="8"/><text x="{rep_x + 14}" y="{rep_y}">'
-        f'Report</text></g>')
-    arrow = ('<defs><marker id="arrow" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="8" markerHeight="8" '
-             'markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#6A828F"/></marker></defs>')
-    svg = (f'<svg class="prov" viewBox="0 0 {width} {height}" role="img" aria-label="Sources feed the report sections, '
-           f'which feed the report">{arrow}{"".join(edges)}{"".join(nodes)}</svg>')
-
-    by_pair = defaultdict(list)
-    for e in facts(memory):
-        by_pair[(e["topic"], e["source_id"])].append(e)
-    sections = []
-    for i, r in enumerate(rows):
-        inner = "".join(
-            f"<details><summary>{html.escape(mark.get(kind.get(s['source_id']), '') + s['label'])} · "
-            f"{_count(len(by_pair[(r['topic'], s['source_id'])]), 'fact')}</summary><ul>"
-            + "".join(f'<li><a href="{html.escape(_fact_target(e, links))}">{html.escape(e["fact_id"])}</a> '
-                      f'{html.escape(e["field"] or "")}: {html.escape(_short(_value_text(e["value"]), 200))}</li>'
-                      for e in by_pair[(r["topic"], s["source_id"])])
-            + "</ul></details>"
-            for s in sources if by_pair[(r["topic"], s["source_id"])])
-        page = (f' · <a href="{html.escape(topic_links[r["topic"]])}">topic page</a>'
-                if r["topic"] in topic_links else "")
-        sections.append(f'<details id="t{i}"><summary><strong>{html.escape(_topic_label(r["topic"]))}</strong> · '
-                        f'{_count(r["total"], "fact")} from {_count(r["n_sources"], "source")}{page}</summary>{inner}</details>')
-    left_out = [s for s in p["sources"] if s["not_reaching"]]
-    note = ("<p class='muted'>Listed in the package but not counted (removed by the verifier or dropped): "
-            + html.escape("; ".join(f"{s['label']} {s['not_reaching']}" for s in left_out)) + ".</p>"
-            if left_out else "")
-    body = (head + "<h2>Graph</h2><p>The report sits in the middle. Each topic it covers points into it, and every "
-            "paper and database points into the topics it feeds; each sits beside the topic it feeds most. "
-            "Ctrl+scroll (or pinch) to zoom, drag to move around. Point at a paper to follow its arrows through the topics to the report; click a paper to "
-            "read its highlighted passages, a topic to open its page, or the report to open it.</p>"
-            f"{provenance_graph_html(memory, links, report_topics, has_report, topic_links)}"
-            "<h2>Flow into the report</h2><p>The same links in rows: sources (left) feed the topics they support "
-            "(middle), which make up the report (right). A thicker line means more facts. ◆ marks a database, ¶ a "
-            "paper. Point at a box to see only its lines; click a topic to open its facts below.</p>"
-            f"{svg}<h2>Facts behind each section</h2><p class='muted'>Every fact id opens the highlighted passage "
-            f"or the database reply.</p>{''.join(sections)}{note}"
-            f"<script>{_GRAPH_JS}</script>")
-    return _page(f"Provenance · {species}", body, extra_css=_GRAPH_CSS)
-
-
-_HOW_TO_USE = """<h2>How to use this package</h2>
-<ol>
-<li><strong>Read the report:</strong> {report_step}</li>
-<li><strong>Check a statement:</strong> open its topic from <em>Topics</em> in the bar at the top of every page:
-every fact behind it is listed with its source, and each opens the passage highlighted in the paper, or the
-database reply exactly as GIAS received it. <a href="provenance.html">provenance.html</a> shows the same links
-as a graph.</li>
-<li><strong>Work with the data:</strong> open <code>data/facts.csv</code> in a spreadsheet and filter
-<code>in_knowledge_base</code> = True: those are the facts the knowledge base and the report count.
-<code>data/README.txt</code> explains every column.</li>
-<li><strong>Share it:</strong> keep the folder together. Links between files are relative, so they work
-anywhere once unzipped, without a network. In report.pdf, the &#9656; links open the highlighted passage when the
-PDF is opened from this folder.</li>
-<li><strong>Explore it in Obsidian</strong> (optional): open this folder as a vault and start at
-<code>notes/Report.md</code>. Its graph view shows the papers and databases feeding the topics, and the topics
-feeding the report; every fact links to its highlighted passage.</li>
-</ol>"""
-
-_HOW_TO_READ = """<h2>How to read this package</h2>
-<ul>
-<li><strong>A fact</strong> is one database record or one passage from a paper, with a stable id (F-…).</li>
-<li><strong>Status.</strong> <em>kept</em>: passed GIAS's checks. A kept paper passage counts only if the user
-merged that paper and left the passage ticked. <em>removed</em>: a paper passage the verifier rejected.
-<em>dropped</em>: a database record that is empty, a duplicate or a code default. Removed and dropped facts are
-listed so nothing is hidden; <code>in_knowledge_base</code> in data/facts.csv says which facts count.</li>
-<li><strong>Highlights.</strong> Each passage is coloured by its topic, striped when several topics share it;
-its topic's tag sits in the left margin and opens the topic's page (the colours are per paper, see its legend). Faded: not used (unticked, or its paper was never merged). Faded and struck
-through in red: removed by the verifier. Code places them from stored character positions; it never searches the
-text again.</li>
-<li><strong>Licences.</strong> GIAS does not yet know the licence of a paper, so {licence}</li>
-</ul>
-<table>{folders}</table>"""
-
-# (path in the package, what it holds): the folder guide lists those present.
-_FOLDER_GUIDE = [
-    ("report.pdf", '<a href="report.pdf">report.pdf</a>', "the report this package was built with"),
-    ("provenance.html", '<a href="provenance.html">provenance.html</a>',
-     "which sources each report section rests on, as a diagram, down to every fact"),
-    (_TOPICS, f"{_TOPICS}/", "one page per topic: the sources that feed it and its facts, each linked to its passage"),
-    (_PAPERS, f"{_PAPERS}/", "each paper, its extracted passages highlighted (.html), and as markdown (.md)"),
-    (_DATABASES, f"{_DATABASES}/", "the database replies as received, with their timestamps"),
-    (_UPLOADS, f"{_UPLOADS}/", "the PDFs the user uploaded"),
-    (_DATA, f"{_DATA}/", "the same facts for software: CSV, JSON lines and one SQLite database (see data/README.txt)"),
-    (_NOTES, f"{_NOTES}/", "linked notes for Obsidian: the report, each topic and each database (start at notes/Report.md)"),
-]
-
-
-def _start_here(memory: dict, links: Dict[str, str], files: set, full_text: bool,
-                topic_links: Optional[Dict[str, str]] = None) -> str:
-    """`files`: every path already in the package, from the package folder;
-    `topic_links`: each topic's page (#186)."""
-    topic_links = topic_links or {}
-
-    def topic_cell(topic: str) -> str:
-        name = html.escape(topic)
-        return f'<a href="{html.escape(topic_links[topic])}">{name}</a>' if topic in topic_links else name
-
-    has_report = "report.pdf" in files
-    folders = "".join(f"<tr><td>{label}</td><td>{what}</td></tr>" for path, label, what in _FOLDER_GUIDE
-                      if any(f == path or f.startswith(path + "/") for f in files))
-    numbers = key_numbers(memory)
-    species = memory["build_log"].get("species_name") or memory["build_log"]["universal_id"]
-    labels = source_labels(memory)
-    rows = []
-    for e in memory["evidence"]:
-        if e["field_kind"] not in FACT_KINDS:
-            continue
-        target = _fact_target(e, links)
-        rows.append(
-            f'<tr id="{html.escape(e["fact_id"])}"><td><a href="{html.escape(target)}">{html.escape(e["fact_id"])}</a></td>'
-            f"<td>{'◆ database' if e['source_type'] == 'database' else '¶ paper'}</td>"
-            f"<td>{html.escape(labels.get(e['source_id'], e['source_id']))}</td>"
-            f"<td>{topic_cell(e['topic'])}{' + ' + html.escape(', '.join(e['tags'])) if e['tags'] else ''}</td>"
-            f"<td>{html.escape(e['status'])}</td><td>{html.escape(_value_text(e['value'])[:300])}</td></tr>")
-    sources = "".join(
-        f"<li><a href='{html.escape(links.get(s['source_id'], ''))}'>{html.escape(labels[s['source_id']])}</a>"
-        f" <span class='muted'>{html.escape(s['source_id'])} · {_count(s.get('n_facts', 0), 'fact')}</span></li>"
-        for s in memory["sources"])
-    report = (('<a class="report" href="report.pdf">Open the report (PDF)</a> ' if has_report else "")
-              + '<a class="report" href="provenance.html">Open the provenance diagram</a>')
-    report_step = ('<a href="report.pdf">report.pdf</a>; every statement in it comes from the facts listed here.'
-                   if has_report else "no report in this package; the facts below are what one would rest on.")
-    licence = ("this package holds the full text of every paper, by the user's choice, for their own use."
-               if full_text else "the full text is included only for papers the user uploaded; for the others "
-               "the package holds the citation, DOI, page and the extracted passages.")
-    body = (f"<h1>Evidence package · <em>{html.escape(species)}</em></h1>"
-            f"<p class='muted'>Built by GIAS on {html.escape(memory['build_log'].get('built_at', '')[:10])}. "
-            f"Every fact behind the report, with the source it came from.</p>{report}"
-            f"<p>{numbers['facts']} facts: {numbers['database_facts']} from {numbers['databases']} databases and "
-            f"{numbers['paper_facts']} from {numbers['papers']} papers. Also listed, marked: "
-            f"{numbers['passages_removed']} paper passages removed by the verifier and {numbers['not_facts']} "
-            f"database records that are metadata or empty.</p>"
-            + _HOW_TO_USE.format(report_step=report_step)
-            + _HOW_TO_READ.format(licence=licence, folders=folders)
-            + (f"<h2>Topics</h2><ul>" + "".join(
-                f'<li><a href="{html.escape(path)}">{html.escape(_topic_label(t))}</a></li>'
-                for t, path in sorted(topic_links.items(), key=lambda kv: _topic_label(kv[0]))) + "</ul>"
-               if topic_links else "")
-            + f"<h2>Which sources each report section rests on</h2>{_provenance_table(memory)}"
-            f"<h2>Sources</h2><ul>{sources}</ul><h2>Facts</h2>"
-            f"<div class='wide'><table><tr><th>Fact</th><th>Type</th><th>Source</th><th>Topic</th><th>Status</th>"
-            f"<th>Value</th></tr>{''.join(rows)}</table></div>")
-    return _page(f"Evidence package · {species}", body)
-
-
 _README = """GIAS evidence package: {species}
 
-Unzip first (links only work between unzipped files), then open START_HERE.html.
+Extract the whole folder first, then open index.html in it. It holds the report
+and links every statement to the passage or database record it came from.
+papers/, databases/ and data/ beside it can also be opened on their own.
+{use}
 """
+
+# Which download this is (#213): said in the README and on index.html's overview.
+_FOR_SHARING = """
+Made for sharing: a paper GIAS found online comes as its citation and the
+passages GIAS read (its licence is unknown); papers you uploaded come in full."""
+_FOR_OWN_USE = """
+Made for your own use: every paper comes in full, with its PDF where GIAS has
+it. Check each paper's licence before you pass this package on."""
 
 _DATA_README = """GIAS evidence package: the data layer
 =====================================
 
-The facts behind START_HERE.html, for spreadsheets and software.
+The facts behind index.html, for spreadsheets and software.
 Start with facts.csv: one row per fact.
 
 QUICK START
   Open facts.csv in a spreadsheet. Filter in_knowledge_base = True: those are
   the facts the knowledge base and the report count. Sort by topic to read
   them section by section. Each row's source column says where it came from;
-  START_HERE.html links every fact_id to its passage or database reply.
+  index.html links every fact_id to its passage or database record.
 
 FILES
   facts.csv           one row per database record or paper passage (open this first)
@@ -1241,7 +1106,7 @@ FILES
 
 FACTS.CSV COLUMNS
   (In the CSV a list of names reads "a; b"; records are JSON. The .jsonl files keep real JSON.)
-  fact_id           stable id (F-...); START_HERE.html and the paper pages use it as an anchor
+  fact_id           stable id (F-...); index.html and the paper pages use it as an anchor
   topic              the report section the fact counts under
   field              what the value describes, e.g. present_in_countries, impact_on_sectors
   value              the value as the source gave it (lists and records as JSON)
@@ -1366,20 +1231,36 @@ def _sqlite_bytes(memory: dict, fact_rows: List[dict], sources: List[dict], raw_
         con.close()
 
 
+def _js(value) -> str:
+    """A value as JavaScript source for a data file (loaded by <script src>)."""
+    return json.dumps(value, ensure_ascii=False)
+
+
 def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf: Optional[Path] = None,
                   full_text: bool = False, report_topics: Optional[List[str]] = None,
-                  report_pages: Optional[Dict[str, int]] = None) -> Path:
-    """Write the evidence package zip to out_path and return it. Everything sits
-    in one folder named after the zip (out_path.stem). `report_topics`: the
-    sections the report includes, so the graph points only those at the report.
-    `report_pages`: {topic: page its chapter starts on}, so each topic page links
-    to its chapter in report.pdf (#202)."""
+                  report_files: Optional[Dict[str, bytes]] = None) -> Path:
+    """Write the folder package (#208, #212) as a zip to out_path and return it.
+    Everything sits in one folder named after the zip (out_path.stem); the layout
+    is in this module's docstring. `report_files`: index.html and its assets/
+    (render_report_html), None to leave the report out. `report_topics`: the
+    sections the report includes. `full_text`: every paper's text and PDF go in
+    (the user's own use); otherwise only uploads' (licence policy, #57)."""
     workspace = Path(workspace)
     memory = load_memory(workspace, universal_id)
     markdown = paper_markdown(workspace, universal_id)
-    links = source_files(memory)  # source_id -> its file, relative to the package folder
+    files = source_files(memory)  # source_id -> its file, from the package folder
+    folders = paper_folders(memory)
+    species = memory["build_log"].get("species_name") or universal_id
+    texts = paper_views(memory, markdown, full_text)  # for each paper's paper.js (index.html's pane)
+    pages = paper_views(memory, markdown, full_text, lambda topic: f"../../index.html#topic/{topic}")
+    rows: Dict[str, List[dict]] = defaultdict(list)
+    for e in memory["evidence"]:
+        if e["field_kind"] in FACT_KINDS:
+            rows[e["source_id"]].append(e)
     raw_bodies: Dict[str, tuple] = {}
-    pages = paper_pages(memory)
+    # What each source's folder holds, as written: index.html's Sources view links
+    # each file (#212), so it lists only files that are in the package.
+    listing: Dict[str, List[List[str]]] = defaultdict(list)
     root = out_path.stem
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique temp file: two tabs building the same package never write one file.
@@ -1389,51 +1270,52 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
         def put(path: str, data) -> None:
             z.writestr(f"{root}/{path}", data)
 
+        for path, data in (report_files or {}).items():
+            put(path, data)
         has_report = bool(report_pdf) and Path(report_pdf).is_file()
-        topic_links = {t: f"{path}.html" for t, path in topic_pages(memory).items()}
-        names = _source_names(memory)
-        menus = (sorted(((_topic_label(t), path) for t, path in topic_links.items())),
-                 sorted((names.get(sid, sid), f"{path}.html") for sid, path in pages.items()))
-
-        def put_page(path: str, page_html: str) -> None:
-            """An HTML page, with the link bar at its top (#186)."""
-            bar = _nav("../" * path.count("/"), has_report, *menus)
-            put(path, page_html.replace("<body>", "<body>" + bar, 1))
-
-        raw_dir = workspace / "raw_api_data" / universal_id
-        paper_md: Dict[str, str] = {}  # written once the notes know which topics each paper feeds
-        for src in memory["sources"]:
-            if src["source_type"] == "database":
-                rel = src["file"].split(f"{universal_id}/", 1)[1]
-                if (raw_dir / rel).is_file():
-                    z.write(raw_dir / rel, f"{root}/{_DATABASES}/{rel}")
-                    raw_bodies[src["source_id"]] = (f"{_DATABASES}/{rel}",
-                                                    (raw_dir / rel).read_text(encoding="utf-8"))
-                continue
-            # Named after the paper's title (#105 gives uploads their real one).
-            page = pages[src["source_id"]]
-            passages = [e for e in memory["evidence"] if e["source_id"] == src["source_id"]]
-            page_html, paper_md[src["source_id"]] = _paper_files(src, passages, markdown.get(src["local_id"]),
-                                                                 full_text, topic_links)
-            put_page(f"{page}.html", page_html)
-            pdf = workspace / "research_pdfs" / f"{src['local_id']}.pdf"
-            if src.get("user_upload") and pdf.is_file():
-                z.write(pdf, f"{root}/{_UPLOADS}/{_slug(src.get('upload_name') or src['local_id'])}")
         if has_report:
             z.write(report_pdf, f"{root}/report.pdf")
-        notes, feeds = _obsidian_notes(memory, links, report_topics, has_report)
-        for path, text in notes.items():
-            put(path, text)
-        for sid, text in paper_md.items():
-            title, rest = text.split("\n", 1)
-            put(f"{pages[sid]}.md", f"{title}\n\n{feeds.get(sid, '')}\n{rest}")
-        put_page("provenance.html", _provenance_page(memory, links, has_report, report_topics, topic_links))
-        for topic, path in topic_links.items():
-            put_page(path, _topic_page(topic, memory, links, names,
-                                       report_topics is None or topic in report_topics,
-                                       (report_pages or {}).get(topic) if has_report else None))
-        species = memory["build_log"].get("species_name") or universal_id
-        put("README.txt", _README.format(species=species))
+
+        raw_dir = workspace / "raw_api_data" / universal_id
+        by_db: Dict[str, List[dict]] = defaultdict(list)
+        for src in memory["sources"]:
+            if src["source_type"] != "database":
+                continue
+            rel = src["file"].split(f"{universal_id}/", 1)[1]
+            listing[src["source_id"]].append([f"{_DATABASES}/{Path(rel).parent.name}/index.html", "its records, each fact marked"])
+            if (raw_dir / rel).is_file():
+                z.write(raw_dir / rel, f"{root}/{_DATABASES}/{rel}")
+                raw_bodies[src["source_id"]] = (f"{_DATABASES}/{rel}", (raw_dir / rel).read_text(encoding="utf-8"))
+                listing[src["source_id"]].append([f"{_DATABASES}/{rel}", "the reply, as the database sent it"])
+            by_db[Path(rel).parent.name].append(src)
+        for db, sources in sorted(by_db.items()):
+            put(f"{_DATABASES}/{db}/index.html", _database_page(db, sources, rows, files, species))
+
+        notes, feeds = _obsidian_notes(memory, files, report_topics, has_report)
+        for src in memory["sources"]:
+            if src["source_type"] != "literature":
+                continue
+            sid, folder = src["source_id"], folders[src["source_id"]]
+            passages = [e for e in memory["evidence"] if e["source_id"] == sid]
+            pdf = _paper_pdf(workspace, src)
+            has_pdf = full_text_allowed(src, full_text) and pdf.is_file()
+            listing[sid].append([f"{folder}/index.html", "the paper with its passages marked"])
+            if has_pdf:
+                z.write(pdf, f"{root}/{folder}/paper.pdf")
+                listing[sid].append([f"{folder}/paper.pdf", "the PDF"])
+            put(f"{folder}/index.html", _paper_page(src, passages, pages.get(sid), has_pdf, species))
+            if sid in texts:
+                put(f"{folder}/paper.js", f"GIAS.paper({_js(sid)}, {_js(texts[sid])});\n")
+            text = markdown.get(src["local_id"]) if full_text_allowed(src, full_text) else None
+            put(f"{folder}/paper.md", _paper_md(src, passages, text, feeds.get(sid, "")))
+            listing[sid].append([f"{folder}/paper.md", "the same as Markdown, for notes apps"])
+        for path, note in notes.items():
+            put(path, note)
+
+        # What index.html shows: every fact, source and topic, which papers have a
+        # text to load, and each source's files (index.html reads it with <script src>, #209).
+        put(f"{_DATA}/index.js", f"window.GIAS_DATA = {_js({**export_index(memory), 'texts': sorted(texts), 'files': listing, 'own_use': full_text})};\n")
+        put("README.txt", _README.format(species=species, use=_FOR_OWN_USE if full_text else _FOR_SHARING))
         put(f"{_DATA}/README.txt", _DATA_README)
         fact_rows = _export_facts(memory)
         put(f"{_DATA}/facts.jsonl", "".join(json.dumps(e, ensure_ascii=False, default=str) + "\n"
@@ -1443,15 +1325,12 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
                                                   for o in memory["observations"]))
         put(f"{_DATA}/observations.csv", _csv(memory["observations"], _OBS_COLUMNS))
         # In the package a source's file is where it sits in the zip, not in the workspace.
-        sources = [{**s, "file": links.get(s["source_id"])} for s in memory["sources"]]
+        sources = [{**s, "file": files.get(s["source_id"])} for s in memory["sources"]]
         put(f"{_DATA}/sources.json", json.dumps(sources, indent=2, ensure_ascii=False))
         put(f"{_DATA}/evidence.sqlite", _sqlite_bytes(memory, fact_rows, sources, raw_bodies))
         put(f"{_DATA}/build_log.json", json.dumps(memory["build_log"], indent=2, ensure_ascii=False))
         if memory["runlog"]:
             put(f"{_DATA}/run_log.jsonl", "".join(json.dumps(r) + "\n" for r in memory["runlog"]))
-        # Last, so its folder guide lists only what the package holds.
-        files = {n.removeprefix(f"{root}/") for n in z.namelist()}
-        put_page("START_HERE.html", _start_here(memory, links, files, full_text, topic_links))
     os.chmod(tmp, 0o644)
     os.replace(tmp, out_path)
     return out_path

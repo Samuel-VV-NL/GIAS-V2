@@ -158,6 +158,9 @@ def build_report_context(
             "clouds": [external_ids], "tables": [], "notes": [],
         })
 
+    # The interactive report's overview shows the provenance graph of the chapters the report holds (#211).
+    export = {"graph": _export_graph(memory, [sec["topic"] for sec in sections])}
+
     # At a glance (#201): each chapter's first summary sentence, with its citation.
     glance = [{"title": sec["title"], "anchor": f"sec-{i}", **sec["summary"][0]}
               for i, sec in enumerate(sections, start=1) if sec["summary"]]
@@ -194,6 +197,8 @@ def build_report_context(
         "source_citations": cites,
         "evidence_overview": _evidence_overview(memory, builder),
         "figures": figures,
+        # index.html only (#209, #211): the overview's provenance graph
+        "export": export,
     }
 
 
@@ -211,6 +216,19 @@ def _load_memory(universal_id: str) -> Optional[dict]:
     except Exception as e:
         logger.warning("Fact memory unavailable for %s: %s", universal_id, e)
         return None
+
+
+def _export_graph(memory: Optional[dict], report_topics: List[str]) -> str:
+    """The provenance graph for index.html's overview (#211): the app's own figure
+    (provenance_graph_html). Its click code (#197) follows a dot's link, so each
+    source and topic dot links to index.html at that source or topic, which opens
+    it in the evidence pane."""
+    if memory is None:
+        return ""
+    from core.fact_memory.evidence_package import provenance_graph_html
+    sources = {s["source_id"]: f"index.html#source/{s['source_id']}" for s in memory["sources"]}
+    topics = {e["topic"]: f"index.html#topic/{e['topic']}" for e in memory["evidence"] if e.get("topic")}
+    return provenance_graph_html(memory, links=sources, report_topics=report_topics, topic_links=topics)
 
 
 # Insights charts (#142) per chapter (#199); the source overview sits on its own.
@@ -253,18 +271,17 @@ def _figures(memory: Optional[dict], assets_dir: Path) -> Dict[str, Dict[str, An
 
 
 def _chapter_links(memory: Optional[dict], cites: Dict[str, Dict[str, Any]]) -> Callable[[str], Dict[str, Any]]:
-    """topic -> {topic_href, topic_count, sources_line} (#202): the chapter's page in
-    the evidence package (START_HERE when it has none), how many knowledge-base
-    facts and sources it rests on, and one chip per source (◆ database, ¶ paper)
-    opening that source in the package, with its fact count in this chapter.
-    A database searched under several names is one chip, opening the name that
-    gave the most facts here."""
-    empty = {"topic_href": "START_HERE.html", "topic_count": None, "sources_line": []}
+    """topic -> {topic_href, topic_count, sources_line} (#202): where the chapter's
+    facts open in index.html (#topic/<key>), how many knowledge-base facts and
+    sources it rests on, and one chip per source (◆ database, ¶ paper) with its
+    fact count in this chapter: `href` where it opens in index.html (#source/<id>),
+    `ref` its reference entry (the PDF). A database searched under several names
+    is one chip, opening the name that gave the most facts here."""
+    empty = {"topic_href": "#facts", "topic_count": None, "sources_line": []}
     if memory is None:
         return lambda topic: empty
     from core.fact_memory import views
-    from core.fact_memory.evidence_package import source_files, topic_pages
-    pages, files, labels = topic_pages(memory), source_files(memory), views.report_labels(memory)
+    labels = views.report_labels(memory)
     kinds = {s["source_id"]: s["source_type"] for s in memory["sources"]}
     per_topic: Dict[str, Counter] = defaultdict(Counter)
     for e in views.facts(memory):
@@ -273,7 +290,7 @@ def _chapter_links(memory: Optional[dict], cites: Dict[str, Dict[str, Any]]) -> 
     def links(topic: str) -> Dict[str, Any]:
         counts = per_topic.get(topic)
         if not counts:
-            return {**empty, "topic_href": f"{pages[topic]}.html" if topic in pages else empty["topic_href"]}
+            return {**empty, "topic_href": f"#topic/{topic}"}
         by_label: Dict[str, List[str]] = defaultdict(list)
         for sid, _ in counts.most_common():
             by_label[labels.get(sid, sid)].append(sid)
@@ -281,41 +298,37 @@ def _chapter_links(memory: Optional[dict], cites: Dict[str, Dict[str, Any]]) -> 
         for label, sids in sorted(by_label.items(), key=lambda kv: -sum(counts[s] for s in kv[1])):
             c = cites.get(label)
             chips.append({"label": c["short"] if c else label, "paper": kinds.get(sids[0]) == "literature",
-                          "href": files.get(sids[0], ""), "n": sum(counts[s] for s in sids)})
-        return {"topic_href": f"{pages[topic]}.html" if topic in pages else empty["topic_href"],
+                          "href": f"#source/{sids[0]}", "ref": c["anchor"] if c else "",
+                          "n": sum(counts[s] for s in sids)})
+        return {"topic_href": f"#topic/{topic}",
                 "topic_count": {"facts": sum(counts.values()), "sources": len(counts)}, "sources_line": chips}
 
     return links
 
 
 def _link_database_replies(references: List[Dict[str, Any]], memory: Optional[dict]) -> None:
-    """Give each database reference's per-name links the reply file the package
-    holds for that name (`package_file`, #202), as paper references already link
-    their highlighted page."""
+    """Give each database reference's per-name links where that name's reply opens
+    in index.html (`package_file`: #source/<id>, #202), as paper references open
+    their paper."""
     if memory is None:
         return
-    from core.fact_memory.evidence_package import source_files
-    files = source_files(memory)
     by_name = {(s.get("db"), name): s["source_id"] for s in memory["sources"] if s["source_type"] == "database"
                for name in s.get("found_by_names") or []}
     for ref in references:
         dbs = ("WRiMS", "WoRMS") if ref.get("key") in ("WRiMS", "WoRMS") else (ref.get("key"),)
         for v in ref.get("variant_links") or []:
             sid = next((by_name[(db, v.get("name"))] for db in dbs if (db, v.get("name")) in by_name), None)
-            if sid in files:
-                v["package_file"] = files[sid]
+            if sid:
+                v["package_file"] = f"#source/{sid}"
 
 
 def _fact_resolver(memory: Optional[dict]) -> Callable[[str], Optional[Dict[str, Any]]]:
     """fact id -> {source, paper, href}: the source's name as the reference list
-    keys it, and where the fact sits in the evidence package (a paper passage on
-    its highlighted page, a database record in START_HERE's fact table, which
-    links on to the database reply)."""
+    keys it, and where the fact opens in index.html (#fact/<id>: the passage in its
+    paper, or the database record)."""
     if memory is None:
         return lambda fid: None
     from core.fact_memory import views
-    from core.fact_memory.evidence_package import paper_pages
-    pages = paper_pages(memory)
     labels = views.report_labels(memory)
     by_id = {e["fact_id"]: e for e in memory["evidence"]}
 
@@ -324,8 +337,7 @@ def _fact_resolver(memory: Optional[dict]) -> Callable[[str], Optional[Dict[str,
         if not e:
             return None
         sid, paper = e["source_id"], e["source_type"] == "literature"
-        href = f"{pages[sid]}.html#{fid}" if paper and sid in pages else f"START_HERE.html#{fid}"
-        return {"source": labels.get(sid, sid), "paper": paper, "href": href}
+        return {"source": labels.get(sid, sid), "paper": paper, "href": f"#fact/{fid}"}
 
     return resolve
 
@@ -352,7 +364,9 @@ def _cite(refs: List[Dict[str, Any]], cites: Dict[str, Dict[str, Any]], style: s
         if not c or c["n"] in seen:
             continue
         seen.add(c["n"])
-        parts.append({"n": c["n"], "text": str(c["n"]) if numbered else c["author_date"], "href": r["href"]})
+        # href: the fact (the interactive file); ref: its reference entry (the PDF, #202)
+        parts.append({"n": c["n"], "text": str(c["n"]) if numbered else c["author_date"], "href": r["href"],
+                      "ref": c["anchor"]})
     if not parts:
         return None
     if numbered:

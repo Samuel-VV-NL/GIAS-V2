@@ -52,7 +52,7 @@ from functionalities.data_aggregation.pipeline import DATABASE_NAMES
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
 from core.fact_memory import load_memory, views
 from core.services.topic_judge import judge_unplaced_facts
-from core.fact_memory.evidence_package import build_package
+from core.fact_memory.evidence_package import build_package, own_use_adds
 from core.monitoring import compute
 from shiny_app import insights, knowledge_base, research, research_service, searches, shell
 from shiny_app.jobs import ACTIVE, JobRunner
@@ -186,13 +186,15 @@ def _reports_dir() -> Path:
 
 
 def _build_evidence_package(species_name: str, universal_id: str, report_filename: str, full_text: bool,
-                            report_topics: list[str], report_pages: dict | None = None) -> str | None:
-    """Evidence package zip (#57, #104) next to the report, with the report inside;
-    returns its file name. None if it fails: the report is still kept."""
-    stem = _UNSAFE_NAME_CHARS.sub("_", f"{species_name}_GIAS_{datetime.now():%Y-%m-%d_%H%M}").strip("._")
+                            report_topics: list[str], report_files: dict | None = None) -> str | None:
+    """The report package zip (#57, #208): the folder index.html navigates, with the
+    PDF inside; returns its file name. None if it fails: the PDF is still kept.
+    `full_text`: the user's own-use package (#213), named so it is not shared by mistake."""
+    use = "_own-use" if full_text else ""
+    stem = _UNSAFE_NAME_CHARS.sub("_", f"{species_name}_GIAS_{datetime.now():%Y-%m-%d_%H%M}{use}").strip("._")
     try:
         build_package(get_session_cache_base(create=False), universal_id, _reports_dir() / f"{stem}.zip",
-                      _reports_dir() / report_filename, full_text, report_topics, report_pages)
+                      _reports_dir() / report_filename, full_text, report_topics, report_files)
     except Exception:
         logger.exception("Evidence package failed")
         return None
@@ -200,9 +202,10 @@ def _build_evidence_package(species_name: str, universal_id: str, report_filenam
 
 
 def _build_report(species_name: str, universal_id: str, categories: list[str], reference_style: str,
-                  full_text: bool, update) -> dict:
+                  update) -> dict:
     """Report job: the report pipeline, PDF saved in the workspace, then the
-    evidence package built with it (#104).
+    report package built with it (#104, #208): one to share, and one for the
+    user's own use when that would hold more (a paper's full text or PDF, #213).
 
     The PDF and its build inputs go into workspace state, so a refresh, a second
     tab or a restart still finds the last report (#94).
@@ -224,11 +227,18 @@ def _build_report(species_name: str, universal_id: str, categories: list[str], r
         raise RuntimeError(result.get("error", "Report generation failed"))
     filename = _UNSAFE_NAME_CHARS.sub("_", result["report_filename"]).strip("._") or "report.pdf"
     (_reports_dir() / filename).write_bytes(result["pdf_bytes"])
+    # index.html for the package (#209). When it failed, the reason is logged and
+    # kept, and the Report page shows it: never a silent package without it.
+    if not result.get("html_files"):
+        logger.warning("index.html failed for %s: %s", universal_id, result.get("html_error"))
     report = {
         "filename": filename,
-        "package": _build_evidence_package(species_name, universal_id, filename, full_text,
-                                           result.get("categories_included", []), result.get("chapter_pages")),
-        "full_text": full_text,
+        "html_error": None if result.get("html_files") else result.get("html_error"),
+        "package": _build_evidence_package(species_name, universal_id, filename, False,
+                                           result.get("categories_included", []), result.get("html_files")),
+        "package_own": _build_evidence_package(species_name, universal_id, filename, True,
+                                               result.get("categories_included", []), result.get("html_files"))
+                       if own_use_adds(get_session_cache_base(create=False), universal_id) else None,
         "universal_id": universal_id,
         "categories": list(categories),
         "reference_style": reference_style,
@@ -901,7 +911,7 @@ def server(input, output, session):
         if target == selection()[0] or not searches.is_search(folder, target):
             return  # the open search, or not one of this workspace's
         report = (STATE.get(ws).get("reports") or {}).get(target) or {}
-        searches.delete_search(folder, target, [report.get("filename"), report.get("package")])
+        searches.delete_search(folder, target, [report.get("filename"), report.get("package"), report.get("package_own")])
         if report:
             STATE.mutate(ws, lambda s: s["reports"].pop(target, None))
         rows, silhouettes = searches_view()
@@ -1485,8 +1495,7 @@ def server(input, output, session):
     def _start_report():
         universal_id, species_name, _ = selection()
         req(universal_id)
-        build = partial(_build_report, species_name, universal_id, list(input.report_categories() or ()), input.report_style(),
-                        input.evidence_full_text())
+        build = partial(_build_report, species_name, universal_id, list(input.report_categories() or ()), input.report_style())
         try:
             RUNNER.start(workspace_id(), REPORT, build)
         except RuntimeError as exc:
@@ -1516,8 +1525,8 @@ def server(input, output, session):
     @render.ui
     def report_stale():
         report = last_report()
-        chosen = (list(input.report_categories() or ()), input.report_style(), input.evidence_full_text())
-        if report and chosen != (report["categories"], report["reference_style"], report.get("full_text", False)):
+        chosen = (list(input.report_categories() or ()), input.report_style())
+        if report and chosen != (report["categories"], report["reference_style"]):
             return ui.p("Selections changed since this report was built — rebuild to apply.", class_="text-warning")
         return None
 
@@ -1533,19 +1542,32 @@ def server(input, output, session):
             return ui.tags.a(label, href=f"{route}&file={quote(name)}&download=1", download=name,
                              target="_blank", class_=f"btn btn-sm {cls}")
 
-        package = report.get("package")
+        package, own = report.get("package"), report.get("package_own")
         return ui.div(
             ui.div(
                 ui.span(ui.strong("Report ready"), f" · {len(report['categories_included'])} topic(s) · {REFERENCE_STYLES[report['reference_style']]}"),
+                # The package is the report (#208); to share, or for the user's own use when
+                # that holds more (#213); the PDF alone, a small link to the same file.
                 ui.div(
-                    download("⬇ Download PDF", report["filename"], "btn-primary"),
-                    download("⬇ Evidence package (zip)", package, "btn-outline-primary") if package else None,
-                    class_="d-flex flex-wrap gap-2",
+                    download("⬇ Download to share (.zip)" if own else "⬇ Download the report (.zip)", package,
+                             "btn-primary") if package else None,
+                    download("⬇ For my own use (.zip)", own, "btn-outline-primary") if own else None,
+                    download("PDF only", report["filename"], "btn-link" if package else "btn-primary"),
+                    class_="d-flex flex-wrap align-items-center gap-2",
                 ),
                 class_="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2",
             ),
-            None if package else ui.p("No evidence package with this report: rebuild to make one.",
-                                      class_="gias-muted small"),
+            ui.p("Extract the zip, then open index.html in the folder: the report, with every fact one click "
+                 "from its paper or database record.", class_="gias-muted small") if package else None,
+            # Visible, not behind a help icon (#186): what each download holds, and why.
+            ui.p("To share: a paper GIAS found online comes as its citation and the passages GIAS read, because "
+                 "its licence is unknown; papers you uploaded come in full. For your own use: every paper in full, "
+                 "with its PDF. Check the licences before you pass that one on.",
+                 class_="gias-muted small") if package and own else None,
+            ui.p("The package has no index.html: it failed (" + report["html_error"] + "). Rebuild to try again.",
+                 class_="text-warning small") if package and report.get("html_error") else None,
+            None if package else ui.p("No report package with this report: rebuild to make one.",
+                                      class_="text-warning small"),
             _pdf_iframe(route, report["filename"]),
         )
 
