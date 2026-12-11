@@ -54,7 +54,7 @@ from core.fact_memory import load_memory, views
 from core.services.topic_judge import judge_unplaced_facts
 from core.fact_memory.evidence_package import build_package
 from core.monitoring import compute
-from shiny_app import insights, knowledge_base, research, research_service, searches, shell
+from shiny_app import insights, knowledge_base, research, research_service, searches, shell, water_map
 from shiny_app.jobs import ACTIVE, JobRunner
 from shiny_app.species_search import species_search_job
 from shiny_app.workspace_state import WorkspaceState
@@ -760,6 +760,9 @@ def server(input, output, session):
             except RuntimeError:
                 pass  # another tab started it, or the workspace is at its cap; retried on the next change
         _set_changed(map_view, (job.status if job else None, job.error if job else "", files))
+
+    water_map.water_map_server("water", selection=selection, workspace_id=workspace_id,
+                               workspace_version=workspace_version, kb_revision=kb_revision, runner=RUNNER)
 
     @render.ui
     async def distribution_map():
@@ -1602,6 +1605,7 @@ def server(input, output, session):
             knowledge_base.prefilled(ui.output_ui("distribution_map", class_="mt-4"), first_map),
             knowledge_base.prefilled(ui.output_ui("kb_distribution_details"),
                                      knowledge_base.distribution_details_ui(ext["distribution"])),
+            water_map.water_map_ui("water"),  # #221: water systems, beside the country map
             shell.section_title(
                 "Topic details",
                 ui.span(f"including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,

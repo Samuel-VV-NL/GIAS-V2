@@ -1,0 +1,6 @@
+{
+  "_about": "Database spellings of water bodies -> the name Marine Regions uses (#221). Written once for all species; add a row when a database spelling turns up that the gazetteer does not know. Matched case-insensitively.",
+  "name": {
+    "biscay gulf": "Bay of Biscay"
+  }
+}
