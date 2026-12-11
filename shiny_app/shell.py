@@ -97,20 +97,35 @@ HEAD = ui.head_content(
       Plotly.newPlot(el, fig.data, fig.layout,
                      {displayModeBar: false, responsive: true, scrollZoom: false, doubleClick: false})
         .then(function () {
-          var bg = el.querySelector('.geo .layer.bg rect');  // takes every pointer event on the map
-          // Plotly reports a click on the country it last saw hovered; a tap or a
-          // scripted click can come without a mousemove, so send one first.
+          // Not plotly_click: it reports the country Plotly last hovered, and Plotly
+          // throttles hovers, so a quick click could open the country before (#235).
+          // Capture phase: Plotly stops a real click from bubbling up to this element.
           el.addEventListener('click', function (ev) {
-            if (bg) bg.dispatchEvent(new MouseEvent('mousemove', {clientX: ev.clientX, clientY: ev.clientY, bubbles: true}));
+            var iso2 = countryAt(el, ev.clientX, ev.clientY);
+            if (iso2) window.giasShowCountry(el.dataset.uid, iso2);
           }, true);
-          el.on('plotly_hover', function () { if (bg) bg.style.cursor = 'pointer'; });
-          el.on('plotly_unhover', function () { if (bg) bg.style.cursor = ''; });
-          el.on('plotly_click', function (ev) {
-            var p = ev.points && ev.points[0];
-            if (p && p.customdata) window.giasShowCountry(el.dataset.uid, p.customdata[0]);
-          });
+          function bg() { return el.querySelector('.geo .layer.bg rect'); }  // takes every pointer event
+          el.on('plotly_hover', function () { var b = bg(); if (b) b.style.cursor = 'pointer'; });
+          el.on('plotly_unhover', function () { var b = bg(); if (b) b.style.cursor = ''; });
         });
     });
+  }
+  // The country under the pointer, by the browser's own hit test on the drawn country
+  // shapes. A shape's datum is its point (index i); its trace (customdata: iso2 first)
+  // hangs on the first point of the trace group around it. The shapes ignore the
+  // pointer, so they take it only for this test (.gias-hit-test, gias.css). Null on sea.
+  function countryAt(el, x, y) {
+    el.classList.add('gias-hit-test');
+    var hits = document.elementsFromPoint(x, y);
+    el.classList.remove('gias-hit-test');
+    for (var i = 0; i < hits.length; i++) {
+      var d = hits[i].classList.contains('choroplethlocation') && hits[i].__data__;
+      var group = d && hits[i].parentNode.__data__;  // the trace's points
+      var trace = group && group[0] && group[0].trace;
+      var row = trace && trace.customdata && trace.customdata[d.i];
+      if (row) return row[0];
+    }
+    return null;
   }
   var reveal = false;
   window.giasShowCountry = function (uid, iso2) {

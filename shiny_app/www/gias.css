@@ -307,6 +307,8 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 @container (min-width: 760px){ .gias-map-grid{ grid-template-columns:minmax(0, 2.2fr) minmax(0, 1fr); } }
 .gias-map-main{ min-width:0; }
 .gias-map-plot{ width:100%; margin-top:.5rem; }
+/* Only while shell.py's countryAt asks which country shape is under a click (#235). */
+.gias-map-plot.gias-hit-test .choroplethlocation{ pointer-events:all !important; }
 .gias-map-legend{ display:flex; flex-wrap:wrap; gap:.25rem 1rem; margin:.5rem 0 .25rem; font-size:.85rem; color:var(--ink-2); }
 .gias-legend-item{ display:inline-flex; align-items:center; gap:.4rem; min-width:0; }
 .gias-swatch{ width:.8rem; height:.8rem; border-radius:2px; flex-shrink:0; }
