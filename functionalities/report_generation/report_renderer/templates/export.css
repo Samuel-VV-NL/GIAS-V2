@@ -42,6 +42,7 @@ body[data-view="overview"]{ padding-right:0; }
 .x-ov__status{ list-style:none; margin:0 0 14px; padding:0; display:flex; flex-wrap:wrap; gap:6px 18px; font-size:15px; }
 .x-ov__status span{ color:var(--slate); }
 .x-ov__built{ max-width:40rem; color:var(--ink-2); font-size:16px; margin:0; }
+.x-own{ max-width:40rem; margin:14px 0 0; padding:8px 12px; border-left:3px solid var(--gold); background:var(--gold-soft); color:var(--ink); font-size:14.5px; border-radius:0 var(--r-sm) var(--r-sm) 0; }
 .x-overview h2{ font-family:var(--serif); font-weight:500; font-size:26px; color:var(--ocean-900); margin:48px 0 8px; }
 .x-lede{ max-width:40rem; color:var(--ink-2); margin:0 0 14px; }
 .x-steps{ list-style:none; counter-reset:step; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:28px; margin:12px 0 0; padding:0; }
