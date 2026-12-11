@@ -14,9 +14,11 @@
   <nav class="x-views" aria-label="Views">
     <a href="#overview" data-view="overview">Overview</a>
     <a href="#report" data-view="report">Report</a>
+    <a href="#sources" data-view="sources">Sources</a>
+    <a href="#facts" data-view="facts">Facts</a>
   </nav>
   {#- the PDF is a copy of this report for print and email: the same template, saved from inside the file -#}
-  <a class="x-btn" href="report.pdf" title="The same report as a PDF, for printing or sending on">Export to PDF</a>
+  <a class="x-btn" href="report.pdf" title="The same report as a PDF, for printing or sending on"><span class="x-long">Export to </span>PDF</a>
 </header>
 
 {#- The overview (#211): what this is, how to use it, where the facts come from,
@@ -49,8 +51,22 @@
       <a class="x-btn x-btn--quiet" href="report.pdf">Open the PDF</a></li>
     <li><b>Every fact as a spreadsheet</b><span>One row per fact: its value, topic, source, status, page and where in the source it sits.</span>
       <a class="x-btn x-btn--quiet" href="data/facts.csv" download>facts.csv</a></li>
-    <li><b>The papers and databases</b><span>Each paper and database has its own folder here (papers/, databases/) with its page and, where allowed, its PDF; data/ holds the facts for software.</span></li>
+    <li><b>The papers and databases</b><span>Each paper and database has its own folder here (papers/, databases/) with its page and, where allowed, its PDF; data/ holds the facts for software.</span>
+      <a class="x-btn x-btn--quiet" href="#sources">See the sources</a></li>
   </ul>
+</section>
+
+{#- Sources and Facts (#212): built by export.js from data/index.js, which knows
+    each source's folder and files (the report is rendered before the package). -#}
+<section class="x-view x-sources" id="sources" aria-label="Sources">
+  <h1 class="x-view__title">Sources</h1>
+  <p class="x-lede">Every paper and database GIAS read for this report. Each has its own folder in this package: open its files from here, or list its facts beside this page.</p>
+  <div data-sources></div>
+</section>
+<section class="x-view x-factsview" id="facts" aria-label="Facts">
+  <h1 class="x-view__title">Facts</h1>
+  <p class="x-lede">Every fact GIAS extracted, counted in the report or not. Filter by chapter, source or status; click a fact to see where it came from.</p>
+  <div data-facts></div>
 </section>
 <div id="report"></div>
 <div id="top"></div>

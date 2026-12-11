@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 The GIAS Authors
 //
-// index.html, the navigator of the folder package (#209, #212). A citation, a
-// chapter's "all facts" link, a source chip or a reference opens the panel beside
-// the report: #fact/<id> one fact, #topic/<key> a chapter's facts, #source/<id> one
-// source's facts, #facts all. The links are in the address, so the browser's Back
-// button and a link from outside (index.html#fact/F-...) work too.
+// index.html, the navigator of the folder package (#209, #212). Four views:
+// #overview, #report, #sources (each source's folder and files) and #facts (every
+// fact, filterable). A citation, a chapter's "all facts" link, a source chip or a
+// reference opens the panel beside the view: #fact/<id> one fact, #topic/<key> a
+// chapter's facts, #source/<id> one source's facts. The links are in the address,
+// so the browser's Back button and a link from outside (index.html#fact/F-...) work too.
 // The facts come from data/index.js; a paper's highlighted text loads from its own
 // folder (papers/<folder>/paper.js) the first time it is opened, so only opened
 // papers sit in memory. Text from the data goes in as text, never as HTML; the one
@@ -16,7 +17,8 @@
   if (!DATA) return;  // opened without its folder: index.html's own notice says so
   const panel = document.querySelector(".x-panel");
   const body = panel.querySelector(".x-panel__body");
-  const ROUTE = /^#(fact|topic|source|facts)(?:\/(.*))?$/;
+  const ROUTE = /^#(fact|topic|source)\/(.*)$/;
+  const VIEWS = ["overview", "report", "sources", "facts"];
   const NARROW = matchMedia("(max-width: 60rem)");  // the panel is a sheet: no line
   const line = document.querySelector(".x-line"), path = line.querySelector("path"), dot = line.querySelector("circle");
   let target = null;  // what the open fact shows: its highlighted passage, record or quote
@@ -66,6 +68,12 @@
                                              : "Not counted in this report";
   }
   const statusText = (f, src) => (f.counted ? "Counted in this report." : `${whyNot(f, src)}: not counted.`);
+  // The Facts view's status filter: counted, or which reason it is left out.
+  function statusKey(f, src) {
+    if (f.counted) return "counted";
+    if (f.status === "removed" || f.status === "dropped") return f.status;
+    return "unused";
+  }
 
   function factView(id) {
     const f = DATA.facts[id];
@@ -194,8 +202,8 @@
   addEventListener("resize", () => { if (window.giasStackTags) giasStackTags(body); drawLine(false); });
 
   function listView(kind, key) {
-    const all = Object.entries(DATA.facts).filter(([, f]) => kind === "facts" || (kind === "topic" ? f.topic === key : f.source === key));
-    const title = kind === "topic" ? topicLabel(key) : kind === "source" ? (DATA.sources[key] || { name: key }).name : "All facts";
+    const all = Object.entries(DATA.facts).filter(([, f]) => (kind === "topic" ? f.topic === key : f.source === key));
+    const title = kind === "topic" ? topicLabel(key) : (DATA.sources[key] || { name: key }).name;
     const counted = all.filter(([, f]) => f.counted), rest = all.filter(([, f]) => !f.counted);
     const groupKey = kind === "topic" ? (f) => f.field || "other" : (f) => topicLabel(f.topic);
     const nSources = new Set(counted.map(([, f]) => f.source)).size;
@@ -214,7 +222,7 @@
       ]);
     }
     return [
-      h("p", { class: "x-kind" }, kind === "topic" ? "Chapter" : kind === "source" ? "Source" : "Every fact in this report"),
+      h("p", { class: "x-kind" }, kind === "topic" ? "Chapter" : "Source"),
       h("h2", { class: "x-title" }, title),
       h("p", { class: "x-note" }, `${plural(counted.length, "fact")} counted in this report${kind === "source" ? "" : `, from ${plural(nSources, "source")}`}.`
         + (rest.length ? ` ${rest.length} more listed after, not counted, each saying why.` : "")),
@@ -223,19 +231,117 @@
     ];
   }
 
-  // Two views (#211): the overview (no address, or #overview) and the report
-  // (everything else, the panel included). Switching keeps the address the truth,
-  // so Back/Forward moves between them.
+  // Four views (#211, #212): the overview (no address, or #overview), the report,
+  // the sources and the facts. A panel link (#fact/..., #topic/..., #source/...)
+  // opens beside the view it was clicked in; each history entry keeps its view
+  // (history.state), so Back/Forward return to the same view.
+  let current = null;  // the view on screen
+  function viewFor(hash) {
+    const h = decodeURIComponent(hash), kept = history.state && history.state.view;
+    if (VIEWS.includes(h.slice(1))) return h.slice(1);
+    if (!h) return kept || "overview";
+    if (ROUTE.test(h)) return kept || (current === "sources" || current === "facts" ? current : "report");
+    return "report";  // an anchor in the report: a section, a reference
+  }
   function view() {
-    const overview = !location.hash || location.hash === "#overview";
-    const was = document.body.classList.contains("x-on-overview");
-    document.body.classList.toggle("x-on-overview", overview);
-    document.querySelectorAll(".x-views a").forEach((a) => a.toggleAttribute("aria-current", (a.dataset.view === "overview") === overview));
-    if (overview !== was) {  // the view changed: its target was hidden when the browser scrolled
-      const el = !overview && location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
-      if (overview || location.hash === "#report") window.scrollTo(0, 0);
-      else if (el) el.scrollIntoView();
-    }
+    const next = viewFor(location.hash);
+    if (!history.state || history.state.view !== next) history.replaceState({ view: next }, "");
+    document.querySelectorAll(".x-views a").forEach((a) => a.toggleAttribute("aria-current", a.dataset.view === next));
+    if (next === current) return;
+    current = next;
+    document.body.dataset.view = next;
+    if (next === "sources") renderSources();
+    if (next === "facts") renderFacts();
+    // the view changed: an anchor's target was hidden when the browser scrolled to it
+    const hash = decodeURIComponent(location.hash);
+    const el = next === "report" && hash.length > 1 && hash !== "#report" && !ROUTE.test(hash) && document.getElementById(hash.slice(1));
+    if (el) el.scrollIntoView();
+    else if (!ROUTE.test(hash)) window.scrollTo(0, 0);
+  }
+
+  // Sources (#212): each paper and database with its folder in the package and the
+  // files in it (as the package wrote them), and its facts one click away.
+  let sourcesBuilt = false;
+  function renderSources() {
+    if (sourcesBuilt) return;
+    sourcesBuilt = true;
+    const counts = {};
+    for (const f of Object.values(DATA.facts)) (counts[f.source] = counts[f.source] || [0, 0])[f.counted ? 0 : 1] += 1;
+    const card = ([id, s]) => {
+      const [n, out] = counts[id] || [0, 0];
+      const paper = s.type === "literature";
+      return h("li", { class: "x-card" },
+        h("p", { class: "x-kind" }, paper ? (s.upload ? "Paper you uploaded" : "Paper") : `Database${s.retrieved ? `, retrieved ${s.retrieved}` : ""}`),
+        h("h3", { class: "x-card__title" }, s.name),
+        paper && s.citation && s.citation !== s.name ? h("p", { class: "x-ref" }, s.citation) : null,
+        h("p", { class: "x-card__facts" }, `${plural(n, "fact")} counted${out ? `, ${out} not counted` : ""}. `,
+          h("a", { href: `#source/${id}` }, "List its facts")),
+        h("div", { class: "x-folder" },
+          h("p", { class: "x-folder__path" }, s.folder),
+          h("ul", { class: "x-folder__files" }, ((DATA.files || {})[id] || []).map(([path, what]) =>
+            h("li", {}, h("a", { href: path }, path.startsWith(s.folder) ? path.slice(s.folder.length) : path), " ", h("span", {}, what))))),
+        s.url ? h("p", { class: "x-card__out" }, h("a", { href: s.url, target: "_blank", rel: "noopener" },
+          paper ? "Open at the publisher" : `Open on ${s.name.split(" ")[0]}`)) : null);
+    };
+    const all = Object.entries(DATA.sources).sort(([, a], [, b]) => a.name.localeCompare(b.name));
+    const papers = all.filter(([, s]) => s.type === "literature"), dbs = all.filter(([, s]) => s.type !== "literature");
+    document.querySelector("[data-sources]").replaceChildren(...[
+      h("h2", {}, `Papers (${papers.length})`),
+      papers.length ? h("ul", { class: "x-cards" }, papers.map(card)) : h("p", { class: "x-note" }, "No paper in this report."),
+      h("h2", {}, `Databases (${dbs.length})`),
+      dbs.length ? h("ul", { class: "x-cards" }, dbs.map(card)) : h("p", { class: "x-note" }, "No database in this report."),
+    ]);
+  }
+
+  // Facts (#212): every fact, counted or not, filterable by chapter, source and
+  // status; each opens its evidence in the panel beside the table.
+  let factsBuilt = false;
+  function renderFacts() {
+    if (factsBuilt) return;
+    factsBuilt = true;
+    const entries = Object.entries(DATA.facts).map(([id, f]) => [id, f, DATA.sources[f.source] || { name: f.source, type: "" }]);
+    entries.sort(([, a, sa], [, b, sb]) => topicLabel(a.topic).localeCompare(topicLabel(b.topic))
+      || Number(b.counted) - Number(a.counted) || sa.name.localeCompare(sb.name) || (a.field || "").localeCompare(b.field || ""));
+    const rows = entries.map(([id, f, src]) => {
+      const key = statusKey(f, src);
+      return h("tr", { "data-topic": f.topic, "data-source": f.source, "data-status": key },
+        h("td", { class: "x-t__fact" }, h("a", { href: `#fact/${id}` }, (f.value.length > 220 ? `${f.value.slice(0, 219)}…` : f.value) || id)),
+        h("td", {}, topicLabel(f.topic), f.field ? h("span", { class: "x-src" }, ` · ${f.field}`) : null),
+        h("td", {}, src.name, f.page ? h("span", { class: "x-src" }, `, p. ${f.page}`) : null),
+        h("td", { class: key === "counted" ? "x-t__in" : "x-why" }, key === "counted" ? "Counted" : whyNot(f, src)));
+    });
+    const tally = (pick) => entries.reduce((m, e) => m.set(pick(e), (m.get(pick(e)) || 0) + 1), new Map());
+    const select = (name, any, options) => h("label", {}, name,
+      h("select", { "data-filter": name.toLowerCase() }, h("option", { value: "" }, any),
+        options.map(([value, label, n]) => h("option", { value }, `${label} (${n})`))));
+    const topics = tally(([, f]) => f.topic), sources = tally(([, f]) => f.source), status = tally(([, f, s]) => statusKey(f, s));
+    const out = entries.length - (status.get("counted") || 0);
+    const filters = h("div", { class: "x-filters" },
+      select("Chapter", "All chapters", [...topics].map(([k, n]) => [k, topicLabel(k), n]).sort((a, b) => a[1].localeCompare(b[1]))),
+      select("Source", "All sources", [...sources].map(([k, n]) => [k, (DATA.sources[k] || { name: k }).name, n]).sort((a, b) => a[1].localeCompare(b[1]))),
+      select("Status", "Any status", [["counted", "Counted", status.get("counted") || 0], ["out", "Not counted, any reason", out],
+        ["removed", "Removed by the verifier", status.get("removed") || 0], ["dropped", "Dropped", status.get("dropped") || 0],
+        ["unused", "Kept but not used", status.get("unused") || 0]].filter(([value, , n]) => n || value === "counted")));
+    const count = h("p", { class: "x-count", role: "status" });
+    const none = h("p", { class: "x-note", hidden: "" }, "No fact matches these filters.");
+    const apply = () => {
+      const v = Object.fromEntries([...filters.querySelectorAll("select")].map((s) => [s.dataset.filter, s.value]));
+      let n = 0;
+      for (const tr of rows) {
+        const d = tr.dataset;
+        const ok = (!v.chapter || d.topic === v.chapter) && (!v.source || d.source === v.source)
+          && (!v.status || (v.status === "out" ? d.status !== "counted" : d.status === v.status));
+        tr.hidden = !ok;
+        n += ok;
+      }
+      count.textContent = `Showing ${n} of ${plural(rows.length, "fact")}.`;
+      none.hidden = n > 0;
+    };
+    filters.addEventListener("change", apply);
+    document.querySelector("[data-facts]").replaceChildren(filters, count,
+      h("table", { class: "x-table" }, h("thead", {}, h("tr", {}, ["Fact", "Chapter", "Source", "Status"].map((c) => h("th", {}, c)))),
+        h("tbody", {}, rows)), none);
+    apply();
   }
 
   function open(hash) {
@@ -257,7 +363,8 @@
     target = null;
     drawLine(false);
     document.querySelectorAll(".x-on").forEach((a) => a.classList.remove("x-on"));
-    if (ROUTE.test(decodeURIComponent(location.hash))) history.pushState(null, "", location.pathname + location.search);
+    // the address goes back to the view the panel was open beside
+    if (ROUTE.test(decodeURIComponent(location.hash))) history.pushState({ view: current }, "", `${location.pathname}${location.search}#${current}`);
   }
 
   // The link that opened the panel stays marked while it is open.

@@ -13,22 +13,27 @@ body{ padding-top:var(--bar); }
 
 /* ---------- top bar ---------- */
 .x-bar{ position:fixed; inset:0 0 auto 0; z-index:30; height:var(--bar); display:flex; align-items:center; gap:14px;
-  padding:0 clamp(12px,3vw,24px); background:var(--surface); border-bottom:1px solid var(--line); }
+  padding:0 clamp(12px,3vw,24px); background:var(--surface); border-bottom:1px solid var(--line); container-type:inline-size; }
 .x-species{ font-family:var(--serif); font-style:italic; font-weight:500; font-size:17px; color:var(--ocean-900);
   text-decoration:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .x-views{ display:flex; gap:4px; margin-left:auto; }
 .x-views a{ font:500 14px var(--sans); color:var(--ink-2); text-decoration:none; padding:7px 11px; border-radius:var(--r-sm); white-space:nowrap; }
 .x-views a[aria-current]{ color:var(--ocean-900); background:var(--cyan-wash); }
 .x-views a:hover{ color:var(--ocean-900); }
-.x-btn{ flex:none; font:600 13px var(--sans); color:#fff; background:var(--ocean-900); border:0;
-  border-radius:var(--r-sm); padding:8px 13px; cursor:pointer; }
+.x-btn{ flex:none; display:inline-block; font:600 13px var(--sans); color:#fff; background:var(--ocean-900); border:0;
+  border-radius:var(--r-sm); padding:8px 13px; cursor:pointer; text-decoration:none; }
+/* four views and the PDF button in a phone's width: the views link stays, the name goes */
+@container (max-width:30rem){ .x-bar .x-species, .x-bar .x-long{ display:none; } }
 .x-btn:hover{ background:var(--ocean-700); }
 :focus-visible{ outline:2px solid var(--ocean); outline-offset:2px; }
 
-/* ---------- two views (#211): the overview, or the report with its panel ---------- */
-body.x-on-overview .page, body.x-on-overview .x-panel, body.x-on-overview .x-line{ display:none !important; }
-body:not(.x-on-overview) .x-overview{ display:none; }
-body.x-on-overview{ padding-right:0; }
+/* ---------- four views (#211, #212): overview, report, sources, facts; the panel beside any but the overview ---------- */
+body[data-view]:not([data-view="report"]) .page{ display:none !important; }
+body:not([data-view="overview"]) .x-overview{ display:none; }
+.x-view{ display:none; }
+body[data-view="sources"] .x-sources, body[data-view="facts"] .x-factsview{ display:block; }
+body[data-view="overview"] .x-panel, body[data-view="overview"] .x-line{ display:none !important; }
+body[data-view="overview"]{ padding-right:0; }
 
 /* ---------- the overview ---------- */
 .x-overview{ max-width:52rem; margin:0 auto; padding:clamp(28px,6vw,64px) clamp(16px,4vw,32px) 72px; container-type:inline-size; }
@@ -55,6 +60,47 @@ body.x-on-overview{ padding-right:0; }
 .x-downloads b{ font-weight:600; }
 .x-downloads span{ flex:1 1 18rem; min-width:0; color:var(--slate); font-size:14px; }
 @container (max-width:40rem){ .x-steps{ grid-template-columns:1fr; gap:20px; } }
+
+/* ---------- the sources and the facts (#212) ---------- */
+.x-view{ max-width:62rem; margin:0 auto; padding:clamp(24px,5vw,48px) clamp(16px,4vw,32px) 72px; container-type:inline-size; }
+.x-view__title{ font-family:var(--serif); font-weight:500; font-size:clamp(30px,6cqi,44px); line-height:1.1; color:var(--ocean-900); margin:0 0 8px; }
+.x-view h2{ font-family:var(--serif); font-weight:500; font-size:22px; color:var(--ocean-900); margin:32px 0 10px; }
+.x-cards{ list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,22rem),1fr)); gap:14px; }
+.x-card{ min-width:0; background:var(--surface); border:1px solid var(--line); border-radius:var(--r-md); padding:16px 18px; }
+.x-card__title{ font-family:var(--serif); font-weight:500; font-size:19px; line-height:1.25; color:var(--ocean-900); margin:2px 0 4px; overflow-wrap:anywhere; }
+.x-card .x-ref{ font-size:13.5px; overflow-wrap:anywhere; }
+.x-card__facts{ margin:6px 0 10px; font-size:14px; color:var(--ink-2); }
+.x-card__out{ margin:10px 0 0; font-size:14px; }
+/* the source's folder in the package, and the files in it */
+.x-folder{ background:var(--paper); border-radius:var(--r-sm); padding:9px 11px; }
+.x-folder__path{ margin:0 0 4px; font:500 12.5px var(--mono); color:var(--ink); overflow-wrap:anywhere; }
+.x-folder__files{ list-style:none; margin:0; padding:0 0 0 16px; font-size:13.5px; }
+.x-folder__files li{ padding:2px 0; overflow-wrap:anywhere; }
+.x-folder__files a{ font-family:var(--mono); font-size:12.5px; }
+.x-folder__files span{ color:var(--slate); }
+.x-filters{ display:flex; flex-wrap:wrap; gap:10px 16px; margin:18px 0 6px; }
+.x-filters label{ display:flex; flex-direction:column; gap:3px; flex:1 1 12rem; min-width:0; font:600 12.5px var(--sans); color:var(--slate); }
+.x-filters select{ min-width:0; max-width:100%; font:400 14px var(--sans); color:var(--ink); padding:6px 8px;
+  border:1px solid var(--line); border-radius:var(--r-sm); background:var(--surface); }
+.x-count{ color:var(--slate); font-size:13.5px; margin:8px 0 10px; }
+.x-table{ width:100%; border-collapse:collapse; font-size:14px; background:var(--surface); }
+.x-table th{ text-align:left; font:600 12px var(--sans); color:var(--slate); text-transform:uppercase; letter-spacing:.04em;
+  padding:8px 10px; border-bottom:1px solid var(--line); }
+.x-table td{ padding:8px 10px; border-bottom:1px solid var(--line-soft); vertical-align:top; overflow-wrap:anywhere; }
+.x-table td.x-t__fact{ width:46%; }
+.x-table tr[hidden]{ display:none !important; }
+.x-t__in{ color:var(--kelp); font-weight:600; font-size:13px; }
+.x-table .x-why{ font-size:13px; }
+/* the status breaks between words only, so its column keeps a word's width */
+.x-table td.x-t__in, .x-table td.x-why{ overflow-wrap:normal; }
+/* a narrow view (a phone, or the panel open beside it): each fact a short block */
+@container (max-width:40rem){
+  .x-table thead{ display:none; }
+  .x-table, .x-table tbody, .x-table tr, .x-table td{ display:block; width:auto; }
+  .x-table td.x-t__fact{ width:auto; }
+  .x-table tr{ padding:10px 0; border-bottom:1px solid var(--line); }
+  .x-table td{ border:0; padding:2px 0; }
+}
 
 /* ---------- the report, as one column ---------- */
 .page{ width:auto; max-width:46rem; min-height:0; margin:24px auto; padding:clamp(18px,4vw,44px);
@@ -135,7 +181,7 @@ body.x-open{ padding-right:var(--panel); }
 }
 .x-unplaced{ border-left:3px solid var(--gold); padding-left:10px; color:var(--ink-2); }
 .x-record{ width:100%; border-collapse:collapse; font-size:14px; margin:0 0 10px; }
-.x-record th{ text-align:left; font-weight:600; color:var(--slate); width:36%; padding:6px 8px 6px 0; vertical-align:top; }
+.x-record th{ text-align:left; font-weight:600; color:var(--slate); width:36%; padding:6px 8px 6px 10px; vertical-align:top; }  /* clear of the blue edge */
 .x-record td{ padding:6px 0; border-bottom:1px solid var(--line-soft); overflow-wrap:anywhere; }
 .x-record, .x-value{ background:var(--cyan-wash); box-shadow:inset 3px 0 0 var(--ocean); padding-left:10px; }
 .x-line{ position:fixed; inset:0; width:100vw; height:100vh; z-index:25; pointer-events:none; }
