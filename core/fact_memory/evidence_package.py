@@ -493,8 +493,9 @@ def _page_shell(title: str, species: str, body: str, up: str = "../../") -> str:
             f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>'
             f'<link rel="stylesheet" href="{up}assets/gias.css"></head><body class="x-page">'
             f'<header class="x-bar"><a class="x-species" href="{up}index.html">{html.escape(species)}</a>'
-            f'<nav class="x-views" aria-label="Views"><a href="{up}index.html#overview">Overview</a>'
-            f'<a href="{up}index.html#report">Report</a></nav></header><main class="x-sheet">{body}</main>'
+            f'<nav class="x-views" aria-label="Views">'
+            + "".join(f'<a href="{up}index.html#{v.lower()}">{v}</a>' for v in ("Overview", "Report", "Sources", "Facts"))
+            + f'</nav></header><main class="x-sheet">{body}</main>'
             f"<script>{TAG_STACK_JS}giasStackTags();addEventListener('resize',function(){{giasStackTags();}});"
             f"{_FOCUS_JS}</script></body></html>")
 
@@ -1231,6 +1232,9 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
         if e["field_kind"] in FACT_KINDS:
             rows[e["source_id"]].append(e)
     raw_bodies: Dict[str, tuple] = {}
+    # What each source's folder holds, as written: index.html's Sources view links
+    # each file (#212), so it lists only files that are in the package.
+    listing: Dict[str, List[List[str]]] = defaultdict(list)
     root = out_path.stem
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # A unique temp file: two tabs building the same package never write one file.
@@ -1252,9 +1256,11 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
             if src["source_type"] != "database":
                 continue
             rel = src["file"].split(f"{universal_id}/", 1)[1]
+            listing[src["source_id"]].append([f"{_DATABASES}/{Path(rel).parent.name}/index.html", "its records, each fact marked"])
             if (raw_dir / rel).is_file():
                 z.write(raw_dir / rel, f"{root}/{_DATABASES}/{rel}")
                 raw_bodies[src["source_id"]] = (f"{_DATABASES}/{rel}", (raw_dir / rel).read_text(encoding="utf-8"))
+                listing[src["source_id"]].append([f"{_DATABASES}/{rel}", "the reply, as the database sent it"])
             by_db[Path(rel).parent.name].append(src)
         for db, sources in sorted(by_db.items()):
             put(f"{_DATABASES}/{db}/index.html", _database_page(db, sources, rows, files, species))
@@ -1267,19 +1273,22 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
             passages = [e for e in memory["evidence"] if e["source_id"] == sid]
             pdf = workspace / "research_pdfs" / f"{src['local_id']}.pdf"
             has_pdf = full_text_allowed(src, full_text) and pdf.is_file()
+            listing[sid].append([f"{folder}/index.html", "the paper with its passages marked"])
             if has_pdf:
                 z.write(pdf, f"{root}/{folder}/paper.pdf")
+                listing[sid].append([f"{folder}/paper.pdf", "the PDF"])
             put(f"{folder}/index.html", _paper_page(src, passages, pages.get(sid), has_pdf, species))
             if sid in texts:
                 put(f"{folder}/paper.js", f"GIAS.paper({_js(sid)}, {_js(texts[sid])});\n")
             text = markdown.get(src["local_id"]) if full_text_allowed(src, full_text) else None
             put(f"{folder}/paper.md", _paper_md(src, passages, text, feeds.get(sid, "")))
+            listing[sid].append([f"{folder}/paper.md", "the same as Markdown, for notes apps"])
         for path, note in notes.items():
             put(path, note)
 
-        # What index.html shows: every fact, source and topic, and which papers
-        # have a text to load (index.html reads it with <script src>, #209).
-        put(f"{_DATA}/index.js", f"window.GIAS_DATA = {_js({**export_index(memory), 'texts': sorted(texts)})};\n")
+        # What index.html shows: every fact, source and topic, which papers have a
+        # text to load, and each source's files (index.html reads it with <script src>, #209).
+        put(f"{_DATA}/index.js", f"window.GIAS_DATA = {_js({**export_index(memory), 'texts': sorted(texts), 'files': listing})};\n")
         put("README.txt", _README.format(species=species))
         put(f"{_DATA}/README.txt", _DATA_README)
         fact_rows = _export_facts(memory)
