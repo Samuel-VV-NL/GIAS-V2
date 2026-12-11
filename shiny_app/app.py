@@ -186,13 +186,13 @@ def _reports_dir() -> Path:
 
 
 def _build_evidence_package(species_name: str, universal_id: str, report_filename: str, full_text: bool,
-                            report_topics: list[str], report_pages: dict | None = None) -> str | None:
-    """Evidence package zip (#57, #104) next to the report, with the report inside;
-    returns its file name. None if it fails: the report is still kept."""
+                            report_topics: list[str], report_files: dict | None = None) -> str | None:
+    """The report package zip (#57, #208): the folder index.html navigates, with the
+    PDF inside; returns its file name. None if it fails: the PDF is still kept."""
     stem = _UNSAFE_NAME_CHARS.sub("_", f"{species_name}_GIAS_{datetime.now():%Y-%m-%d_%H%M}").strip("._")
     try:
         build_package(get_session_cache_base(create=False), universal_id, _reports_dir() / f"{stem}.zip",
-                      _reports_dir() / report_filename, full_text, report_topics, report_pages)
+                      _reports_dir() / report_filename, full_text, report_topics, report_files)
     except Exception:
         logger.exception("Evidence package failed")
         return None
@@ -202,7 +202,7 @@ def _build_evidence_package(species_name: str, universal_id: str, report_filenam
 def _build_report(species_name: str, universal_id: str, categories: list[str], reference_style: str,
                   full_text: bool, update) -> dict:
     """Report job: the report pipeline, PDF saved in the workspace, then the
-    evidence package built with it (#104).
+    report package built with it (#104, #208).
 
     The PDF and its build inputs go into workspace state, so a refresh, a second
     tab or a restart still finds the last report (#94).
@@ -219,26 +219,20 @@ def _build_report(species_name: str, universal_id: str, categories: list[str], r
         selected_categories=["taxonomic_identity", *categories],
         reference_style=reference_style,
         progress_callback=lambda fraction, message: update(fraction=fraction, message=message),
-        full_text=full_text,  # the interactive file shows full texts on the same terms as the package
     )
     if not result.get("success"):
         raise RuntimeError(result.get("error", "Report generation failed"))
     filename = _UNSAFE_NAME_CHARS.sub("_", result["report_filename"]).strip("._") or "report.pdf"
     (_reports_dir() / filename).write_bytes(result["pdf_bytes"])
-    # The interactive file (#209) beside it. When it failed, the reason is logged and
-    # kept, and the Report page shows it: never a silent PDF-only result.
-    html_name = None
-    if result.get("html_bytes"):
-        html_name = _UNSAFE_NAME_CHARS.sub("_", result["html_filename"]).strip("._") or "report.html"
-        (_reports_dir() / html_name).write_bytes(result["html_bytes"])
-    else:
-        logger.warning("Interactive report failed for %s: %s", universal_id, result.get("html_error"))
+    # index.html for the package (#209). When it failed, the reason is logged and
+    # kept, and the Report page shows it: never a silent package without it.
+    if not result.get("html_files"):
+        logger.warning("index.html failed for %s: %s", universal_id, result.get("html_error"))
     report = {
         "filename": filename,
-        "html": html_name,
-        "html_error": result.get("html_error") if not html_name else None,
+        "html_error": None if result.get("html_files") else result.get("html_error"),
         "package": _build_evidence_package(species_name, universal_id, filename, full_text,
-                                           result.get("categories_included", []), result.get("chapter_pages")),
+                                           result.get("categories_included", []), result.get("html_files")),
         "full_text": full_text,
         "universal_id": universal_id,
         "categories": list(categories),
@@ -465,7 +459,7 @@ def _research_pdf_dir() -> Path:
     return get_session_cache_subdirectory(PDF_SUBDIR)
 
 
-_SERVED_TYPES = {".pdf": "application/pdf", ".zip": "application/zip", ".html": "text/html",
+_SERVED_TYPES = {".pdf": "application/pdf", ".zip": "application/zip",
                  ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".png": "image/png"}
 
 
@@ -489,9 +483,7 @@ def _file_handler(folder: Path):
         media_type = _SERVED_TYPES.get(Path(name).suffix)
         if not _served_name(name) or not media_type or not path.is_file():
             return PlainTextResponse("Not found", status_code=404)
-        # The interactive report (#209) runs its own script: only ever saved, never
-        # opened on the app's address.
-        disposition = "attachment" if request.query_params.get("download") or path.suffix == ".html" else "inline"
+        disposition = "attachment" if request.query_params.get("download") else "inline"
         return FileResponse(path, media_type=media_type, filename=name, content_disposition_type=disposition)
 
     return serve
@@ -1550,20 +1542,20 @@ def server(input, output, session):
         return ui.div(
             ui.div(
                 ui.span(ui.strong("Report ready"), f" · {len(report['categories_included'])} topic(s) · {REFERENCE_STYLES[report['reference_style']]}"),
+                # The package is the report (#208, #213); the PDF alone, a small link to the same file.
                 ui.div(
-                    download("⬇ Interactive report (.html)", report["html"], "btn-primary") if report.get("html") else None,
-                    download("⬇ Download PDF", report["filename"], "btn-outline-primary" if report.get("html") else "btn-primary"),
-                    download("⬇ Evidence package (zip)", package, "btn-outline-primary") if package else None,
-                    class_="d-flex flex-wrap gap-2",
+                    download("⬇ Download the report (.zip)", package, "btn-primary") if package else None,
+                    download("PDF only", report["filename"], "btn-link" if package else "btn-primary"),
+                    class_="d-flex flex-wrap align-items-center gap-2",
                 ),
                 class_="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2",
             ),
-            None if report.get("html") else ui.p(
-                "No interactive report with this report: "
-                + (f"it failed ({report['html_error']})." if report.get("html_error") else "built before it existed.")
-                + " Rebuild to make one.", class_="text-warning small"),
-            None if package else ui.p("No evidence package with this report: rebuild to make one.",
-                                      class_="gias-muted small"),
+            ui.p("Extract the zip, then open index.html in the folder: the report, with every fact one click "
+                 "from its paper or database record.", class_="gias-muted small") if package else None,
+            ui.p("The package has no index.html: it failed (" + report["html_error"] + "). Rebuild to try again.",
+                 class_="text-warning small") if package and report.get("html_error") else None,
+            None if package else ui.p("No report package with this report: rebuild to make one.",
+                                      class_="text-warning small"),
             _pdf_iframe(route, report["filename"]),
         )
 

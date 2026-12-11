@@ -31,8 +31,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>GIAS Report · {{ report.species.name }}</title>
-  {#- the interactive file (#209) carries its styles inline: it opens with no other files -#}
-  {% if inline_css %}<style>{{ inline_css }}</style>{% else %}<link rel="stylesheet" href="report.css" />{% endif %}
+  {#- index.html (#209) loads its styles from assets/ beside it; WeasyPrint reads report.css -#}
+  {% if interactive %}<link rel="stylesheet" href="assets/gias.css" />{% else %}<link rel="stylesheet" href="report.css" />{% endif %}
 </head>
 <body>
   {% block shell_top %}{% endblock %}
@@ -41,7 +41,7 @@
       viewers drop links into local files (Zen/Firefox, Chrome: #202), so the PDF's
       links stay inside the PDF or go online. -#}
   {% macro evidence(href, text, cls="evidence__passage") -%}
-  {%- if interactive %}<a class="{{ cls }}" href="{{ href|package_link }}">&#9656; {{ text }}</a>
+  {%- if interactive %}<a class="{{ cls }}" href="{{ href }}">&#9656; {{ text }}</a>
   {%- else %}<span class="{{ cls }}">{{ text }} in the interactive report</span>{% endif -%}
   {%- endmacro %}
 
@@ -62,7 +62,7 @@
   {% macro cite(c) -%}
   {%- if c and report.include.provenance -%}
     {%- if c.sup %}<sup>{% else %} {{ c.open }}{% endif -%}
-    {%- for p in c.parts %}{% if not loop.first %}{{ c.sep }}{% endif %}<a class="cite" href="{{ p.href|package_link if interactive else '#' ~ p.ref }}">{{ p.text }}</a>{% endfor -%}
+    {%- for p in c.parts %}{% if not loop.first %}{{ c.sep }}{% endif %}<a class="cite" href="{{ p.href if interactive else '#' ~ p.ref }}">{{ p.text }}</a>{% endfor -%}
     {%- if c.sup %}</sup>{% else %}{{ c.close }}{% endif -%}
   {%- endif -%}
   {%- endmacro %}
@@ -223,7 +223,7 @@
       {% endif %}
       {#- the sources this chapter rests on, each opening its file in the package (#202) -#}
       {% if sec.sources_line and report.include.provenance %}
-      <p class="chapter-sources">From {% for c in sec.sources_line %}<a class="src {{ 'is-paper' if c.paper else 'is-' ~ c.label|lower }}" {% if interactive %} href="{{ c.href|package_link }}"{% elif c.ref %} href="#{{ c.ref }}"{% endif %}>{{ '¶' if c.paper else '◆' }} {{ c.label }}<b class="src__ref">{{ c.n }}</b></a>{% endfor %}</p>
+      <p class="chapter-sources">From {% for c in sec.sources_line %}<a class="src {{ 'is-paper' if c.paper else 'is-' ~ c.label|lower }}" {% if interactive %} href="{{ c.href }}"{% elif c.ref %} href="#{{ c.ref }}"{% endif %}>{{ '¶' if c.paper else '◆' }} {{ c.label }}<b class="src__ref">{{ c.n }}</b></a>{% endfor %}</p>
       {% endif %}
       {# Figures (#199): the distribution maps, then the dashboard's charts, each with its code-written takeaway #}
       {% if sec.is_distribution %}
