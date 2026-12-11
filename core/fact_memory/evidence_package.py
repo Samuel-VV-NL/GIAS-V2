@@ -196,6 +196,23 @@ def full_text_allowed(src: dict, full_text: bool) -> bool:
     return full_text or bool(src.get("user_upload"))
 
 
+def _paper_pdf(workspace: Path, src: dict) -> Path:
+    """Where a paper's PDF sits in the workspace (it may not be there)."""
+    return workspace / "research_pdfs" / f"{src['local_id']}.pdf"
+
+
+def own_use_adds(workspace: Path, universal_id: str) -> bool:
+    """True when a package for the user's own use holds more than one for sharing
+    (#213): a paper the user did not upload has its text or its PDF in the
+    workspace. Otherwise the two would be the same, and one download is enough."""
+    workspace = Path(workspace)
+    memory = load_memory(workspace, universal_id)
+    markdown = paper_markdown(workspace, universal_id)
+    return any(src["source_type"] == "literature" and not full_text_allowed(src, False)
+               and (markdown.get(src.get("local_id")) or _paper_pdf(workspace, src).is_file())
+               for src in memory["sources"])
+
+
 def _spans(passages: List[dict]) -> List[dict]:
     """The highlight spans of a paper's placed passages (stored char positions)."""
     return [{"start": p["char_start"], "end": p["char_end"], "fact_id": p["fact_id"],
@@ -1052,7 +1069,16 @@ _README = """GIAS evidence package: {species}
 Extract the whole folder first, then open index.html in it. It holds the report
 and links every statement to the passage or database record it came from.
 papers/, databases/ and data/ beside it can also be opened on their own.
+{use}
 """
+
+# Which download this is (#213): said in the README and on index.html's overview.
+_FOR_SHARING = """
+Made for sharing: a paper GIAS found online comes as its citation and the
+passages GIAS read (its licence is unknown); papers you uploaded come in full."""
+_FOR_OWN_USE = """
+Made for your own use: every paper comes in full, with its PDF where GIAS has
+it. Check each paper's licence before you pass this package on."""
 
 _DATA_README = """GIAS evidence package: the data layer
 =====================================
@@ -1271,7 +1297,7 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
                 continue
             sid, folder = src["source_id"], folders[src["source_id"]]
             passages = [e for e in memory["evidence"] if e["source_id"] == sid]
-            pdf = workspace / "research_pdfs" / f"{src['local_id']}.pdf"
+            pdf = _paper_pdf(workspace, src)
             has_pdf = full_text_allowed(src, full_text) and pdf.is_file()
             listing[sid].append([f"{folder}/index.html", "the paper with its passages marked"])
             if has_pdf:
@@ -1288,8 +1314,8 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
 
         # What index.html shows: every fact, source and topic, which papers have a
         # text to load, and each source's files (index.html reads it with <script src>, #209).
-        put(f"{_DATA}/index.js", f"window.GIAS_DATA = {_js({**export_index(memory), 'texts': sorted(texts), 'files': listing})};\n")
-        put("README.txt", _README.format(species=species))
+        put(f"{_DATA}/index.js", f"window.GIAS_DATA = {_js({**export_index(memory), 'texts': sorted(texts), 'files': listing, 'own_use': full_text})};\n")
+        put("README.txt", _README.format(species=species, use=_FOR_OWN_USE if full_text else _FOR_SHARING))
         put(f"{_DATA}/README.txt", _DATA_README)
         fact_rows = _export_facts(memory)
         put(f"{_DATA}/facts.jsonl", "".join(json.dumps(e, ensure_ascii=False, default=str) + "\n"

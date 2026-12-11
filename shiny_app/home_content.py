@@ -88,9 +88,9 @@ ready to export as a structured PDF.
 **What to do:**
 1. Choose which **topics** to include — uncheck anything not relevant to your brief.
 2. Pick a **reference style** (Numbered, APA, Harvard, Vancouver).
-3. Leave **Full text of every paper** off unless the package is for your own use.
-4. Click **Build report** — the PDF preview appears when it is done.
-5. Download the **report (zip)**, or the **PDF only**.
+3. Click **Build report** — the PDF preview appears when it is done.
+4. Download the report (zip) **to share**, or **for your own use** (every paper in
+   full, with its PDF: check the licences before you pass it on), or the **PDF only**.
 
 **The report package:** extract the zip and open `index.html`. It is the report,
 with every citation one click from the passage in its paper (highlighted) or the

@@ -80,6 +80,8 @@
     if (!f) return [h("h2", { class: "x-title" }, "Fact not found"), h("p", { class: "x-note" }, `This file holds no fact ${id}.`)];
     const src = DATA.sources[f.source] || { name: f.source, type: "", citation: "", url: "" };
     const paper = src.type === "literature";
+    // the paper's PDF, when this package holds it (#213: the licence rule decides)
+    const pdf = paper && ((DATA.files || {})[f.source] || []).some(([p]) => p === `${src.folder}paper.pdf`) ? `${src.folder}paper.pdf` : null;
     return [
       // stays at the top while the paper scrolls under it
       h("div", { class: "x-head" },
@@ -89,6 +91,7 @@
         src.citation && src.citation !== src.name ? h("p", { class: "x-ref" }, src.citation) : null,
         h("p", { class: "x-actions" },
           h("a", { href: f.at }, paper ? "Open the paper's page" : "Open the database page"), " ",
+          pdf ? [h("a", { href: pdf }, "Open the PDF"), " "] : null,
           src.url ? h("a", { href: src.url, target: "_blank", rel: "noopener" }, paper ? "Open at the publisher" : `Open on ${src.name.split(" ")[0]}`) : null),
         h("p", { class: "x-status" }, h("code", {}, id), " ", statusText(f, src))),
       h("p", { class: "x-field" }, `${topicLabel(f.topic)}: ${f.field || "value"}`),
@@ -389,6 +392,13 @@
     if (!open(location.hash)) close();
   });
   view();
+
+  // A package made for the user's own use says so where it is opened (#213).
+  if (DATA.own_use) {
+    document.querySelector(".x-ov__built")?.after(h("p", { class: "x-own", role: "note" },
+      "Made for your own use: every paper comes in full, with its PDF where GIAS has it. "
+      + "Check each paper's licence before you pass this package on."));
+  }
 
   panel.querySelector(".x-close").addEventListener("click", close);
   addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) close(); });
