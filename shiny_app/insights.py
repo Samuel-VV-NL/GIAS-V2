@@ -51,7 +51,7 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "impacts": views.impacts(memory),
         "pathways": views.pathways(memory),
         "provenance": views.provenance(memory),
-        # The same graph as the evidence package's provenance.html (#104); a click opens a dot's facts (#197).
+        # The same graph as the report package's overview (index.html, #211); a click opens a dot's facts (#197).
         "graph": provenance_graph_html(memory, report_topics=report_topics, click_input=GRAPH_INPUT),
     }
     # Charts from the same rows (#142); each keeps its table as fallback and for reading.
@@ -240,15 +240,15 @@ def provenance_ui(p: dict):
 
 
 def package_ui():
-    """Evidence package (#57, #104) option on the Report sidebar: the package is
+    """Report package (#57, #208) option on the Report sidebar: the package is
     built with every report; only the full-text choice is the user's."""
     return ui.div(
-        ui.p(shell.with_help("Built with the report: one zip with the report, every fact and its source. "
-                             "Unzip, then open START_HERE.html.",
-                             "START_HERE.html explains every folder. provenance.html shows which sources each "
-                             "section rests on, down to each fact. Papers come with their passages highlighted, "
-                             "databases with their replies as received, and data/ holds the facts as CSV and "
-                             "SQLite, every column explained."),
+        ui.p(shell.with_help("Built with the report: one zip holding a folder with the report and every fact "
+                             "behind it. Extract it, then open index.html.",
+                             "index.html is the report: click any citation to see the passage in its paper, "
+                             "highlighted, or the database record. Each paper has its own folder (papers/) with "
+                             "its page and, where allowed, its PDF; databases/ holds the replies as received; "
+                             "data/ holds the facts as CSV and SQLite, every column explained."),
              class_="small"),
         ui.input_switch("evidence_full_text", "Include each paper's full text", value=False),
         # Visible, not behind a help icon (#186): what the switch adds and why it starts off.

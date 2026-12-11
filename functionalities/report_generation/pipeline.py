@@ -101,7 +101,6 @@ def run_report_generation_pipeline(
     reference_style: str = "numbered",
     include: Optional[Dict[str, Any]] = None,
     progress_callback=None,
-    full_text: bool = False,
 ) -> Dict[str, Any]:
     """
     Run the Report Generation Pipeline (RGP).
@@ -113,8 +112,6 @@ def run_report_generation_pipeline(
         reference_style: "numbered", "apa", "harvard", or "vancouver_superscript"
         include: Optional dict controlling which report sections render.
             Keys: "provenance", "conflicts", "map", "phylopic" — all default True.
-        full_text: show every paper's full text, highlighted, in the interactive
-            file (the user's own use; #57). Off: only the user's uploads.
 
     Returns:
         Dict with:
@@ -122,7 +119,6 @@ def run_report_generation_pipeline(
             - pdf_bytes: bytes (if successful)
             - report_filename: str (if successful)
             - categories_included: List[str] (if successful)
-            - chapter_pages: {topic: first page of its chapter} (if successful)
             - error: str (if failed)
     """
     # Merge caller's include flags over the defaults (None → all on).
@@ -228,20 +224,20 @@ def run_report_generation_pipeline(
                 citation_map=citation_map,
                 include=effective_include,
                 assets_dir=assets_dir,
-                full_text=full_text,
             )
-            pdf_bytes, chapter_pages = render_report_pdf(context)
-            # The interactive file (#209), inside the same assets folder (its images
-            # are inlined from there). Its failure never costs the PDF.
+            pdf_bytes = render_report_pdf(context)
+            # index.html and its assets for the folder package (#209, #212), inside the
+            # same assets folder (its images are copied from there). Its failure never
+            # costs the PDF.
             html_error = None
             try:
-                html_str = render_report_html(context, pdf_bytes, pdf_filename)
+                html_files = render_report_html(context)
             except Exception as e:
                 html_error = f"{type(e).__name__}: {e}"
                 print(f"\nERROR RGP: interactive report failed: {html_error}")
                 import traceback
                 traceback.print_exc()
-                html_str = None
+                html_files = None
 
         # ====================================================================
         # RETURN SUCCESS
@@ -250,14 +246,12 @@ def run_report_generation_pipeline(
             'success': True,
             'pdf_bytes': pdf_bytes,
             'report_filename': pdf_filename,
-            # the interactive file (#209), or None when it failed (the PDF still stands);
-            # html_error says why, so the Report page can show it
-            'html_bytes': html_str.encode("utf-8") if html_str else None,
-            'html_filename': pdf_filename.removesuffix(".pdf") + ".html",
+            # index.html and its assets/ for the package (#212), or None when they
+            # failed (the PDF still stands); html_error says why, so the Report page
+            # can show it
+            'html_files': html_files,
             'html_error': html_error,
             'categories_included': categories_included,
-            # {topic: page its chapter starts on}: the evidence package links to it (#202)
-            'chapter_pages': chapter_pages,
         }
 
     except Exception as e:

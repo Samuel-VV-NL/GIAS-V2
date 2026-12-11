@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 The GIAS Authors
 //
-// The interactive file (#209). A citation, a chapter's "all facts" link, a source
-// chip or a reference opens the panel beside the report: #fact/<id> one fact,
-// #topic/<key> a chapter's facts, #source/<id> one source's facts, #facts all.
-// The links are in the address, so the browser's Back button and a link from
-// outside (file.html#fact/F-...) work too. Text from the data goes in as text,
-// never as HTML; the one exception is a paper's highlighted text (#210), which the
-// renderer built with markdown-it, raw HTML off, every value escaped.
+// index.html, the navigator of the folder package (#209, #212). A citation, a
+// chapter's "all facts" link, a source chip or a reference opens the panel beside
+// the report: #fact/<id> one fact, #topic/<key> a chapter's facts, #source/<id> one
+// source's facts, #facts all. The links are in the address, so the browser's Back
+// button and a link from outside (index.html#fact/F-...) work too.
+// The facts come from data/index.js; a paper's highlighted text loads from its own
+// folder (papers/<folder>/paper.js) the first time it is opened, so only opened
+// papers sit in memory. Text from the data goes in as text, never as HTML; the one
+// exception is a paper's highlighted text (#210), which the package built with
+// markdown-it, raw HTML off, every value escaped.
 (() => {
-  const DATA = JSON.parse(document.getElementById("x-data").textContent);
+  const DATA = window.GIAS_DATA;
+  if (!DATA) return;  // opened without its folder: index.html's own notice says so
   const panel = document.querySelector(".x-panel");
   const body = panel.querySelector(".x-panel__body");
   const ROUTE = /^#(fact|topic|source|facts)(?:\/(.*))?$/;
@@ -21,6 +25,22 @@
   // screen, also on Back/Forward (which the page handles itself, not the browser).
   let anchor = null;
   history.scrollRestoration = "manual";
+
+  // Paper texts, loaded on demand: papers/<folder>/paper.js calls GIAS.paper(id, html).
+  const texts = {}, waiting = {};
+  window.GIAS = {
+    paper(id, html) { texts[id] = html; (waiting[id] || []).forEach((w) => w.done()); delete waiting[id]; },
+  };
+  function loadPaper(id, done, fail) {
+    if (id in texts) return done();
+    const first = !waiting[id];
+    (waiting[id] = waiting[id] || []).push({ done, fail });
+    if (!first) return;
+    const s = document.createElement("script");
+    s.src = DATA.sources[id].folder + "paper.js";
+    s.onerror = () => { (waiting[id] || []).forEach((w) => w.fail()); delete waiting[id]; s.remove(); };
+    document.head.append(s);
+  }
 
   const shown = (el) => el && el.isConnected && el.offsetParent !== null;
   function keepInView(change) {
@@ -38,13 +58,14 @@
   const topicLabel = (t) => DATA.topics[t] || t;
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-  function statusText(f, src) {
-    if (f.counted) return "Counted in this report.";
-    if (f.status === "removed") return "Removed by the verifier: not counted.";
-    if (f.status === "dropped") return "Dropped (empty, a duplicate or a code default): not counted.";
-    return src && src.type === "literature" ? "Kept by the verifier but not used (unticked, or its paper was not merged): not counted."
-                                             : "Not counted in this report.";
+  // Why a fact is not counted: the fact view says it, and so does each "Not counted" list item.
+  function whyNot(f, src) {
+    if (f.status === "removed") return "Removed by the verifier";
+    if (f.status === "dropped") return "Dropped (empty, a duplicate or a code default)";
+    return src && src.type === "literature" ? "Kept by the verifier but not used (unticked, or its paper was not merged)"
+                                             : "Not counted in this report";
   }
+  const statusText = (f, src) => (f.counted ? "Counted in this report." : `${whyNot(f, src)}: not counted.`);
 
   function factView(id) {
     const f = DATA.facts[id];
@@ -58,7 +79,9 @@
                                           : `Database record${src.retrieved ? `, retrieved ${src.retrieved}` : ""}`),
         h("h2", { class: "x-title" }, src.name),
         src.citation && src.citation !== src.name ? h("p", { class: "x-ref" }, src.citation) : null,
-        src.url ? h("p", { class: "x-actions" }, h("a", { href: src.url, target: "_blank", rel: "noopener" }, paper ? "Open at the publisher" : `Open on ${src.name.split(" ")[0]}`)) : null,
+        h("p", { class: "x-actions" },
+          h("a", { href: f.at }, paper ? "Open the paper's page" : "Open the database page"), " ",
+          src.url ? h("a", { href: src.url, target: "_blank", rel: "noopener" }, paper ? "Open at the publisher" : `Open on ${src.name.split(" ")[0]}`) : null),
         h("p", { class: "x-status" }, h("code", {}, id), " ", statusText(f, src))),
       h("p", { class: "x-field" }, `${topicLabel(f.topic)}: ${f.field || "value"}`),
       paper ? paperEvidence(f) : recordEvidence(f),
@@ -70,15 +93,36 @@
 
   // A paper fact: the paper's own text, scrolled to the passage, highlighted from
   // its stored char positions (never searched). Without full text (licence), or
-  // when the passage has no position, the passage as stored, saying why.
+  // when the passage has no position, the passage as stored, saying why. The text
+  // itself fills the slot once its paper.js has loaded (fillPaper).
   function paperEvidence(f) {
-    const text = DATA.papers[f.source];
     const quote = h("blockquote", { class: "x-quote", "data-target": "" }, f.quote || f.value);
-    if (!text) return [quote, h("p", { class: "x-note" }, "The paper's full text is not in this file (its licence is unknown): this is the passage as GIAS extracted it.")];
-    const paper = h("div", { class: "x-paper", "data-paper": "" });
-    paper.innerHTML = text;  // built by the renderer: markdown-it, raw HTML off, escaped
-    if (f.placed) return [paper];
-    return [h("p", { class: "x-note x-unplaced" }, "GIAS could not place this passage in the paper's text, so here it is as stored:"), quote, paper];
+    if (!DATA.texts.includes(f.source)) {
+      return [quote, h("p", { class: "x-note" }, "The paper's full text is not in this package (its licence is unknown): this is the passage as GIAS extracted it.")];
+    }
+    const slot = h("div", { class: "x-paper", "data-paper": "" }, h("p", { class: "x-note" }, "Opening the paper…"));
+    if (f.placed) return [slot];
+    return [h("p", { class: "x-note x-unplaced" }, "GIAS could not place this passage in the paper's text, so here it is as stored:"), quote, slot];
+  }
+
+  // The paper's text into its slot, then its passage in focus; a missing folder named.
+  function fillPaper(id) {
+    const f = DATA.facts[id];
+    loadPaper(f.source, () => {
+      const slot = body.querySelector("[data-paper]");
+      if (!slot || location.hash !== `#fact/${id}`) return;  // the reader moved on
+      slot.innerHTML = texts[f.source];  // built by the package: markdown-it, raw HTML off, escaped
+      focusFact(id);
+      showTarget();
+    }, () => {
+      const slot = body.querySelector("[data-paper]");
+      if (!slot) return;
+      const folder = DATA.sources[f.source].folder;
+      slot.replaceWith(h("p", { class: "x-note x-unplaced" }, `This paper's folder (${folder}) is missing: keep the package folder together. The passage, as GIAS extracted it:`),
+                       h("blockquote", { class: "x-quote", "data-target": "" }, f.quote || f.value));
+      focusFact(id);
+      showTarget();
+    });
   }
 
   // A database fact: the record at the reply's JSON pointer, as received.
@@ -128,8 +172,10 @@
     if (!show) { path.setAttribute("d", ""); dot.setAttribute("r", 0); return; }
     const a = anchor.getBoundingClientRect(), page = anchor.closest(".page")?.getBoundingClientRect() || a;
     const t = target.getBoundingClientRect(), b = body.getBoundingClientRect();
+    // the citation counts as on screen against the panel's own edges; the sticky
+    // header only limits where the line may end (#226)
+    if (a.bottom < b.top || a.top > b.bottom) { path.setAttribute("d", ""); dot.setAttribute("r", 0); return; }
     const p = { left: b.left, bottom: b.bottom, top: b.top + (body.querySelector(".x-head")?.offsetHeight || 0) };
-    if (a.bottom < p.top || a.top > p.bottom) { path.setAttribute("d", ""); dot.setAttribute("r", 0); return; }
     const x1 = Math.min(page.right + 8, p.left - 8), y1 = a.top + a.height / 2;
     const x2 = Math.max(p.left + 6, t.left - 4);
     const y2raw = t.top + Math.min(t.height, 24) / 2, y2 = Math.max(p.top + 8, Math.min(p.bottom - 8, y2raw));
@@ -162,7 +208,8 @@
           const src = DATA.sources[f.source] || { name: f.source };
           const text = f.value.length > 220 ? `${f.value.slice(0, 219)}…` : f.value;
           return h("li", {}, h("a", { href: `#fact/${id}` }, text || id), " ",
-                   h("span", { class: "x-src" }, `${src.name}${f.page ? `, p. ${f.page}` : ""}`));
+                   h("span", { class: "x-src" }, `${src.name}${f.page ? `, p. ${f.page}` : ""}`),
+                   f.counted ? null : [" ", h("span", { class: "x-why" }, `— ${whyNot(f, src)}`)]);
         })),
       ]);
     }
@@ -201,6 +248,7 @@
     if (m[1] === "fact") focusFact(m[2]);
     body.focus({ preventScroll: true });
     showTarget();
+    if (m[1] === "fact" && body.querySelector("[data-paper]")) fillPaper(m[2]);
     return true;
   }
 
@@ -235,48 +283,8 @@
   });
   view();
 
-  // The provenance graph's dots open their topic or source here: its own script
-  // follows only page links, so a click on a dot with an in-file route is taken first.
-  const net = document.querySelector(".x-graph svg.net");
-  if (net) {
-    const go = (e) => {
-      const dot = e.target.closest(".gnode");
-      const href = dot && dot.dataset.href;
-      if (!href || !ROUTE.test(href)) return;
-      if (e.type === "keydown" && e.key !== "Enter") return;
-      e.stopImmediatePropagation();
-      location.hash = href;
-    };
-    net.addEventListener("click", go, true);
-    net.addEventListener("keydown", go, true);
-  }
   panel.querySelector(".x-close").addEventListener("click", close);
   addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) close(); });
   if (location.hash) open(location.hash);
 
-  function save(blob, name) {
-    const url = URL.createObjectURL(blob);
-    const a = h("a", { href: url, download: name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-  }
-  // Export to PDF: the PDF travels inside the file (built once, with it); this saves it.
-  document.querySelectorAll("[data-download-pdf]").forEach((b) => b.addEventListener("click", () => {
-    const el = document.getElementById("x-pdf");
-    save(new Blob([Uint8Array.from(atob(el.textContent.trim()), (c) => c.charCodeAt(0))], { type: "application/pdf" }),
-         el.dataset.filename);
-  }));
-  // Every fact as a spreadsheet, from the facts this file holds (one row each).
-  document.querySelectorAll("[data-download-csv]").forEach((b) => b.addEventListener("click", () => {
-    const cols = ["fact_id", "topic", "field", "value", "source", "source_type", "status", "counted", "page", "locator", "quote"];
-    const cell = (v) => { const s = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const rows = Object.entries(DATA.facts).map(([id, f]) => {
-      const src = DATA.sources[f.source] || { name: f.source, type: "" };
-      return [id, topicLabel(f.topic), f.field, f.value, src.name, src.type, f.status, f.counted, f.page, f.locator, f.quote].map(cell).join(",");
-    });
-    const name = document.getElementById("x-pdf").dataset.filename.replace(/\.pdf$/, "") + "_facts.csv";
-    save(new Blob(["\ufeff" + [cols.join(","), ...rows].join("\n")], { type: "text/csv" }), name);
-  }));
 })();

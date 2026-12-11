@@ -90,13 +90,13 @@ ready to export as a structured PDF.
 2. Pick a **reference style** (Numbered, APA, Harvard, Vancouver).
 3. Leave **Full text of every paper** off unless the package is for your own use.
 4. Click **Build report** — the PDF preview appears when it is done.
-5. Download the **PDF**, or the **evidence package (zip)**: the same report plus
-   every fact behind it.
+5. Download the **report (zip)**, or the **PDF only**.
 
-**The evidence package:** unzip it and open `START_HERE.html`. It explains every
-folder; `provenance.html` shows which sources each report section rests on, down
-to each fact and its highlighted passage; `data/facts.csv` holds the facts for a
-spreadsheet, with every column explained in `data/README.txt`.
+**The report package:** extract the zip and open `index.html`. It is the report,
+with every citation one click from the passage in its paper (highlighted) or the
+database record. Each paper has its own folder in `papers/` (its page and, where
+allowed, its PDF); `data/facts.csv` holds the facts for a spreadsheet, with every
+column explained in `data/README.txt`.
 
 The structured mode uses no AI in report assembly — every sentence traces to a
 specific source record.

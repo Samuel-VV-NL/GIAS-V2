@@ -1,10 +1,11 @@
 {# SPDX-License-Identifier: Apache-2.0 #}
 {# Copyright 2026 The GIAS Authors #}
 
-{#- The interactive file (#209): report.html.jinja itself, for the screen, with a
-    top bar and the panel that a citation, a chapter's facts or a source opens.
-    Everything the file needs is inside it: styles and fonts (inline_css), the
-    facts it shows (data_json, read by export.js), the PDF (pdf_b64). -#}
+{#- index.html (#209, #212): report.html.jinja itself, for the screen, as the
+    navigator of the folder package: a top bar, the overview, and the panel that
+    a citation, a chapter's facts or a source opens. It loads assets/ (styles,
+    fonts, script, images) and data/index.js beside it; each paper's text loads
+    from its own folder when opened. -#}
 {% extends "report.html.jinja" %}
 
 {% block shell_top %}
@@ -15,7 +16,7 @@
     <a href="#report" data-view="report">Report</a>
   </nav>
   {#- the PDF is a copy of this report for print and email: the same template, saved from inside the file -#}
-  <button class="x-btn" type="button" data-download-pdf title="Save this report as a PDF, for printing or sending on">Export to PDF</button>
+  <a class="x-btn" href="report.pdf" title="The same report as a PDF, for printing or sending on">Export to PDF</a>
 </header>
 
 {#- The overview (#211): what this is, how to use it, where the facts come from,
@@ -32,7 +33,7 @@
       <p><a class="x-btn x-btn--quiet" href="#report">Open the report</a></p></li>
     <li><h3>Click a citation</h3><p>Every number in brackets is a link{% if report.glance and report.glance[0].cite %}, like the ones in this sentence from the report{% endif %}.</p>
       {#- the report's first summary sentence and its real citation (the parent's cite macro is not visible in a block) -#}
-      {% if report.glance and report.glance[0].cite %}{% set g = report.glance[0] %}{% set c = g.cite %}<p class="x-demo">{{ g.text|emphasis }} {{ c.open }}{% for p in c.parts %}{% if not loop.first %}{{ c.sep }}{% endif %}<a class="cite" href="{{ p.href|package_link }}">{{ p.text }}</a>{% endfor %}{{ c.close }}{{ g.end }}</p>{% endif %}</li>
+      {% if report.glance and report.glance[0].cite %}{% set g = report.glance[0] %}{% set c = g.cite %}<p class="x-demo">{{ g.text|emphasis }} {{ c.open }}{% for p in c.parts %}{% if not loop.first %}{{ c.sep }}{% endif %}<a class="cite" href="{{ p.href }}">{{ p.text }}</a>{% endfor %}{{ c.close }}{{ g.end }}</p>{% endif %}</li>
     <li><h3>See where it came from</h3><p>The paper opens beside the report at the passage GIAS read, highlighted; a database opens at the record it gave.</p></li>
   </ol>
 
@@ -44,10 +45,11 @@
 
   <h2>Take it with you</h2>
   <ul class="x-downloads">
-    <li><b>The report as a PDF</b><span>For printing or sending on. Its citations lead to its reference list; the evidence itself stays in this file.</span>
-      <button class="x-btn x-btn--quiet" type="button" data-download-pdf>Export to PDF</button></li>
+    <li><b>The report as a PDF</b><span>For printing or sending on. Its citations lead to its reference list; the evidence itself stays in this folder.</span>
+      <a class="x-btn x-btn--quiet" href="report.pdf">Open the PDF</a></li>
     <li><b>Every fact as a spreadsheet</b><span>One row per fact: its value, topic, source, status, page and where in the source it sits.</span>
-      <button class="x-btn x-btn--quiet" type="button" data-download-csv>Download CSV</button></li>
+      <a class="x-btn x-btn--quiet" href="data/facts.csv" download>facts.csv</a></li>
+    <li><b>The papers and databases</b><span>Each paper and database has its own folder here (papers/, databases/) with its page and, where allowed, its PDF; data/ holds the facts for software.</span></li>
   </ul>
 </section>
 <div id="report"></div>
@@ -61,7 +63,17 @@
 </aside>
 {#- the line from a citation to its evidence (#210); drawn by export.js -#}
 <svg class="x-line" aria-hidden="true"><path/><circle r="0"/></svg>
-<script type="application/json" id="x-data">{{ data_json }}</script>
-<script type="application/octet-stream" id="x-pdf" data-filename="{{ pdf_filename }}">{{ pdf_b64 }}</script>
-<script>{{ script }}</script>
+{#- Opened from inside the zip (Windows extracts only this one file) or without its
+    folder, data/ and assets/ are missing: say so plainly, without them. -#}
+<script>addEventListener("DOMContentLoaded", function () {
+  if (window.GIAS_DATA) return;
+  var b = document.createElement("div");
+  b.className = "x-missing";
+  b.setAttribute("role", "alert");
+  b.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:99;padding:16px 20px;background:#0B3A60;color:#fff;font:600 16px/1.45 system-ui,sans-serif";
+  b.textContent = "This page was opened without its folder. Extract the whole zip first, then open index.html inside the extracted folder.";
+  document.body.prepend(b);
+});</script>
+<script src="data/index.js"></script>
+<script src="assets/gias.js"></script>
 {% endblock %}
