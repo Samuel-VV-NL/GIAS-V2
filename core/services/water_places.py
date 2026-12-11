@@ -166,11 +166,16 @@ def match(entry: dict, gazetteer: "MarineRegions", natural_earth: Optional[dict]
         types = sorted({r.get("placeType", "?") for r in records if r.get("status") != "deleted"})
         why.append(f"'{lookup}' in Marine Regions is a {' / '.join(types)}, not a water body" if types
                    else f"no Marine Regions record for '{lookup}'")
-    for key in _natural_earth_key(entry["water"]):  # 3. freshwater names
+    water = aliases.get(entry["water"].strip().lower(), entry["water"])
+    for key in _natural_earth_key(water):  # 3. freshwater names
         hit = (natural_earth or {}).get(key)
+        if hit and hit.get("ambiguous"):  # two different rivers share the name: not guessed
+            why.append(f"Natural Earth has {hit['ambiguous']} different {hit['kind']}s named '{hit['name']}'")
+            break
         if hit:
-            return _placed("natural_earth", name=hit["name"], place_type=hit["kind"].title())
-    if entry["water_type"] not in ("sea", "estuary_lagoon"):  # a river, lake, basin or unknown kind
+            note = f"database spelling '{entry['water']}' read as '{water}'" if water != entry["water"] else None
+            return _placed("natural_earth", name=hit["name"], place_type=hit["kind"].title(), note=note)
+    if entry["water_type"] not in ("sea", "estuary_lagoon") and not any("Natural Earth" in w for w in why):
         why.append("Natural Earth river and lake names are not installed" if natural_earth is None
                    else "no Natural Earth river or lake by this name")
     if pending and not why:
@@ -184,7 +189,10 @@ def place(found: List[dict], gazetteer: "MarineRegions", natural_earth: Optional
 
 
 def natural_earth() -> Optional[dict]:
-    """{lower-case name: {name, kind, geometry}} from the Natural Earth asset, or None if not installed."""
+    """{lower-case name: {name, kind, geometry}} from the Natural Earth asset, or None if not installed.
+
+    A name that several separate rivers or lakes share holds {name, kind, ambiguous: n}
+    instead of a shape (precision over recall: a wrong river is worse than none)."""
     if not NATURAL_EARTH.is_file():
         return None
     with open(NATURAL_EARTH, encoding="utf-8") as f:
