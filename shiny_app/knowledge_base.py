@@ -15,8 +15,6 @@ builders.
 import json
 from pathlib import Path
 
-import plotly
-from htmltools import HTMLDependency
 from shiny import ui
 
 from core.dashboard.species_data import get_all_database_links_with_species
@@ -203,13 +201,6 @@ def identity_ui(species_name: str, tax_data: dict, image_url: str | None, fields
 
 # ── Distribution ────────────────────────────────────────────────────────────
 
-# Plotly.js from the installed plotly package (no CDN), loaded with the first
-# map; shell.HEAD draws `.gias-map-plot[data-fig]` and sends clicks to `map_country`.
-PLOTLY_JS = HTMLDependency("plotly", plotly.__version__,
-                           source={"subdir": str(Path(plotly.__file__).parent / "package_data")},
-                           script={"src": "plotly.min.js"})
-
-
 def _flag(iso2: str) -> str:
     return "".join(chr(0x1F1E6 + ord(c) - ord("A")) for c in iso2)
 
@@ -273,7 +264,6 @@ def map_ui(view, summary: dict | None):
             class_="gias-map-grid",
         ),
         footer,
-        PLOTLY_JS,
         full_screen=True, class_="gias-map-card",
     )
 

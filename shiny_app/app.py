@@ -243,6 +243,7 @@ app_ui = ui.page_sidebar(
     # "Served by" names the app copy, which shows nginx's routing by workspace.
     shell.sidebar(served_by=socket.gethostname()),
     shell.HEAD,
+    shell.PLOTLY,  # Plotly maps: #106 country map, #221 water map
     ui.div(
         ui.output_ui("species_bar"),
         # Hidden tabs: the sidebar spine is the navigation.

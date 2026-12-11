@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from urllib.parse import quote
 
+import plotly
+from htmltools import HTMLDependency
 from shiny import ui
 
 from core.fact_memory.evidence_package import TAG_STACK_JS
@@ -31,6 +33,13 @@ THEME = ui.Theme("shiny").add_defaults(
     btn_border_radius="7px",
     headings_font_weight="500",
 )
+
+# Plotly maps (#106 country map, #221 water systems): the installed package's script,
+# loaded with the page (deferred), so a card with a map appears at once instead of
+# waiting for 4.6 MB and pushing the content below it down. A dependency, so it sits
+# in the page beside HEAD (head_content keeps plain tags only).
+PLOTLY = HTMLDependency("plotly", plotly.__version__, source={"subdir": str(Path(plotly.__file__).parent / "package_data")},
+                        script={"src": "plotly.min.js", "defer": ""})
 
 HEAD = ui.head_content(
     ui.tags.link(rel="icon", type="image/png", href="images/GuardIAS_icon.png"),
@@ -60,17 +69,27 @@ HEAD = ui.head_content(
   window.addEventListener('load', draw);
 })();
 """),
-    # Distribution map (#106): `.gias-map-plot[data-fig]` holds a Plotly figure (JSON,
-    # Plotly.js comes with the map, knowledge_base.PLOTLY_JS). Drawn once it has a width
+    # Distribution map (#106): `.gias-map-plot[data-fig]` holds a Plotly figure (JSON;
+    # Plotly.js is loaded with the page, PLOTLY). Drawn once it has a width
     # (a hidden tab has none), never redrawn by a click: clicking a country sends
     # {uid, iso2} to input `map_country`, which fills the panel beside the map.
     ui.tags.script("""
 (function () {
+  // World outline for every Plotly map (#106, #221): Natural Earth (public domain), shipped
+  // in www/vendor/plotly-topojson. plotly.js would fetch its UN outline from cdn.plot.ly.
+  var topojsonSet = false;
+  function useLocalOutline() {
+    if (topojsonSet || !window.Plotly) return;
+    Plotly.setPlotConfig({topojsonURL: 'www/vendor/plotly-topojson/'});
+    topojsonSet = true;
+  }
+  window.addEventListener('DOMContentLoaded', useLocalOutline);  // the deferred Plotly has run
   var waits = 0;
   function drawMaps() {
     var todo = document.querySelectorAll('.gias-map-plot[data-fig]:not([data-drawn])');
     if (!todo.length) return;
     if (!window.Plotly) { if (waits++ < 40) setTimeout(drawMaps, 250); return; }
+    useLocalOutline();
     todo.forEach(function (el) {
       if (!el.offsetWidth) return;
       el.setAttribute('data-drawn', '1');
