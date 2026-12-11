@@ -540,3 +540,10 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-topic-dot{ display:inline-block; width:.6rem; height:.6rem; border-radius:50%; margin-right:.35rem; vertical-align:0; border:1px solid rgba(16,42,56,.25); }
 .gias-flash{ animation:gias-flash 1.6s ease-out; }
 @keyframes gias-flash{ 0%{ box-shadow:0 0 0 3px #DDA033; } 100%{ box-shadow:0 0 0 3px transparent; } }
+/* Water systems card (#221): map beside the list; they stack when the card is narrow. */
+.gias-water{ display:flex; flex-wrap:wrap; gap:1rem; align-items:flex-start; }
+.gias-water-map{ flex:2 1 420px; min-width:0; }
+.gias-water-side{ flex:1 1 260px; min-width:0; max-height:420px; overflow-y:auto; padding-right:.25rem; }
+.gias-water-list{ list-style:none; margin:0 0 .5rem; padding:0; }
+.gias-water-list li{ padding:.3rem 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.gias-water-fid{ font-size:.72rem; color:var(--slate); background:none; padding:0; margin-right:.3rem; }
