@@ -19,7 +19,7 @@ from functools import partial
 import plotly.graph_objects as go
 from shiny import module, reactive, render, req, ui
 
-from core.services.water_places import ATTRIBUTION, water_places
+from core.services.water_places import ATTRIBUTION, NATURAL_EARTH_CREDIT, water_places
 from core.utils.session_context import get_session_cache_base, run_in_workspace
 from shiny_app import shell
 from shiny_app.jobs import ACTIVE
@@ -162,7 +162,9 @@ def water_card(data: dict | None, busy: bool):
                                        "Shapes from Marine Regions, simplified; names without a shape are listed below.")),
         ui.div(ui.div(map_part, class_="gias-water-map"), ui.div(*sections, class_="gias-water-side"), class_="gias-water"),
         ui.card_footer(ui.div(status, class_="small mb-1") if status else None,
-                       ui.div(ATTRIBUTION, class_="gias-muted small")),
+                       ui.div(ATTRIBUTION, class_="gias-muted small"),
+                       ui.div(NATURAL_EARTH_CREDIT, class_="gias-muted small")
+                       if any((e["match"].get("shape_key") or "").startswith("ne:") for e in entries) else None),
         full_screen=True,
     )
 

@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 
 API = "https://www.marineregions.org/rest"
 ATTRIBUTION = "Sea areas: Flanders Marine Institute (VLIZ), MarineRegions.org, CC-BY 4.0"
+NATURAL_EARTH_CREDIT = "Rivers and lakes: Made with Natural Earth"
 NATURAL_EARTH = Path(__file__).resolve().parents[1] / "assets" / "natural_earth_waters.json"
 
 # Marine Regions place types GIAS draws as water, grouped for the list. A type
@@ -191,12 +192,16 @@ def place(found: List[dict], gazetteer: "MarineRegions", natural_earth: Optional
 def natural_earth() -> Optional[dict]:
     """{lower-case name: {name, kind, geometry}} from the Natural Earth asset, or None if not installed.
 
-    A name that several separate rivers or lakes share holds {name, kind, ambiguous: n}
-    instead of a shape (precision over recall: a wrong river is worse than none)."""
+    The asset (core/assets/natural_earth_waters.json, derived from Natural Earth's
+    public-domain 10m rivers and lakes) holds `items` and a `names` index: every
+    spelling (name, English name, alternative names) points at one item. A name that
+    several separate rivers or lakes share holds {name, kind, ambiguous: n} instead of
+    a shape (precision over recall: a wrong river is worse than none)."""
     if not NATURAL_EARTH.is_file():
         return None
     with open(NATURAL_EARTH, encoding="utf-8") as f:
-        return {k.lower(): v for k, v in json.load(f).items()}
+        data = json.load(f)
+    return {key: data["items"][i] for key, i in data["names"].items()}
 
 
 # ── Shapes ──────────────────────────────────────────────────────────────────
