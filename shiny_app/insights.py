@@ -365,6 +365,24 @@ def water_matrix_ui(m: dict):
             class_="table table-sm"), class_="table-responsive"))
 
 
+def evidence_ui(data: dict):
+    """The Evidence group's views (#265, #258 P5): which name found what, and how the
+    report connects its sources and topics. Closed by default at the foot of the page."""
+    fig = data["figures"]
+    return ui.div(
+        ui.card(ui.card_header("Name variants × databases"), figure_ui(fig["synonyms"], synonyms_ui(data["synonyms"])),
+                class_="mt-3"),
+        ui.card(ui.card_header(shell.with_help(
+                    "How the report connects",
+                    "The report sits in the middle. Each topic it covers points into it, and every paper and "
+                    "database points into the topics it feeds, beside the topic it feeds most. Point at a dot to "
+                    "light up its path; click a topic or source to list its facts; drag to move around; Ctrl+scroll "
+                    "or pinch to zoom. The evidence package holds the same graph, with links to "
+                    "every highlighted passage.")),
+                ui.HTML(data["graph"]), full_screen=True, class_="mt-3 gias-graph-card"),
+    )
+
+
 def package_ui():
     """Report package (#57, #208) note on the Report sidebar: the package is built
     with every report, to share and, when it would hold more, for the user's own
@@ -390,11 +408,9 @@ def insights_ui(data: dict):
     return ui.div(
         sec("Insights", shell.help_icon(
             "Built by code from the fact memory: every number traces to a database record or a paper passage.")),
-        shell.switched_off_note(data.get("switched_off"), "of every number, chart and the graph below"),
+        shell.switched_off_note(data.get("switched_off"), "of every number and chart, and the graph in Evidence"),
         # Countries by who reports them and the EU Member States table moved under the map (#262);
         # facts per topic and source are the "What GIAS holds" matrix above the Insights (#264).
-        ui.card(ui.card_header("Name variants × databases"), figure_ui(fig["synonyms"], synonyms_ui(data["synonyms"])),
-                class_="mt-3"),
         ui.card(ui.card_header(shell.with_help(
                     "Interactions with other organisms",
                     "Every other organism a merged paper names with this species, and its role: marked in the passage "
@@ -419,12 +435,4 @@ def insights_ui(data: dict):
                     "densities. Point at a row to read its passage; click it to open the passage. Study set-up "
                     "values and measured conditions (temperature, depth, ...) are listed apart.")),
                 measurements_ui(data["measurements"]), class_="mt-3"),
-        ui.card(ui.card_header(shell.with_help(
-                    "How the report connects",
-                    "The report sits in the middle. Each topic it covers points into it, and every paper and "
-                    "database points into the topics it feeds, beside the topic it feeds most. Point at a dot to "
-                    "light up its path; click a topic or source to list its facts; drag to move around; Ctrl+scroll "
-                    "or pinch to zoom. The evidence package holds the same graph, with links to "
-                    "every highlighted passage.")),
-                ui.HTML(data["graph"]), full_screen=True, class_="mt-3 gias-graph-card"),
     )

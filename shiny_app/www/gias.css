@@ -375,6 +375,10 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-fact-ids details{ display:inline; }
 .gias-fact-ids summary{ display:inline; cursor:pointer; font-size:.78rem; color:var(--ocean); }
 .gias-fact-ids details[open]{ display:flex; flex-wrap:wrap; gap:.25rem; flex-basis:100%; }
+/* Evidence (#265): the QA views in one closed group at the foot of the Knowledge base. */
+.gias-evidence > summary{ cursor:pointer; font-weight:600; padding:.75rem 1rem; border:1px solid var(--line);
+  border-radius:11px; background:var(--surface); }
+.gias-evidence[open] > summary{ margin-bottom:.25rem; }
 /* What GIAS holds (#264): topic x source matrix in place of the topic tiles. */
 .gias-holdings td.gias-hold{ border-radius:4px; border:2px solid var(--surface); font-weight:600; }
 .gias-holdings tfoot th, .gias-holdings tfoot td{ border-top:1px solid var(--ink-2); }

@@ -1730,8 +1730,15 @@ def server(input, output, session):
             ui.card(insights.holdings_ui(figures.holdings_table(
                         data["holdings"], ["taxonomic_identity"] + knowledge_base.topic_keys(fields, custom),
                         data["notes"])), class_="mt-2"),
-            ui.div(knowledge_base.sources_ui(ext, ui.output_ui("kb_cabi_card")), class_="mt-4"),
             ui.output_ui("kb_insights", class_="mt-4"),
+            # Evidence (#265, #258 P5): where every fact comes from, one closed group at the foot.
+            ui.tags.details(
+                ui.tags.summary("Evidence: where every fact comes from",
+                                ui.span(" · database links, name variants, how the report connects",
+                                        class_="gias-muted small")),
+                ui.div(knowledge_base.sources_ui(ext, ui.output_ui("kb_cabi_card")), class_="mt-3"),
+                ui.output_ui("kb_evidence"),
+                class_="gias-evidence mt-4"),
         )
 
     # Insights (#56, #59) from the fact memory.
@@ -1754,6 +1761,16 @@ def server(input, output, session):
             logger.exception("Insights could not be built")
             return ui.p("Insights could not be built for this species.", class_="text-warning small")
         return insights.insights_ui(data)
+
+    @render.ui
+    async def kb_evidence():
+        """Name variants x databases and the report graph, inside the closed Evidence group (#265)."""
+        req(selection()[0])
+        try:
+            data = await insights_data()
+        except Exception:  # Insights says so above; nothing to add here
+            return None
+        return insights.evidence_ui(data)
 
     @reactive.effect
     @reactive.event(input[knowledge_base.FACT_INPUT])
