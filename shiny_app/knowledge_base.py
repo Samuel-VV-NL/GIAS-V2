@@ -38,7 +38,7 @@ from shiny_app.shell import set_input_js
 NOT_TOPICS = ("taxonomic_identity", "data_metadata", "needs_review")
 FACT_INPUT = "kb_fact"  # a source chip in the map's country panel sends its fact ids here (#237)
 # The box above the country panel that a hovered country fills (#237): no label over the map.
-HOVER_IDLE = "Point at a country to see its status here. Click it to see where each statement comes from."
+HOVER_IDLE = "Point at a country to see its status here."
 RANKS = ["genus", "family", "order", "class", "phylum", "kingdom"]
 _DB_COLORS = {"GBIF": "#4A90A4", "WRiMS": "#006BA6", "IUCN": "#22c55e", "EASIN": "#9333ea",
               "AquaNIS": "#0891b2", "CABI": "#5c8a00"}
@@ -178,8 +178,7 @@ def country_gbif(universal_id: str, iso2: str):
     datasets = ", ".join(f"{d['title'] or 'a dataset'} ({d['records']:,})" for d in here.get("top_datasets", []))
     return _gbif_block(
         f"{n:,} {'record' if n == 1 else 'records'} in {name}", box,
-        "Blue dots: every record GBIF could place, also those just across the border."
-        + (f" Most come from: {datasets}." if datasets else ""),
+        f"Most come from: {datasets}." if datasets else "",
         ui.a("See them on GBIF", href=here.get("url") or f"{gbif['url']}&country={iso2}",
              target="_blank", rel="noopener"))
 
@@ -338,25 +337,17 @@ def map_ui(view, summary: dict | None):
     legend = ui.div(*[ui.span(ui.span(class_=f"gias-swatch is-{e['kind']}", style=f"--swatch:{e['color']};"), e["label"],
                               class_="gias-legend-item") for e in meta.get("legend", [])],
                     class_="gias-map-legend" if meta else "gias-map-legend is-drawing")
-    footer = None
-    if summary:
-        footer = ui.card_footer(
-            ui.div(
-                ui.span(f"EU presence · {len(summary['eu'])}", class_="gias-eyebrow-sm me-2"),
-                *[ui.span(ui.span(class_="gias-dot", style=f"background:{colour};"), _flag(iso2), f" {iso2}",
-                          class_="gias-eu-chip") for iso2, colour in summary["eu"]],
-                class_="d-flex flex-wrap align-items-center gap-1 mb-1",
-            ) if summary["eu"] else None,
-            ui.div(summary["caption"], " ", shell.help_icon(
-                "Map shows occurrences GIAS found across sources — absence from a country does not confirm absence; "
-                "this species may have spread further."), class_="gias-muted small"),
-        )
+    footer = ui.card_footer(ui.div(
+        ui.span(f"EU presence · {len(summary['eu'])}", class_="gias-eyebrow-sm me-2"),
+        *[ui.span(ui.span(class_="gias-dot", style=f"background:{colour};"), _flag(iso2), f" {iso2}",
+                  class_="gias-eu-chip") for iso2, colour in summary["eu"]],
+        class_="d-flex flex-wrap align-items-center gap-1",
+    )) if summary and summary["eu"] else None
     return ui.card(
-        ui.card_header("Distribution & status"),
+        ui.card_header("Distribution & status ",
+                       shell.help_icon(_map_help(meta, summary), popover=True, title="Reading the map", placement="bottom")),
         ui.div(
-            ui.div(ui.navset_underline(*panels), legend,
-                   ui.div(meta["note"], class_="gias-muted small") if meta.get("note") else None,
-                   class_="gias-map-main"),
+            ui.div(ui.navset_underline(*panels), legend, class_="gias-map-main"),
             ui.div(ui.div(HOVER_IDLE, class_="gias-map-hover", data_idle=HOVER_IDLE, aria_hidden="true"),
                    prefilled(ui.output_ui("map_country_panel"), country_panel(summary, None)),
                    prefilled(ui.output_ui("map_country_gbif"), country_gbif_start(summary)), class_="gias-map-side"),
@@ -364,6 +355,24 @@ def map_ui(view, summary: dict | None):
         ),
         footer,
         full_screen=True, class_="gias-map-card",
+    )
+
+
+def _map_help(meta: dict, summary: dict | None):
+    """What the map card used to explain in its body, behind its "?" (Sam,
+    2026-12-14): the card holds the map, the hover box and the country panel."""
+    note = meta.get("note")
+    return ui.TagList(
+        ui.p("Each country's colour is its status from every source GIAS collected. Brown: sources disagree, "
+             "native in one and introduced in another; GIAS shows both sides and does not pick one."),
+        ui.p("Purple outline: named in an approved paper. Blue dots: every GBIF occurrence record GBIF could place."
+             + (f" {note}." if note else "")),
+        ui.p("Grey: no source GIAS collected names the country. That does not mean the species is absent there; "
+             "it may have spread further."),
+        ui.p("Point at a country to see its status beside the map. Click it for what each source says: each chip "
+             "names where a statement comes from (a paper and its page, or a database) and opens the passage or "
+             "record. Below that, GBIF's records in the country; its close-up also shows records just across the border."),
+        ui.p(summary["caption"], class_="gias-muted small mb-0") if summary else None,
     )
 
 
@@ -380,8 +389,7 @@ def country_panel(summary: dict | None, choice: dict | None):
     statements = summary["statements"].get(iso2) if iso2 else None
     if iso2 and not statements:  # grey land: no source GIAS collected names it
         body = [ui.div(_flag(iso2), " ", ui.strong(country_name(iso2)), class_="gias-country-name"),
-                ui.p("No source GIAS collected names this country for this species. That does not mean the "
-                     "species is absent: it may be there unrecorded.", class_="gias-muted small mb-0")]
+                ui.p("No source GIAS collected names this country.", class_="gias-muted small mb-0")]
     elif not statements:
         n = len(summary["conflicts"])
         body = [ui.p("Click a country on the map to see what each source says about it.", class_="mb-1"),
@@ -393,8 +401,6 @@ def country_panel(summary: dict | None, choice: dict | None):
                 ui.span(LEGEND_LABELS[status], class_="gias-status-chip", style=f"--status:{COLOR_MAP[status]};"),
                 _conflict_box(record, summary["facts"]) if record and record["verdict"] == "conflict" else None,
                 ui.div("What each source says", class_="gias-eyebrow-sm mt-3"),
-                ui.p("Each chip says where a statement comes from: a paper and its page, or a database. "
-                     "Click it to read the passage or record.", class_="gias-muted small mb-0"),
                 *_source_statements(statements, summary["labels"], iso2, summary["facts"])]
     # The output wrapper has no box of its own (display: contents), so the panel is this div.
     return ui.div(ui.div("Country details", class_="gias-eyebrow-sm"), *body,
@@ -438,7 +444,6 @@ def _conflict_box(record: dict, facts: dict):
         *[ui.div(_status_chip(value), *[ui.span(shown_as(s["source"]), " ", _source_chips(s["fact_ids"], facts, value), class_="gias-side")
                                        for s in sides if s["value"] == value], class_="gias-statement")
           for value in ("NATIVE", "INTRODUCED")],
-        ui.p("GIAS shows both sides and does not pick one.", class_="gias-muted small mb-0"),
         class_="gias-conflict-box",
     )
 

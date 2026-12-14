@@ -304,6 +304,11 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 
 /* ============ NATIVE SHINY REDESIGN ============ */
 .gias-help{ color:var(--cyan-600); cursor:help; font-size:.85em; }
+/* A card's explainer behind a "?" (shell.help_icon(popover=True)). */
+.gias-help-btn{ border:0; background:none; padding:0 .15rem; line-height:1; vertical-align:-.15em; cursor:pointer; }
+.popover{ max-width:min(28rem, 92vw); }
+.popover-body{ max-height:60vh; overflow-y:auto; }
+.popover-body p:last-child{ margin-bottom:0; }
 .gias-identity .gias-species-photo{ width:100%; max-height:420px; aspect-ratio:4/3; object-fit:cover; border-radius:10px; }
 .gias-rank-grid{ display:grid; grid-template-columns:auto 1fr; column-gap:1.25rem; row-gap:.35rem; align-items:baseline; }
 .gias-rank-grid .gias-eyebrow-sm{ grid-column:1 / -1; }

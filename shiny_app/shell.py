@@ -303,6 +303,7 @@ def step_icon(key: str, stroke: str, size: int = 22):
 # arrows: ← → ↗ in text read as unfinished.
 _UI_ICONS = {
     "info": "<circle cx='12' cy='12' r='10'/><line x1='12' y1='16' x2='12' y2='12'/><line x1='12' y1='8' x2='12.01' y2='8'/>",
+    "help": "<circle cx='12' cy='12' r='10'/><path d='M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3'/><line x1='12' y1='17' x2='12.01' y2='17'/>",
     "external": ("<path d='M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'/><polyline points='15 3 21 3 21 9'/>"
                  "<line x1='10' y1='14' x2='21' y2='3'/>"),
     "arrow-right": "<line x1='5' y1='12' x2='19' y2='12'/><polyline points='12 5 19 12 12 19'/>",
@@ -321,8 +322,15 @@ def icon(key: str, size: int = 16):
     return ui.HTML(_svg_wrap(_UI_ICONS.get(key) or STEP_ICONS.get(key) or GLYPH_ICONS.get(key, ""), size=size))
 
 
-def help_icon(text: str, placement: str = "auto"):
-    """A small ⓘ with the explanation in a tooltip."""
+def help_icon(text, placement: str = "auto", popover: bool = False, title: str | None = None):
+    """A small ⓘ with the explanation in a tooltip. With `popover`, a "?" button
+    that opens a longer explainer (paragraphs, tags) on click and keeps it open
+    until closed, so a card shows its content and its explanation waits behind
+    the "?" (Sam, 2026-12-14)."""
+    if popover:
+        button = ui.tags.button(icon("help", 16), type="button", class_="gias-help gias-help-btn",
+                                aria_label=f"About {title}" if title else "Help")
+        return ui.popover(button, text, title=title, placement=placement)
     return ui.tooltip(ui.span(icon("info", 14), class_="gias-help", tabindex="0", aria_label="Help"), text, placement=placement)
 
 
