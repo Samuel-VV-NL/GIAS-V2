@@ -326,7 +326,8 @@ def member_states(memory: dict, short_labels: Dict[str, str]) -> dict:
     never merged across databases, #142); how many approved papers name it; the
     first dated introduction and the sources that date it; establishment words
     other than "present" (which the status already says); EASIN's Member State
-    concern. `not_named`: EU-27 Member States no source names, by name.
+    concern. `not_named`: EU-27 Member States no source names, by name;
+    `outside`: the countries outside Europe a source names, with the map's status (#260).
     """
     cs = country_statuses(memory)
     who_of = row_source(memory)
@@ -358,9 +359,15 @@ def member_states(memory: dict, short_labels: Dict[str, str]) -> dict:
                 "establishment": " · ".join(f"{shown_as(w)}: {', '.join(sorted(v))}"
                                             for w, v in sorted(settled[iso2].items())),
                 "ms_concern": iso2 in concern}
+    # Outside Europe: each country once with the map's status, for a compact list (#260).
+    word = {**short_labels, "CONFLICT": "sources disagree"}
+    outside = [{"iso2": c, "country": country_name(c),
+                "status": word.get(cs["statuses"].get(c, ""), "present").lower()}
+               for c in named - EU_COUNTRIES_ISO2 - EUROPE_NON_EU_ISO2]
     return {"eu": sorted((row(c) for c in named & EU_COUNTRIES_ISO2), key=lambda r: r["country"]),
             "other": sorted((row(c) for c in named & EUROPE_NON_EU_ISO2), key=lambda r: r["country"]),
-            "not_named": sorted(country_name(c) for c in EU_COUNTRIES_ISO2 - named)}
+            "not_named": sorted(country_name(c) for c in EU_COUNTRIES_ISO2 - named),
+            "outside": sorted(outside, key=lambda r: r["country"])}
 
 
 def evidence_map(memory: dict) -> List[dict]:

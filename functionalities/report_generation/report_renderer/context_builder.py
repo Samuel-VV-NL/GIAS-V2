@@ -664,8 +664,8 @@ def _distribution_map(universal_id: str, assets_dir: Path) -> tuple[str, str, li
 def _evidence_overview(memory: Optional[dict], builder: ReportDataBuilder) -> Optional[Dict[str, Any]]:
     """Appendix B (#59, #56): how the report rests on its sources, from the fact memory.
 
-    Facts per section from databases vs papers, and a source x section table of
-    fact counts with the warnings it answers.
+    A source x section table of fact counts with the warnings it answers. The
+    facts per section from databases vs papers are the at-a-glance chart's (#260).
     """
     if memory is None:
         return None
@@ -675,8 +675,6 @@ def _evidence_overview(memory: Optional[dict], builder: ReportDataBuilder) -> Op
     label = builder._humanize_category_name
     return {
         "numbers": views.key_numbers(memory),
-        "by_topic": [{"topic": label(r["topic"]), "database": r["database"], "literature": r["literature"]}
-                     for r in views.source_overview(memory)],
         "topics": [label(t) for t in topics],
         # Long paper titles are cut: the full citation is in Appendix C.
         "sources": [{"label": s["label"] if len(s["label"]) <= 70 else s["label"][:67] + "…", "facts": s["facts"], "not_reaching": s["not_reaching"],
