@@ -107,6 +107,9 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
   display:flex; flex-direction:column; align-items:center; justify-content:center; gap:.6rem;
   text-align:center; color:var(--slate); padding:3rem 1rem;
 }
+/* Dialogs: the header has no border, so its bottom padding and the body's top
+   padding read as one 48 px blank band under the title (#231). */
+.modal-header{ padding-bottom:.25rem; }
 /* Disclaimer dialog */
 .gias-disclaimer .modal-title{ display:flex; align-items:center; gap:.5rem; color:#8a5a00; }
 .gias-disclaimer ul{ padding-left:1.2rem; margin:0; }
