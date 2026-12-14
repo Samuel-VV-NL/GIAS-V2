@@ -129,6 +129,10 @@ def _gbif_box(message: str):
 
 def country_gbif_start(summary: dict | None):
     """GBIF's part before a country is clicked: the species' total, no request."""
+    if "GBIF" in (summary or {}).get("switched_off", []):  # #238: said, never asked
+        return _gbif_block("GBIF switched off",
+                           _gbif_box("GBIF switched off for this workspace: its records are left out. Switch it back "
+                                     "on at the top of the Knowledge base."))
     gbif = (summary or {}).get("gbif_records")
     if not gbif:
         return _gbif_block("Not collected for this search",
@@ -142,8 +146,8 @@ def country_gbif(universal_id: str, iso2: str):
     """GBIF's records in the clicked country (#237): how many, a close-up of the map
     with GBIF's image of every record in it (also those just across the border),
     the datasets holding most and a link to them on GBIF. All records, no sample;
-    nothing is filtered out (#238 designs a citizen-science toggle). Makes GBIF
-    requests (worker thread, inside the workspace)."""
+    nothing is filtered out. Makes GBIF requests (worker thread, inside the
+    workspace), none while GBIF is switched off (#238)."""
     from concurrent.futures import ThreadPoolExecutor
     from contextvars import copy_context
 
@@ -157,7 +161,10 @@ def country_gbif(universal_id: str, iso2: str):
     from functionalities.data_aggregation.api.gbif import get_occurrence_summary
     from functionalities.report_generation.distribution_map import country_extent
     from functionalities.report_generation.map_renderer import map_figures
-    cs = country_statuses(load_memory(get_session_cache_base(create=False), universal_id))
+    memory = load_memory(get_session_cache_base(create=False), universal_id)
+    if "GBIF" in memory["switched_off"]:
+        return country_gbif_start({"switched_off": memory["switched_off"]})
+    cs = country_statuses(memory)
     gbif, name = cs["gbif_records"], country_name(iso2)
     if not gbif:
         return country_gbif_start(None)
