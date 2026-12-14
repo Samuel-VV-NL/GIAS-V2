@@ -576,17 +576,8 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-topic-dot{ display:inline-block; width:.6rem; height:.6rem; border-radius:50%; margin-right:.35rem; vertical-align:0; border:1px solid rgba(16,42,56,.25); }
 .gias-flash{ animation:gias-flash 1.6s ease-out; }
 @keyframes gias-flash{ 0%{ box-shadow:0 0 0 3px #DDA033; } 100%{ box-shadow:0 0 0 3px transparent; } }
-/* Water systems card (#221): map beside the list; they stack when the card is narrow. */
-/* Narrow: map, the hover box right under it, the list, then the legend. Wide: map | box + list,
-   legend under both (#236: the hover box has to stay next to the map). */
-.gias-water-card{ container-type:inline-size; }
-.gias-water{ display:grid; grid-template-columns:minmax(0, 1fr); gap:.75rem 1rem; align-items:start; }
-@container (min-width: 640px){
-  .gias-water{ grid-template-columns:minmax(0, 1.6fr) minmax(0, 1fr); }
-  .gias-water-notes{ grid-column:1 / -1; }
-}
-.gias-water-map, .gias-water-notes{ min-width:0; }
-.gias-water-side{ min-width:0; display:flex; flex-direction:column; gap:.5rem; }
+/* Waters lens of the map card (#221, #236, #242): the same grid, legend and side panel as the
+   Countries lens; the list scrolls under the hover box. */
 .gias-water-list-wrap{ min-width:0; max-height:420px; overflow-y:auto; padding-right:.25rem; }
 /* A hovered water body, above the list; fixed height so the list does not move (#236, as #237's country box). */
 .gias-water-hover{ min-width:0; height:calc(13.5em + 1rem + 2px); padding:.5rem .75rem; line-height:1.5; border:1px dashed var(--line);
@@ -594,9 +585,6 @@ details > summary.btn::-webkit-details-marker{ display:none; }
   -webkit-box-orient:vertical; -webkit-line-clamp:9; }
 .gias-water-list{ list-style:none; margin:0 0 .5rem; padding:0; }
 .gias-water-list li{ padding:.3rem 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
-/* #236: legend items explain each mark, so their text wraps beside the swatch. */
-.gias-water-legend .gias-legend-item{ align-items:flex-start; }
-.gias-water-legend .gias-swatch{ margin-top:.2rem; }
 .gias-swatch.is-fill.gias-water-pale{ opacity:.25; }
 .gias-water-name{ display:flex; align-items:center; gap:.4rem; flex-wrap:wrap; min-width:0; }
 /* GBIF switch (#238): one per workspace; the note says where it leaves GBIF out. */
@@ -606,3 +594,6 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-source-switch > span{ flex:1 1 18rem; min-width:0; }
 .gias-source-switch.is-off{ border-color:#E3B04B; background:#FFF8E6; }
 .gias-switch-note{ color:#7A5300; background:#FFF8E6; border-left:3px solid #E3B04B; padding:.25rem .5rem; border-radius:0 4px 4px 0; }
+.gias-waters-credit{ margin-top:.5rem; }
+/* The lens switch (#242): pills above both lenses. */
+.gias-map-card > .card-body > .nav-pills, .gias-map-card .nav-pills{ margin-bottom:.25rem; }

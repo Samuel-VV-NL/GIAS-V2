@@ -2,15 +2,17 @@
 # Copyright 2026 The GIAS Authors
 
 """
-Water systems card on the Knowledge base (#221): the seas, estuaries, rivers and
-lakes the facts name, on their own map beside the country map, plus the full
-list. Each row keeps its sources and fact ids; names without a shape are listed
-with the reason (core/services/water_places.py).
+The Waters lens of the Knowledge base's map card (#221, #236, #242): the seas,
+estuaries, rivers, lakes and basins the facts name, each coloured by what the
+sources say about the species there, with the countries faint underneath; the
+list beside the map. Records filed under a country's part of a sea that the
+country map already shows are left to the Countries lens; the rest stay here.
+Names without an outline are listed in one line (core/services/water_places.py).
 
-The card first draws what the workspace cache already holds (no network). The
+The lens first draws what the workspace cache already holds (no network). The
 Marine Regions lookups for anything missing run as a background job, like the
-country map's render; the card redraws when the job ends. Plotly's script comes
-with the page head (shell.HEAD).
+country map's render; the lens redraws when the job ends. Plotly's script comes
+with the page head (shell.HEAD); the card itself is knowledge_base.map_ui.
 """
 
 import asyncio
@@ -23,30 +25,37 @@ from shiny import module, reactive, render, req, ui
 
 from core.services.water_places import ATTRIBUTION, NATURAL_EARTH_CREDIT, water_places
 from core.utils.session_context import get_session_cache_base, run_in_workspace
-from functionalities.report_generation.distribution_map import EXTENTS
+from functionalities.report_generation.distribution_map import COLOR_MAP, EXTENTS, LEGEND_LABELS, iso2_to_iso3
 from shiny_app import shell
 from shiny_app.jobs import ACTIVE
 
 logger = logging.getLogger(__name__)
 
-# The country map's two views, Europe first (#236): GIAS is Europe-centric, and on a
-# view fitted to every shape an ocean record shrinks the rivers and lakes to nothing.
+# The map's two areas, Europe first (#236): GIAS is Europe-centric, and on a view
+# fitted to every shape an ocean record shrinks the rivers and lakes to nothing.
 VIEWS = {name: {"geo.lonaxis.range": list(EXTENTS[name.lower()][0]),
                 "geo.lataxis.range": list(EXTENTS[name.lower()][1])} for name in ("Europe", "World")}
-PLOT_ID = "gias-water-plot"  # one water card per page
+PLOT_ID = "gias-water-plot"  # one map card per page
 HOVER_IDLE = "Point at a water body to see what the sources say about the species there."
-# A tab moves the one drawn map to its view (no second copy of the shapes in the page).
-# A hovered water body fills the box above the list (#236, Sam: the side panel, not a label
-# over the map, as the country map, #237): its customdata is [name, kind, line, ...]; text
-# only, never HTML. The listener is added once per page (the view draws this script on
-# every render); the hover binding once per drawn plot.
+# Once per page (the view draws this script on every render):
+# - an Area tab moves the one drawn water map to its view (no second copy of the shapes),
+#   and the card's other lens follows to the same Area (#242: one Area switch for both);
+# - a lens shown resizes the water map, drawn while its lens was hidden;
+# - a hovered water body fills the box beside the map (#236, as the country map #237): its
+#   customdata is [name, kind, line, ...]; text only, never HTML. Bound once per drawn plot.
 VIEW_SCRIPT = """
 if (!window.giasWaterViews) {
   window.giasWaterViews = true;
   document.addEventListener('shown.bs.tab', function (ev) {
-    var box = ev.target.closest('[data-water-views]');
-    var plot = box && box.querySelector('.js-plotly-plot');
-    if (plot && window.Plotly) Plotly.relayout(plot, JSON.parse(box.dataset.waterViews)[ev.target.dataset.value]);
+    var area = ev.target.dataset.value, card = ev.target.closest('.gias-map-card');
+    var box = ev.target.closest('[data-water-views]'), plot = document.getElementById('""" + PLOT_ID + """');
+    if (box && plot && window.Plotly) Plotly.relayout(plot, JSON.parse(box.dataset.waterViews)[area]);
+    if (card && (area === 'Europe' || area === 'World') && window.bootstrap) {
+      card.querySelectorAll('.nav-link[data-value="' + area + '"]:not(.active)').forEach(function (link) {
+        bootstrap.Tab.getOrCreateInstance(link).show();
+      });
+    }
+    if (plot && plot.offsetWidth && plot.data && window.Plotly) Plotly.Plots.resize(plot);
   });
 }
 window.giasWaterHover = function (id, tries) {
@@ -55,7 +64,7 @@ window.giasWaterHover = function (id, tries) {
     if ((tries || 0) < 40) setTimeout(function () { window.giasWaterHover(id, (tries || 0) + 1); }, 250);
     return;
   }
-  var card = gd.closest('.gias-water'), box = card && card.querySelector('.gias-water-hover');
+  var lens = gd.closest('.gias-waters'), box = lens && lens.querySelector('.gias-water-hover');
   if (!box || gd.dataset.hoverBound) return;
   gd.dataset.hoverBound = '1';
   gd.on('plotly_hover', function (ev) {
@@ -73,7 +82,7 @@ window.giasWaterHover = function (id, tries) {
 };
 """
 
-NAMED, UNIT = "#1F6FA8", "#9CC3DD"  # a record names the water body itself / a country's part of it
+RIVER = "#1F6FA8"  # a river line when no source gives a status
 # Areas too big to say where (a whole ocean, 'European waters'): pale, under the rest, and no
 # pop-up, so they do not answer every hover with the same text (#236).
 BROAD = {"Ocean", "General Sea Area", "High Seas", "Large Marine Ecosystem", "Marine Ecoregion of the World (MEOW)",
@@ -89,17 +98,29 @@ GROUP_TITLES = (("sea", "Seas"), ("coast", "Bays, estuaries, straits"), ("fresh"
                 ("broad", "Whole oceans and wide areas"))
 # What a source says about the species there, in the order a manager reads it.
 SAY_ORDER = ("origin", "establishment", "invasiveness")
-# The status words are the sources' own; the blind test read "invasiveness uncertain" as a warning (#236).
-SAY_WORDS = ("The words are each source's own: introduced = not native there; established = a lasting population; "
-             "present = recorded there; invasive or invasiveness uncertain = that source's view on harm.")
-EXPLAIN = ("A water body is drawn when a database record or a paper you approved names it for this species. "
-           "Outlines: seas from Marine Regions (the marine gazetteer of the Flanders Marine Institute); rivers and "
-           "lakes, when a record names one, from Natural Earth. It shows where records are, not the full range or where the species is absent.")
+
+
+def help_paragraphs() -> list:
+    """The Waters lens's part of the map card's one "?" (#241, #242): explainers live there."""
+    return [
+        ui.p(ui.strong("Waters. "), "Seas, estuaries, rivers, lakes and basins a database record or a paper you "
+             "approved names for this species, coloured like the countries: what the sources say about the species "
+             "there. Countries show faint underneath. It shows where records are, not the full range or where the "
+             "species is absent."),
+        ui.p("Pale: a whole ocean or a wide area such as 'European waters', too large to say where, so pointing at it "
+             "shows nothing. Records a database files under a country's part of a sea ('Dutch part of the North Sea') "
+             "are country records: they are on the Countries lens."),
+        ui.p("The words beside the map are each source's own: introduced = not native there; established = a lasting "
+             "population; present = recorded there; invasive or invasiveness uncertain = that source's view on harm."),
+        ui.p("Outlines: seas from Marine Regions (the marine gazetteer of the Flanders Marine Institute); rivers and "
+             "lakes, when a record names one, from Natural Earth."),
+    ]
 
 # ── Data (run in a worker thread, inside the workspace) ─────────────────────
 
 def load(universal_id: str, fetch: bool) -> dict:
     from core.fact_memory import load_memory
+    from core.fact_memory.views import country_statuses
     base = get_session_cache_base(create=False)
     memory = load_memory(base, universal_id)
     data = water_places(memory, base, fetch=fetch)
@@ -109,6 +130,11 @@ def load(universal_id: str, fetch: bool) -> dict:
             logger.info("water map %s: '%s' not drawn: %s", universal_id, e["name"],
                         m.get("reason") or ("shape not fetched yet" if m.get("shape") == "pending" else "no area shape"))
     data["switched_off"] = memory.get("switched_off", [])  # #238
+    # The Countries lens (#242): the facts the country map already shows, and each
+    # country's status for the faint layer under the waters.
+    cs = country_statuses(memory)
+    data["country_facts"] = {f for rows in cs["statements"].values() for s in rows for f in s["fact_ids"]}
+    data["country_status"] = cs["statuses"]
     return data
 
 
@@ -141,6 +167,15 @@ def _filed_under(name: str) -> str:
     return name
 
 
+def on_countries(e: dict, data: dict) -> bool:
+    """A record filed under a country's part of a sea whose country the country map already
+    colours from it: a country record, so it belongs to the Countries lens, not painted as a sea
+    (#242). Any of its facts counts: its impact rows, or a WRiMS row without a country code,
+    are never on the country map themselves. Filings the country map cannot place at all stay
+    in the Waters lens: listed, never dropped."""
+    return bool(e["registry_unit"] and set(e["fact_ids"]) & data.get("country_facts", set()))
+
+
 def bodies(data: dict) -> list:
     """One row per drawn water body: the names that share an outline merged, with what their
     sources say about the species there. For people (#236): no matching detail."""
@@ -149,7 +184,7 @@ def bodies(data: dict) -> list:
     for e in data["entries"]:
         m = e["match"]
         key = m.get("shape_key")
-        if not key:
+        if not key or on_countries(e, data):
             continue
         b = out.setdefault(key, {"key": key, "name": m.get("matched_name") or e["name"],
                                  "kind": KIND.get(m["place_type"], (m["place_type"] or "").lower()),
@@ -166,6 +201,15 @@ def bodies(data: dict) -> list:
             label = "invasiveness uncertain" if (slot, word) == ("invasiveness", "uncertain") else word
             b["says"].setdefault((SAY_ORDER.index(slot), label), set()).add(source)
     return sorted(out.values(), key=lambda b: b["name"].lower())
+
+
+def status(b: dict) -> str:
+    """The country map's status words for a water body (#242: one colour scheme): native and
+    introduced from different sources is a conflict; no origin word is 'status unknown'."""
+    origins = {label for (order, label) in b["says"] if order == 0}
+    if {"native", "introduced"} <= origins:
+        return "CONFLICT"
+    return "NATIVE" if "native" in origins else "INTRODUCED" if "introduced" in origins else "UNCERTAIN"
 
 
 def _says(b: dict) -> str:
@@ -191,15 +235,21 @@ def _hover(b: dict) -> list:
 
 
 def _colour(b: dict) -> tuple:
-    if b["group"] == "broad":
-        return NAMED, 0.12
-    return (NAMED, 0.8) if b["own"] else (UNIT, 0.75)
+    return COLOR_MAP[status(b)], 0.15 if b["group"] == "broad" else 0.75
 
 
 def _figure(data: dict, rows: list) -> go.Figure | None:
-    """One trace per water body, largest first: the smallest shape under the pointer is on top
-    and answers the hover (#236: one trace for all answered with the largest)."""
+    """Countries faint by status, then one trace per water body, largest first: the smallest
+    shape under the pointer is on top and answers the hover (#236)."""
     traces = []
+    faint = {}
+    for iso2, state in (data.get("country_status") or {}).items():
+        if iso2_to_iso3(iso2):
+            faint.setdefault(state, []).append(iso2_to_iso3(iso2))
+    for state, iso3 in faint.items():  # the Countries lens underneath, no hover of its own
+        colour = _rgba(COLOR_MAP.get(state, RIVER), 0.16)
+        traces.append(go.Choropleth(locations=iso3, locationmode="ISO-3", z=[0] * len(iso3), showscale=False,
+                                    colorscale=[[0, colour], [1, colour]], marker_line_width=0, hoverinfo="skip"))
     areas = [b for b in rows if not b["key"].startswith("ne:")]
     for b in sorted(areas, key=lambda b: _extent(data["shapes"][b["key"]]), reverse=True):
         colour, alpha = _colour(b)
@@ -214,15 +264,15 @@ def _figure(data: dict, rows: list) -> go.Figure | None:
     for b in rows:  # rivers (lines) and lakes (filled) from Natural Earth
         if not b["key"].startswith("ne:"):
             continue
-        geometry = data["shapes"][b["key"]]
+        geometry, colour = data["shapes"][b["key"]], COLOR_MAP[status(b)] if b["says"] else RIVER
         lake = geometry["type"].endswith("Polygon")
         for line in geometry["coordinates"] if geometry["type"].startswith("Multi") else [geometry["coordinates"]]:
             ring = line[0] if lake else line
             traces.append(go.Scattergeo(lon=[p[0] for p in ring], lat=[p[1] for p in ring], mode="lines",
-                                        line=dict(color=NAMED, width=2.5), fill="toself" if lake else "none",
-                                        fillcolor=_rgba(NAMED, 0.6), showlegend=False, hoverinfo="none",
+                                        line=dict(color=colour, width=2.5), fill="toself" if lake else "none",
+                                        fillcolor=_rgba(colour, 0.6), showlegend=False, hoverinfo="none",
                                         customdata=[_hover(b)] * len(ring)))
-    if not traces:
+    if not rows:
         return None
     fig = go.Figure(traces)
     fig.update_geos(showframe=False, showland=True, landcolor="#E9EEF0", showocean=True, oceancolor="#F7FBFC",
@@ -234,16 +284,16 @@ def _figure(data: dict, rows: list) -> go.Figure | None:
 
 
 def _legend(rows: list):
-    """The marks on this map, each with what it means (#236: the legend has to explain)."""
-    present = {("broad" if b["group"] == "broad" else "river" if b["key"].startswith("ne:") else
-                "own" if b["own"] else "unit") for b in rows}
-    items = (("own", "is-fill", NAMED, "A record names this water body"),
-             ("unit", "is-fill", UNIT, "A record names a country's part of a sea (database checklists file records "
-                                       "by country and sea; for a freshwater species this mostly means the country)"),
-             ("river", "is-outline", NAMED, "River or lake"),
-             ("broad", "is-fill gias-water-pale", NAMED, "A whole ocean or wide area: too large to say where, so pointing at it shows nothing"))
+    """The same legend style and status words as the Countries lens (#242); what each mark means
+    in full is behind the card's "?"."""
+    present = {status(b) for b in rows if b["group"] != "broad"}
+    items = [("is-fill", COLOR_MAP[s], LEGEND_LABELS[s]) for s in COLOR_MAP if s in present]
+    if any(b["key"].startswith("ne:") for b in rows):
+        items.append(("is-outline", RIVER, "River or lake"))
+    if any(b["group"] == "broad" for b in rows):
+        items.append(("is-fill gias-water-pale", RIVER, "Whole ocean or wide area"))
     return ui.div(*[ui.span(ui.span(class_=f"gias-swatch {cls}", style=f"--swatch:{colour};"), text, class_="gias-legend-item")
-                    for kind, cls, colour, text in items if kind in present], class_="gias-map-legend gias-water-legend")
+                    for cls, colour, text in items], class_="gias-map-legend")
 
 
 def _row(b: dict):
@@ -263,43 +313,45 @@ def _section(title: str, rows: list):
                   ui.tags.ul(*[_row(b) for b in rows], class_="gias-water-list"))
 
 
-def water_card(data: dict | None, busy: bool):
+def waters_ui(data: dict | None, busy: bool):
+    """The Waters lens's content inside the map card: Area tabs and map, the box and list beside
+    it, the legend under the map (#242; the card, its "?" and the Countries lens are map_ui's)."""
     if data is None:
-        return ui.card(ui.card_header("Water systems"), ui.p("Reading the water names in the facts…", class_="gias-muted"))
+        return ui.p("Reading the water names in the facts…", class_="gias-muted mt-2")
     entries = data["entries"]
     off = shell.switched_off_note(data.get("switched_off"), "of these waters")
     if not entries:
-        return ui.card(ui.card_header("Water systems"), off,
-                       ui.p("No sea, river or lake is named in this species' facts yet.", class_="gias-muted mb-0"))
+        return ui.div(off, ui.p("No sea, river or lake is named in this species' facts yet.", class_="gias-muted mt-2 mb-0"))
     rows = bodies(data)
     sections = [_section(title, [b for b in rows if b["group"] == group]) for group, title in GROUP_TITLES]
-    # Listed, never dropped: one plain line for the names with no outline to draw.
-    unplaced = sorted({e["name"].strip(" |/") for e in entries if not e["match"].get("shape_key")}, key=str.lower)
+    # Listed, never dropped: one plain line each for the country records and the names with no outline.
+    country = sorted({e["name"].strip(" |/") for e in entries if on_countries(e, data)}, key=str.lower)
+    unplaced = sorted({e["name"].strip(" |/") for e in entries
+                       if not e["match"].get("shape_key") and not on_countries(e, data)}, key=str.lower)
+    if country:
+        sections.append(ui.p(ui.strong(f"On the Countries lens ({len(country)}, filed under a country's part of a sea): "),
+                             ", ".join(country), class_="small mt-2 mb-0"))
     if unplaced:
         sections.append(ui.p(ui.strong(f"Not on the map ({len(unplaced)}, no outline available): "), ", ".join(unplaced),
                              class_="small mt-2 mb-0"))
     fig = _figure(data, rows)
-    map_part = (ui.div(ui.navset_underline(*[ui.nav_panel(view) for view in VIEWS]),
-                       ui.HTML(fig.to_html(full_html=False, include_plotlyjs=False, div_id=PLOT_ID,
-                                           config={"displayModeBar": False, "responsive": True, "scrollZoom": False})),
-                       ui.tags.script(f"window.giasWaterHover && giasWaterHover('{PLOT_ID}');"),
-                       data_water_views=json.dumps(VIEWS))
-                if fig else ui.p("Nothing to draw yet: no named water body has an outline.", class_="gias-muted"))
-    notes = ui.div(_legend(rows), ui.p(SAY_WORDS, class_="gias-muted small mb-1"), ui.p(EXPLAIN, class_="gias-muted small mb-0"),
-                   class_="gias-water-notes") if fig else None
-    return ui.card(
-        ui.card_header(ui.span("Water systems"), ui.span(f" · {len(rows)} water bodies on the map", class_="gias-muted small"),
-                       shell.help_icon(EXPLAIN)),
-        ui.div(ui.div(map_part, class_="gias-water-map"),
+    main = (ui.div(ui.navset_underline(*[ui.nav_panel(view) for view in VIEWS]),
+                   ui.HTML(fig.to_html(full_html=False, include_plotlyjs=False, div_id=PLOT_ID,
+                                       config={"displayModeBar": False, "responsive": True, "scrollZoom": False})),
+                   ui.tags.script(f"window.giasWaterHover && giasWaterHover('{PLOT_ID}');"),
+                   _legend(rows), data_water_views=json.dumps(VIEWS), class_="gias-map-main")
+            if fig else ui.p("Nothing to draw here: no named water body has an outline of its own.", class_="gias-muted"))
+    return ui.div(
+        ui.div(main,
                ui.div(ui.div(HOVER_IDLE, class_="gias-water-hover", data_idle=HOVER_IDLE, aria_hidden="true") if fig else None,
-                      ui.div(*sections, class_="gias-water-list-wrap"), class_="gias-water-side"),
-               notes, class_="gias-water"),
-        ui.card_footer(off, ui.div("Finding outlines for more names…", class_="small mb-1") if busy else None,
-                       ui.div(ATTRIBUTION, class_="gias-muted small"),
-                       ui.div(NATURAL_EARTH_CREDIT, class_="gias-muted small")
-                       if any(b["key"].startswith("ne:") for b in rows) else None),
-        full_screen=True, class_="gias-water-card",
-    )
+                      ui.div(f"{len(rows)} water bodies on the map", class_="gias-eyebrow-sm"),
+                      ui.div(*sections, class_="gias-water-list-wrap"), class_="gias-map-side"),
+               class_="gias-map-grid"),
+        ui.div(off, ui.div("Finding outlines for more names…", class_="small mb-1") if busy else None,
+               ui.div(ATTRIBUTION, class_="gias-muted small"),
+               ui.div(NATURAL_EARTH_CREDIT, class_="gias-muted small") if any(b["key"].startswith("ne:") for b in rows) else None,
+               class_="gias-waters-credit"),
+        class_="gias-waters")
 
 
 # ── Shiny module ────────────────────────────────────────────────────────────
@@ -308,7 +360,7 @@ def water_card(data: dict | None, busy: bool):
 def water_map_ui(first=None):
     """`first`: the card as the server is about to send it (`first_card`), shown at once."""
     from shiny_app.knowledge_base import prefilled
-    out = ui.output_ui("card", class_="mt-4")
+    out = ui.output_ui("card")
     # The script first: the card drawn in place calls giasWaterHover as it is inserted.
     return ui.TagList(ui.tags.script(VIEW_SCRIPT), prefilled(out, first) if first is not None else out)
 
@@ -360,7 +412,7 @@ def water_map_server(input, output, session, selection, workspace_id, workspace_
         with reactive.isolate():  # the card has its own output: water data never redraws the view
             data, state = await local(), job_state()
         shown["drawn"] = (data, state)
-        return water_card(data, busy=bool(state and state[1] in ACTIVE))
+        return waters_ui(data, busy=bool(state and state[1] in ACTIVE))
 
     @render.ui
     async def card():
@@ -369,6 +421,6 @@ def water_map_server(input, output, session, selection, workspace_id, workspace_
         drawn = shown.get("drawn")
         # Already drawn in place by the view: sending it again would redraw the map for nothing.
         req(not (drawn and drawn[0] is data and drawn[1] == state), cancel_output=True)
-        return water_card(data, busy=bool(state and state[1] in ACTIVE))
+        return waters_ui(data, busy=bool(state and state[1] in ACTIVE))
 
     return first_card

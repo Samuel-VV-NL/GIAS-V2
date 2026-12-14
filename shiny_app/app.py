@@ -798,7 +798,9 @@ def server(input, output, session):
         # The view already drew this map in place: sending it again would replace a
         # drawn map, flash it and lose a click made meanwhile (#230).
         req(view != shown_map.get("view"), cancel_output=True)
-        return knowledge_base.map_ui(view, (await kb_extras())["distribution"])
+        # The Waters lens (#242) is the water module's output, drawn in place again with the card.
+        return knowledge_base.map_ui(view, (await kb_extras())["distribution"],
+                                     water_map.water_map_ui("water", await water_card_now()))
 
     @render.ui
     async def map_country_gbif():
@@ -1668,8 +1670,8 @@ def server(input, output, session):
         custom = research_view().get("custom_topics", [])
         with reactive.isolate():  # the map has its own output: its job never redraws this view
             shown_map["view"] = map_view()
-        first_map = knowledge_base.map_ui(shown_map["view"], ext["distribution"])
-        first_water = await water_card_now()
+        first_map = knowledge_base.map_ui(shown_map["view"], ext["distribution"],
+                                          water_map.water_map_ui("water", await water_card_now()))
         return ui.div(
             shell.page_header(
                 "Knowledge base",
@@ -1687,7 +1689,6 @@ def server(input, output, session):
             knowledge_base.prefilled(ui.output_ui("distribution_map", class_="mt-4"), first_map),
             knowledge_base.prefilled(ui.output_ui("kb_distribution_details"),
                                      knowledge_base.distribution_details_ui(ext["distribution"])),
-            water_map.water_map_ui("water", first_water),  # #221: water systems, beside the country map
             shell.section_title(
                 "Topic details",
                 ui.span(f"including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,

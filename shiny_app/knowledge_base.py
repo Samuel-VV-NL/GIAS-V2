@@ -38,7 +38,8 @@ from shiny_app.shell import set_input_js
 NOT_TOPICS = ("taxonomic_identity", "data_metadata", "needs_review")
 FACT_INPUT = "kb_fact"  # a source chip in the map's country panel sends its fact ids here (#237)
 # The box above the country panel that a hovered country fills (#237): no label over the map.
-HOVER_IDLE = "Point at a country to see its status here."
+# One instruction for both actions (#242: the blind test read two at once as two different rules).
+HOVER_IDLE = "Point at a country to see its status here; click it to see what each source says."
 RANKS = ["genus", "family", "order", "class", "phylum", "kingdom"]
 _DB_COLORS = {"GBIF": "#4A90A4", "WRiMS": "#006BA6", "IUCN": "#22c55e", "EASIN": "#9333ea",
               "AquaNIS": "#0891b2", "CABI": "#5c8a00"}
@@ -311,12 +312,13 @@ def prefilled(output, first):
     return output
 
 
-def map_ui(view, summary: dict | None):
-    """The live map (#106) in one card (enlargeable): World / Europe tabs with the
-    legend under them, the clicked country's panel beside them (under them when
-    narrow), EU presence and the summary line in the footer. While the map job
-    runs, the same card with empty map boxes of the same shape, so the drawn map
-    takes their place without moving the page (#230).
+def map_ui(view, summary: dict | None, waters=None):
+    """The live map (#106) in one card (enlargeable) with two lenses (#242): Countries
+    (Europe / World tabs, the legend under them, the hover box and the clicked
+    country's panel beside them, under them when narrow) and Waters (`waters`: the
+    water module's output, water_map.waters_ui), one "?" for both and EU presence in
+    the footer. While the map job runs, the same card with empty map boxes of the
+    same shape, so the drawn map takes their place without moving the page (#230).
     view = (status, error, figure JSON paths)."""
     from functionalities.report_generation.distribution_map import EXTENTS
     status, error, files = view
@@ -331,7 +333,7 @@ def map_ui(view, summary: dict | None):
     else:
         return None  # not started yet; the next pass starts it
     panels, meta = [], {}
-    for extent, fig in figs.items():
+    for extent, fig in sorted(figs.items(), key=lambda item: item[0] != "europe"):  # Europe first (#236, #242)
         lon, lat, _zoom = EXTENTS[extent]
         # The page keeps the extent's aspect ratio, so GBIF's image stays on the countries.
         shape = f"aspect-ratio: {lon[1] - lon[0]} / {lat[1] - lat[0]};"
@@ -353,30 +355,38 @@ def map_ui(view, summary: dict | None):
                   class_="gias-eu-chip") for iso2, colour in summary["eu"]],
         class_="d-flex flex-wrap align-items-center gap-1",
     )) if summary and summary["eu"] else None
+    countries = ui.div(
+        ui.div(ui.navset_underline(*panels), legend,
+               shell.switched_off_note((summary or {}).get("switched_off"),
+                                       "of this map (no GBIF records, no GBIF checklist statements)"),
+               class_="gias-map-main"),
+        ui.div(ui.div(HOVER_IDLE, class_="gias-map-hover", data_idle=HOVER_IDLE, aria_hidden="true"),
+               prefilled(ui.output_ui("map_country_panel"), country_panel(summary, None)),
+               prefilled(ui.output_ui("map_country_gbif"), country_gbif_start(summary)), class_="gias-map-side"),
+        class_="gias-map-grid",
+    )
+    lenses = (ui.navset_pill(ui.nav_panel("Countries", countries), ui.nav_panel("Waters", waters),
+                             selected="Countries") if waters is not None else countries)
     return ui.card(
         ui.card_header("Distribution & status ",
-                       shell.help_icon(_map_help(meta, summary), popover=True, title="Reading the map", placement="bottom")),
-        ui.div(
-            ui.div(ui.navset_underline(*panels), legend,
-                   shell.switched_off_note((summary or {}).get("switched_off"),
-                                           "of this map (no GBIF records, no GBIF checklist statements)"),
-                   class_="gias-map-main"),
-            ui.div(ui.div(HOVER_IDLE, class_="gias-map-hover", data_idle=HOVER_IDLE, aria_hidden="true"),
-                   prefilled(ui.output_ui("map_country_panel"), country_panel(summary, None)),
-                   prefilled(ui.output_ui("map_country_gbif"), country_gbif_start(summary)), class_="gias-map-side"),
-            class_="gias-map-grid",
-        ),
+                       shell.help_icon(_map_help(meta, summary, waters is not None), popover=True,
+                                       title="Reading the map", placement="bottom")),
+        lenses,
         footer,
         full_screen=True, class_="gias-map-card",
     )
 
 
-def _map_help(meta: dict, summary: dict | None):
+def _map_help(meta: dict, summary: dict | None, waters: bool = False):
     """What the map card used to explain in its body, behind its "?" (Sam,
-    2026-12-14): the card holds the map, the hover box and the country panel."""
+    2026-12-14): the card holds the map, the hover box and the country panel;
+    with the Waters lens (#242), its part too, from water_map."""
+    from shiny_app.water_map import help_paragraphs
     note = meta.get("note")
     return ui.TagList(
-        ui.p("Each country's colour is its status from every source GIAS collected. Brown: sources disagree, "
+        ui.p("Two lenses: Countries and Waters; Europe or World in both.") if waters else None,
+        ui.p(ui.strong("Countries. ") if waters else None,
+             "Each country's colour is its status from every source GIAS collected. Brown: sources disagree, "
              "native in one and introduced in another; GIAS shows both sides and does not pick one."),
         ui.p("Purple outline: named in an approved paper. Blue dots: every GBIF occurrence record GBIF could place."
              + (f" {note}." if note else "")),
@@ -385,6 +395,7 @@ def _map_help(meta: dict, summary: dict | None):
         ui.p("Point at a country to see its status beside the map. Click it for what each source says: each chip "
              "names where a statement comes from (a paper and its page, or a database) and opens the passage or "
              "record. Below that, GBIF's records in the country; its close-up also shows records just across the border."),
+        *(help_paragraphs() if waters else ()),
         ui.p(summary["caption"], class_="gias-muted small mb-0") if summary else None,
     )
 
@@ -405,7 +416,7 @@ def country_panel(summary: dict | None, choice: dict | None):
                 ui.p("No source GIAS collected names this country.", class_="gias-muted small mb-0")]
     elif not statements:
         n = len(summary["conflicts"])
-        body = [ui.p("Click a country on the map to see what each source says about it.", class_="mb-1"),
+        body = [ui.p("No country chosen yet.", class_="gias-muted mb-1"),
                 ui.p(f"Sources disagree in {n} {'country' if n == 1 else 'countries'}, drawn in brown.",
                      class_="gias-muted small mb-0") if n else None]
     else:
