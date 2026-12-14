@@ -100,7 +100,7 @@ def distribution_summary(universal_id: str) -> dict | None:
         # Each fact chip's readable source (#237).
         "facts": fact_cites(memory, {f for rows in cs["statements"].values() for s in rows for f in s["fact_ids"]}
                             | {f for r in cs["conflicts"] for side in r["sides"] for f in side["fact_ids"]}),
-        "switched_off": memory["switched_off"],  # #238
+        "switched_off": memory.get("switched_off", []),  # #238
     }
 
 
@@ -162,8 +162,8 @@ def country_gbif(universal_id: str, iso2: str):
     from functionalities.report_generation.distribution_map import country_extent
     from functionalities.report_generation.map_renderer import map_figures
     memory = load_memory(get_session_cache_base(create=False), universal_id)
-    if "GBIF" in memory["switched_off"]:
-        return country_gbif_start({"switched_off": memory["switched_off"]})
+    if "GBIF" in memory.get("switched_off", []):
+        return country_gbif_start({"switched_off": memory.get("switched_off", [])})
     cs = country_statuses(memory)
     gbif, name = cs["gbif_records"], country_name(iso2)
     if not gbif:

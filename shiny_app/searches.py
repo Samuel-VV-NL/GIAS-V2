@@ -119,7 +119,7 @@ def list_searches(folder: Path, current_uid: str | None, research_state: dict, r
             "query": resolution.get("original_input", ""),
             "searched_at": _searched_at(uid),
             "facts": facts,
-            "switched_off": memory["switched_off"],  # #238: the count leaves them out
+            "switched_off": memory.get("switched_off", []),  # #238: the count leaves them out
             "merged": merged,
             "report": uid in reports,
             "current": uid == current_uid,

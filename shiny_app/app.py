@@ -449,7 +449,7 @@ def _kb_memory_data(species_name: str, universal_id: str) -> dict:
         # EASIN's EU IAS Regulation flag, as the database sent it.
         "eu_concern": any(e["field"] == "is_eu_concern" and e["value"] is True and e["status"] == "kept"
                           for e in memory["evidence"]),
-        "switched_off": memory["switched_off"],  # databases the user switched off (#238)
+        "switched_off": memory.get("switched_off", []),  # databases the user switched off (#238)
     }
 
 

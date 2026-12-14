@@ -108,7 +108,7 @@ def load(universal_id: str, fetch: bool) -> dict:
         if not m.get("shape_key"):
             logger.info("water map %s: '%s' not drawn: %s", universal_id, e["name"],
                         m.get("reason") or ("shape not fetched yet" if m.get("shape") == "pending" else "no area shape"))
-    data["switched_off"] = memory["switched_off"]  # #238
+    data["switched_off"] = memory.get("switched_off", [])  # #238
     return data
 
 
