@@ -24,12 +24,16 @@ NEW DATA FIELDS (API v2):
 from core.utils.http_client import http_get
 import requests
 import json
+import re
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from typing import Dict, List, Any, Optional
 from urllib.parse import quote
 
 from core.utils.config_loader import get_secret, get_contact_email
+from core.utils.species_name_utils import binomial_key
 
 # ============================================================================
 # AQUANIS API CONFIGURATION
@@ -93,6 +97,62 @@ def _format_species_name_for_aquanis(species_name: str) -> str:
     The old '+' form worked but is not documented.
     """
     return quote(species_name.strip(), safe="()")
+
+
+# AquaNIS's own species list (`GET /species`: every name in one reply, ~450 KB),
+# kept in memory for a day. A failed fetch is retried after an hour, not on
+# every name searched.
+SPECIES_LIST_TTL_S = 24 * 3600
+SPECIES_LIST_RETRY_S = 3600
+_species_list: Dict[str, Any] = {"until": 0.0, "by_binomial": None}
+_species_list_lock = threading.Lock()
+
+
+def _species_by_binomial() -> Optional[Dict[str, Dict[str, dict]]]:
+    """AquaNIS list entries by 'genus species' key, then by name (a name listed
+    twice upstream is kept once), or None when the list is unavailable."""
+    with _species_list_lock:
+        if time.time() < _species_list["until"]:
+            return _species_list["by_binomial"]
+        data = _make_aquanis_request("species")
+        rows = data.get("data") if isinstance(data, dict) else None
+        if isinstance(rows, list):
+            by_binomial: Dict[str, Dict[str, dict]] = {}
+            for row in rows:
+                name = row.get("Species") if isinstance(row, dict) else None
+                if name:
+                    by_binomial.setdefault(binomial_key(name), {}).setdefault(" ".join(name.split()), row)
+            _species_list.update(until=time.time() + SPECIES_LIST_TTL_S, by_binomial=by_binomial)
+        else:
+            _species_list.update(until=time.time() + SPECIES_LIST_RETRY_S, by_binomial=None)
+        return _species_list["by_binomial"]
+
+
+def _without_subgenus(name: str) -> str:
+    return " ".join(re.sub(r"\([^)]*\)", " ", name).split()).lower()
+
+
+def subgenus_entry(species_name: str) -> Optional[dict]:
+    """AquaNIS's list entry for a species it files with a subgenus, when the
+    searched name has none: "Acartia tonsa" -> "Acartia (Acanthacartia) tonsa" (#239).
+
+    Only a subgenus may differ: that is the same taxon. Trinomials, var. and f.
+    are other taxa and never match (precision over recall). None when AquaNIS
+    has no such form, or more than one.
+
+    The entry (Species, Authority, AphiaID, Link) stands in for the species
+    reply: `/species/{name}` answers 404 for a subgenus name, while
+    `/introductions/{name}` finds it (checked 2026-12-14).
+    """
+    by_binomial = _species_by_binomial()
+    if not by_binomial:
+        return None
+    wanted = _without_subgenus(species_name)
+    forms = {n: row for n, row in by_binomial.get(binomial_key(species_name), {}).items()
+             if _without_subgenus(n) == wanted and n.lower() != " ".join(species_name.split()).lower()}
+    if len(forms) > 1:
+        print(f"AquaNIS: '{species_name}' has {len(forms)} subgenus forms {sorted(forms)}; none used")
+    return next(iter(forms.values())) if len(forms) == 1 else None
 
 
 # ============================================================================
@@ -317,6 +377,25 @@ def _extract_introduction_subfields(introductions: List[Dict[str, Any]]) -> Dict
     return {k: v for k, v in extracted.items() if v}
 
 
+def _fetch_species_and_introductions(name: str) -> tuple:
+    """Species reply and introduction records for one name, fetched in parallel.
+    copy_context: workers keep the job's workspace and run id (#125)."""
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        species_future = executor.submit(copy_context().run, get_species_data, name)
+        intros_future = executor.submit(copy_context().run, get_introduction_records, name)
+        return species_future.result(), intros_future.result()
+
+
+def _species_record(species_data) -> Optional[Dict[str, Any]]:
+    """The species record from a reply, or None when the species was not found."""
+    if not isinstance(species_data, dict):
+        return None  # no data, or an unexpected top-level array
+    # Unwrap {"data": [{...}]} envelope — API wraps all responses in a data array
+    if isinstance(species_data.get('data'), list):
+        return species_data['data'][0] if species_data['data'] else None
+    return species_data
+
+
 def get_comprehensive_aquanis_data(species_name: str) -> Dict[str, Any]:
     """
     Get comprehensive structured aquatic invasive species data from AquaNIS.
@@ -342,24 +421,20 @@ def get_comprehensive_aquanis_data(species_name: str) -> Dict[str, Any]:
     Returns:
         Dictionary with comprehensive AquaNIS data (empty dict if species not found)
     """
-    # Both calls take species_name directly — no ID needed from the first call
-    # so they can run in parallel
-    # copy_context: workers keep the job's workspace and run id (#125).
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        species_future = executor.submit(copy_context().run, get_species_data, species_name)
-        intros_future  = executor.submit(copy_context().run, get_introduction_records, species_name)
-        species_data   = species_future.result()
-        introductions  = intros_future.result()
-
-    if not isinstance(species_data, dict):
-        return {}  # no data, or an unexpected top-level array
-
-    # Unwrap {"data": [{...}]} envelope — API wraps all responses in a data array
-    species_record = species_data
-    if isinstance(species_data.get('data'), list) and species_data['data']:
-        species_record = species_data['data'][0]
-    elif isinstance(species_data.get('data'), list) and not species_data['data']:
-        return {}  # API responded but species not found
+    queried_name = species_name
+    species_data, introductions = _fetch_species_and_introductions(queried_name)
+    species_record = _species_record(species_data)
+    if species_record is None:
+        # Not under this name: AquaNIS may file it with a subgenus (#239).
+        entry = subgenus_entry(species_name)
+        if entry:
+            queried_name = entry["Species"]
+            print(f"AquaNIS: '{species_name}' not found, asking for AquaNIS's name '{queried_name}'")
+            species_data = {"data": [entry]}  # the species list entry is the species record
+            species_record = entry
+            introductions = get_introduction_records(queried_name)
+    if species_record is None:
+        return {}
 
     # Clean introduction records to remove taxonomic fields
     # This prevents AquaNIS species names from being merged during categorization
@@ -392,6 +467,8 @@ def get_comprehensive_aquanis_data(species_name: str) -> Dict[str, Any]:
         'metadata': {
             'aphia_id': species_record.get('AphiaID'),
             'aquanis_url': aquanis_url,
+            # The name AquaNIS answered to, when it is not the one searched (#239).
+            **({'queried_name': queried_name} if queried_name != species_name else {}),
             'data_source': 'AquaNIS',
             'total_introductions': len(cleaned_introductions),
             # New pathway and source region summary statistics
