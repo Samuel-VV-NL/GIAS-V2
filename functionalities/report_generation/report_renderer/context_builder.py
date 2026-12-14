@@ -204,6 +204,8 @@ def build_report_context(
         "left_out": (memory or {}).get("left_out", []),
         "source_citations": cites,
         "evidence_overview": _evidence_overview(memory, builder),
+        # What GIAS holds, by topic and source: the Knowledge base's matrix, once, at a glance (#264).
+        "holdings": _holdings(memory),
         "figures": figures,
         # index.html only (#209, #211): the overview's provenance graph
         "export": export,
@@ -267,7 +269,6 @@ def _figures(memory: Optional[dict], assets_dir: Path) -> Dict[str, Dict[str, An
             "spread": figures.pathways(views.pathways(memory), by="kind"),
             "pathways": figures.pathways(views.pathways(memory)),
             "impacts": figures.impacts(views.impacts(memory)),
-            "source_overview": figures.source_overview(views.source_overview(memory)),
         }
         out = {}
         for key, fig in built.items():
@@ -661,26 +662,28 @@ def _distribution_map(universal_id: str, assets_dir: Path) -> tuple[str, str, li
     return "", "", [], []
 
 
+def _holdings(memory: Optional[dict]) -> Optional[Dict[str, Any]]:
+    """The Knowledge base's "What GIAS holds" matrix (#264) for the at-a-glance page."""
+    if memory is None:
+        return None
+    from core import figures
+    from core.fact_memory import views
+    return figures.holdings_table(views.holdings(memory), notes=views.topic_notes(memory))
+
+
 def _evidence_overview(memory: Optional[dict], builder: ReportDataBuilder) -> Optional[Dict[str, Any]]:
     """Appendix B (#59, #56): how the report rests on its sources, from the fact memory.
 
-    A source x section table of fact counts with the warnings it answers. The
-    facts per section from databases vs papers are the at-a-glance chart's (#260).
+    The totals and the warnings the facts per topic and source answer; the table
+    itself is the at-a-glance page's "What GIAS holds" matrix (#264).
     """
     if memory is None:
         return None
     from core.fact_memory import views
     prov = views.provenance(memory)
-    topics = [r["topic"] for r in prov["rows"]]
     label = builder._humanize_category_name
     return {
         "numbers": views.key_numbers(memory),
-        "topics": [label(t) for t in topics],
-        # Long paper titles are cut: the full citation is in Appendix C.
-        "sources": [{"label": s["label"] if len(s["label"]) <= 70 else s["label"][:67] + "…", "facts": s["facts"], "not_reaching": s["not_reaching"],
-                     "counts": [next((r["counts"].get(s["source_id"], 0) for r in prov["rows"] if r["topic"] == t), 0)
-                                for t in topics]}
-                    for s in prov["sources"] if s["facts"] or s["not_reaching"]],
         "single_source_sections": [label(t) for t in prov["single_source_sections"]],
         "thin_sources": prov["thin_sources"],
     }

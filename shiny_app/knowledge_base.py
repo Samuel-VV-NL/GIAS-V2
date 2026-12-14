@@ -642,28 +642,6 @@ def topic_keys(fields: dict, custom_topics: list[str]) -> list[str]:
     return registry + extra + [t for t in custom_topics if t not in registry and t not in extra]
 
 
-def topic_card(key: str, counts: tuple, n_tagged: int = 0, note: dict | None = None):
-    """A stat tile: the whole tile opens the topic's records; facts in large
-    type (each fact counted once, under its own topic), sources below, plus
-    how many facts from other topics this chapter also shows (#58). A topic with
-    no facts of its own but a `note` (Species Interactions, #259) shows that count."""
-    points, sources = counts
-    description = StandardTopicRegistry.get_short_descriptions().get(key)
-    shown, unit = (points, " facts") if points else (note["n"], f" {note['unit']}") if note else (0, "")
-    meta = (f"{sources} source{'s' if sources != 1 else ''}" if points
-            else f"from {note['papers']} paper{'s' if note['papers'] != 1 else ''}, in other topics' passages" if note
-            else "No data yet. Run Deep research.")
-    tile = ui.tags.button(
-        ui.div(topic_label(key), class_="gias-tile-label"),
-        ui.div(str(shown) if shown else "—", ui.span(unit, class_="gias-tile-unit"), class_="gias-tile-value"),
-        ui.div(meta, class_="gias-tile-meta"),
-        ui.div(f"+{n_tagged} from other topics", class_="gias-tile-meta") if n_tagged else None,
-        type="button", class_="gias-topic-tile" + ("" if shown else " is-empty"),
-        onclick=set_input_js("inspect_topic", key), aria_label=f"Open {topic_label(key)} records",
-    )
-    return ui.tooltip(tile, description, placement="top") if description else tile
-
-
 def topic_modal(key: str, topic_data: dict, tagged: dict | None = None, lead=None):
     """`lead` first: the topic's own charts and tables (#261, #258 P4). Then every
     record, by field, one readable line each, and the facts filed under other topics

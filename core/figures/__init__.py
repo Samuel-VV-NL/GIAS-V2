@@ -3,6 +3,7 @@
 
 """Figures drawn by code from the fact memory, for the dashboard and the report (#142)."""
 
-from core.figures.charts import Figure, arrival, impacts, pathways, source_overview, synonyms, water_matrix, water_type_label
+from core.figures.charts import (Figure, arrival, holdings_table, impacts, pathways, synonyms, water_matrix,
+                                 water_type_label)
 
-__all__ = ["Figure", "arrival", "impacts", "pathways", "source_overview", "synonyms", "water_matrix", "water_type_label"]
+__all__ = ["Figure", "arrival", "holdings_table", "impacts", "pathways", "synonyms", "water_matrix", "water_type_label"]

@@ -17,6 +17,7 @@ Data rules (figure catalogue v0.2, #142):
 - ordinal levels (low/medium/high) drawn as filled blocks, not bar length.
 """
 
+import math
 from dataclasses import dataclass
 from typing import List, Optional
 
@@ -28,7 +29,7 @@ from core.registries.topic_registry import StandardTopicRegistry
 from core.services.gazetteer import country_name
 
 # Fewest rows a figure needs before a chart says more than its table (catalogue: F6 3 events, 2 pathway rows).
-MIN_ROWS = {"arrival": 3, "pathways": 2, "spread": 2, "impacts": 2, "source_overview": 1, "synonyms": 1}
+MIN_ROWS = {"arrival": 3, "pathways": 2, "spread": 2, "impacts": 2, "synonyms": 1}
 
 
 @dataclass
@@ -238,36 +239,6 @@ def impacts(rows: List[dict]) -> Figure:
     return Figure("impacts", title, _finish(chart), takeaway)
 
 
-# --- Where the facts come from ------------------------------------------------
-
-def source_overview(rows: List[dict]) -> Figure:
-    """Facts per topic: from databases vs from papers (views.source_overview)."""
-    title = "Where the facts come from"
-    if fig := _too_little("source_overview", title, len(rows), "topic with facts", "topics with facts"):
-        return fig
-    data = []
-    for r in rows:
-        name = topic(r["topic"])
-        data += [{"topic": name, "origin": "Databases", "facts": r["database"], "rank": 0},
-                 {"topic": name, "origin": "Papers", "facts": r["literature"], "rank": 1}]
-    chart = alt.Chart(alt.Data(values=data)).mark_bar(height={"band": 0.6}).encode(
-        x=alt.X("facts:Q", title="facts", stack=True, axis=alt.Axis(tickMinStep=1, format="d")),
-        y=alt.Y("topic:N", sort=[topic(r["topic"]) for r in rows], title=None, axis=alt.Axis(grid=False)),
-        color=alt.Color("origin:N", scale=alt.Scale(domain=list(T.ORIGIN_COLOURS),
-                                                    range=list(T.ORIGIN_COLOURS.values())), title=None),
-        order=alt.Order("rank:Q"),
-        tooltip=[alt.Tooltip("topic:N", title="Topic"), alt.Tooltip("origin:N", title="From"),
-                 alt.Tooltip("facts:Q", title="Facts")],
-    ).properties(width="container", height=max(60, 30 * len(rows)))
-    db, lit = sum(r["database"] for r in rows), sum(r["literature"] for r in rows)
-    takeaway = (f"{db} of {db + lit} facts come from databases, {lit} from papers." if lit
-                else f"All {db} facts come from databases; no paper facts yet.")
-    paper_led = [topic(r["topic"]) for r in rows if r["literature"] > r["database"]]
-    if paper_led:
-        takeaway += f" Papers supply most of: {', '.join(paper_led)}."
-    return Figure("source_overview", title, _finish(chart), takeaway)
-
-
 # --- Name variants × databases -------------------------------------------------
 
 _STATUS = {"data": "found data", "no_data": "no data", "error": "error", "not logged": "not logged"}
@@ -360,3 +331,55 @@ def water_matrix(rows: List[dict]) -> dict:
                  f"Most records: {top['water'].lower() if top['water'] != NOT_GIVEN else top['salinity'] + ' water'} "
                  f"({top['records']} in {top['source']}).")
     return {"title": title, "takeaway": takeaway, "gap": None, "columns": columns, "rows": matrix}
+
+
+# --- What GIAS holds ------------------------------------------------------------
+
+def holdings_table(h: dict, order: Optional[List[str]] = None, notes: Optional[dict] = None) -> dict:
+    """The "What GIAS holds" matrix ready to draw (views.holdings, #264): rows in
+    `order` (default: registry order, then any other topic), each cell with its
+    count, fact ids and a shade of one blue ramp (log scale: a 1 still shows next to
+    a 100). A topic in `order` with no facts gets a note: its `notes` entry
+    (Species Interactions, #259) or "no facts yet". Never adds sources together in a
+    cell; the totals count facts held (records and passages), not findings (#142)."""
+    peak = max((len(ids) for per in h["cells"].values() for ids in per.values()), default=0)
+    keys = list(order) if order else [t for t in StandardTopicRegistry.get_all_topic_keys()]
+    keys += sorted((t for t in h["cells"] if t not in keys), key=lambda t: -sum(map(len, h["cells"][t].values())))
+
+    def cell(ids):
+        if not ids:
+            return {"n": 0, "ids": [], "shade": None, "dark": False}
+        k = round((len(T.SEQUENTIAL) - 1) * math.log(len(ids) + 1) / math.log(peak + 1)) if peak else 0
+        return {"n": len(ids), "ids": ids, "shade": T.SEQUENTIAL[k], "dark": k >= T.SEQUENTIAL_DARK}
+
+    rows = []
+    for t in keys:
+        per = h["cells"].get(t, {})
+        note = None if per else (holdings_note((notes or {}).get(t)) if (notes or {}).get(t) else "no facts yet: run Deep research")
+        if per or t in (order or []):
+            rows.append({"topic": t, "label": topic(t), "cells": [cell(per.get(c, [])) for c in h["columns"]],
+                         "total": sum(map(len, per.values())), "note": note})
+    return {"columns": h["columns"], "rows": rows, "total": h["total"],
+            "per_source": [h["per_source"].get(c, 0) for c in h["columns"]],
+            "not_counted": [h["not_counted"].get(c, 0) for c in h["columns"]],
+            "papers": h["papers"], "paper_labels": h["paper_labels"], "takeaway": holdings_takeaway(h),
+            "single_source": [topic(t) for t in h["single_source"]], "thin": h["thin"],
+            "left_out": h.get("left_out", [])}
+
+
+def holdings_note(note: dict) -> str:
+    """A topic with no facts of its own but rows elsewhere (Species Interactions, #259)."""
+    return f"{note['n']} {note['unit']}, in passages filed under the topics above (Papers)"
+
+
+def holdings_takeaway(h: dict) -> str:
+    """One code-written sentence: what GIAS holds, and which sources the biggest topic rests on."""
+    if not h["total"]:
+        return "No facts held yet."
+    db = sum(n for c, n in h["per_source"].items() if c != "Papers")
+    lit = h["per_source"].get("Papers", 0)
+    text = (f"{h['total']} facts held: {db} from {h['databases']} database{'s' if h['databases'] != 1 else ''}"
+            + (f", {lit} from {h['papers']} paper{'s' if h['papers'] != 1 else ''}." if h["papers"] else "."))
+    big = max(h["cells"], key=lambda t: sum(map(len, h["cells"][t].values())))
+    top = sorted(h["cells"][big].items(), key=lambda kv: -len(kv[1]))[:2]
+    return text + f" {topic(big)} rests most on " + " and ".join(f"{c} ({len(ids)})" for c, ids in top) + "."

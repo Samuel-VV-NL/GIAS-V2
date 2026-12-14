@@ -375,19 +375,9 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-fact-ids details{ display:inline; }
 .gias-fact-ids summary{ display:inline; cursor:pointer; font-size:.78rem; color:var(--ocean); }
 .gias-fact-ids details[open]{ display:flex; flex-wrap:wrap; gap:.25rem; flex-basis:100%; }
-.gias-topic-wrap{ display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:1rem; }
-.gias-topic-tile{
-  display:flex; flex-direction:column; gap:.2rem; width:100%; height:100%; min-width:0; text-align:left;
-  background:var(--surface); border:1px solid var(--line); border-radius:11px; padding:1rem 1.1rem; color:var(--ink);
-  transition:border-color .15s, box-shadow .15s;
-}
-.gias-topic-tile:hover, .gias-topic-tile:focus-visible{ border-color:var(--cyan); box-shadow:0 0 0 3px var(--cyan-wash); }
-.gias-topic-tile.is-empty{ background:var(--paper); }
-.gias-tile-label{ font-weight:600; line-height:1.35; min-height:2.7em; }
-.gias-tile-value{ font-size:2rem; font-weight:600; line-height:1.1; color:var(--ocean-900); }
-.gias-topic-tile.is-empty .gias-tile-value{ color:var(--slate-2); }
-.gias-tile-unit{ font-size:.9rem; font-weight:500; color:var(--slate); }
-.gias-tile-meta{ font-size:.85rem; color:var(--slate); }
+/* What GIAS holds (#264): topic x source matrix in place of the topic tiles. */
+.gias-holdings td.gias-hold{ border-radius:4px; border:2px solid var(--surface); font-weight:600; }
+.gias-holdings tfoot th, .gias-holdings tfoot td{ border-top:1px solid var(--ink-2); }
 #distribution_map{ margin-top:1.5rem; }
 .gias-research-sidebar{ background:var(--surface); border:1px solid var(--line); border-radius:11px; }
 /* The sidebar keeps room at the top for its collapse arrow; the main column
@@ -414,12 +404,6 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-db-tile.is-nodata .gias-db-tile-value, .gias-db-tile.is-waiting .gias-db-tile-value{ color:var(--slate); font-weight:400; }
 .gias-db-tile.is-failed{ background:var(--coral-soft); }
 .gias-db-tile.is-failed .gias-db-tile-value{ color:#a2342c; }
-/* Phones: two topic tiles per row instead of one tall column. */
-@media (max-width: 575.98px){
-  .gias-topic-wrap{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:.5rem; }
-  .gias-topic-tile{ padding:.75rem; }
-  .gias-tile-value{ font-size:1.6rem; }
-}
 
 /* Your searches (Home) */
 .gias-your-searches{ margin:0 0 1rem; }
@@ -482,9 +466,6 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 @media (max-width: 575.98px){ .gias-hero-brand{ text-align:center !important; } }
 
 /* Insights (#56, #59): fact sources per topic, name coverage, countries. */
-.gias-insight-stat{ cursor:default; }
-/* Not a button: no "click me" highlight on hover (#169). */
-.gias-insight-stat:hover{ border-color:var(--line); box-shadow:none; }
 .gias-legend{ display:flex; flex-wrap:wrap; gap:1rem; font-size:.8rem; color:var(--slate); margin-bottom:.5rem; }
 .gias-legend .gias-dot{ display:inline-block; width:.7rem; height:.7rem; border-radius:2px; vertical-align:-1px; }
 .gias-bar-row{ display:grid; grid-template-columns:minmax(0, 11rem) minmax(0, 1fr) auto; gap:.6rem; align-items:center; margin:.25rem 0; }

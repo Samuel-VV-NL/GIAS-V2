@@ -220,6 +220,12 @@ a.cite{ color:var(--ocean); text-decoration:none; }
 .chartfig img{ width:100%; height:auto; }
 .chartfig-cap{ font-size:9pt; line-height:1.45; color:var(--ink-2); margin-top:4px; }
 .wsrc{ white-space:nowrap; margin-right:8px; }  /* a source in the water types matrix (#251) */
+.tbl-holdings td.num, .tbl-holdings th.num{ text-align:right; }
+/* Fixed layout takes widths from the header row: give the topic column room, numbers stay narrow (#264). */
+.tbl-holdings th:first-child{ width:27%; }
+.tbl-holdings td.k{ hyphens:none; overflow-wrap:normal; }
+.tbl-holdings th, .tbl-holdings td{ padding-left:5px; padding-right:5px; }
+.tbl-holdings .hold-note{ color:var(--ink-3, #6A828F); font-style:italic; }  /* #264 */
 .ai-note{ font-family:var(--mono); font-size:7.5pt; color:var(--ocean-700); letter-spacing:.03em; text-transform:uppercase; margin:0 0 6px; }
 .ai-method-note{ font-size:8.5pt; color:var(--slate); border-left:3px solid var(--cyan-wash); padding:8px 12px; margin:14px 0 18px; line-height:1.5; }
 .appendix-page{ break-before:page; }

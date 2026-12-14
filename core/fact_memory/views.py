@@ -92,6 +92,46 @@ def report_labels(memory: dict) -> Dict[str, str]:
             or s["source_id"] for s in memory["sources"]}
 
 
+def holdings(memory: dict) -> dict:
+    """What GIAS holds, by topic and source (#264, #258 P3): one matrix for the
+    Knowledge base and the report, in place of the topic tiles, the Insights number
+    tiles and charts and the section x source table.
+
+    Columns: each database (its name variants merged; the split per name stays in
+    the Evidence group) by facts held, then "Papers". A cell is one source's facts in
+    one topic, with their ids (a click opens them), never merged with another
+    source's. Totals count records and passages GIAS holds, not independent
+    findings (#142): two sources can report the same thing.
+
+    {"columns", "cells": {topic: {column: [fact_ids]}}, "per_source": {column: n},
+     "not_counted": {column: n}, "total", "databases", "papers", "paper_labels",
+     "single_source": [topic], "thin": [source label], "left_out": [note]}
+    """
+    def column(e: dict) -> str:
+        return e["db"] if e["source_type"] == "database" else "Papers"
+
+    cells: Dict[str, Dict[str, List[str]]] = defaultdict(lambda: defaultdict(list))
+    for e in facts(memory):
+        cells[e["topic"]][column(e)].append(e["fact_id"])
+    per_source = Counter(col for per in cells.values() for col, ids in per.items() for _ in ids)
+    # Not counted: as `key_numbers` counts them, so the footer adds up to its numbers.
+    not_counted = Counter(column(e) for e in memory["evidence"]
+                          if (e["source_type"] == "database" and (e["status"] != "kept" or e["field_kind"] not in FACT_KINDS))
+                          or (e["source_type"] == "literature" and e["status"] == "removed"))
+    dbs = sorted({s["db"] for s in memory["sources"] if s["source_type"] == "database"},
+                 key=lambda db: (-per_source[db], db))
+    papers = [s for s in memory["sources"] if s["source_type"] == "literature"]
+    prov = provenance(memory)
+    return {"columns": dbs + (["Papers"] if papers else []),
+            "cells": {t: dict(per) for t, per in cells.items()},
+            "per_source": dict(per_source), "not_counted": dict(not_counted),
+            "total": sum(per_source.values()), "databases": len(dbs), "papers": len(papers),
+            "paper_labels": [source_labels(memory)[s["source_id"]] for s in papers],
+            "single_source": prov["single_source_sections"], "thin": prov["thin_sources"],
+            # A shared output leaves some sources' rows out under their terms (#248): say so beside the total.
+            "left_out": memory.get("left_out", [])}
+
+
 def topic_notes(memory: dict) -> Dict[str, dict]:
     """What a topic holds besides facts filed under it (#259): Species Interactions
     has none of its own when every interaction sits in a passage filed under another
@@ -143,16 +183,6 @@ def key_numbers(memory: dict) -> dict:
         "papers": sum(1 for s in memory["sources"] if s["source_type"] == "literature"),
         "observations": len(memory["observations"]),
     }
-
-
-def source_overview(memory: dict) -> List[dict]:
-    """Facts per topic: from databases vs from papers (Sam's priority view, #56)."""
-    counts = defaultdict(Counter)
-    for e in facts(memory):
-        if e["topic"] not in NOT_CHAPTERS:
-            counts[e["topic"]][e["source_type"]] += 1
-    return [{"topic": t, "database": c["database"], "literature": c["literature"]}
-            for t, c in sorted(counts.items(), key=lambda kv: -sum(kv[1].values()))]
 
 
 def synonym_grid(memory: dict) -> dict:

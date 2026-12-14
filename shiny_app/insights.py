@@ -24,6 +24,7 @@ from pathlib import Path
 from shiny import ui
 
 from core import figures
+from core.figures.theme import source_colour
 from core.fact_memory import load_memory
 from core.fact_memory import views
 from core.fact_memory.evidence_package import node_facts as _node_facts, provenance_graph_html
@@ -44,8 +45,6 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
     `report_topics`: the sections of the last report built for it, if any."""
     memory = load_memory(get_session_cache_base(create=False), universal_id)
     data = {
-        "numbers": views.key_numbers(memory),
-        "overview": views.source_overview(memory),
         "synonyms": views.synonym_grid(memory),
         "interactions": views.interactions(memory),
         "introductions": views.introductions(memory),  # the Introduction & Spread topic window (#261)
@@ -53,14 +52,12 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "pathways": views.pathways(memory),
         "water_types": figures.water_matrix(views.water_types(memory)),  # #251: a matrix, Sam's pick over a chart
         "measurements": views.measurements(memory),  # #204
-        "provenance": views.provenance(memory),
         # The same graph as the report package's overview (index.html, #211); a click opens a dot's facts (#197).
         "graph": provenance_graph_html(memory, report_topics=report_topics, click_input=GRAPH_INPUT),
         "switched_off": memory.get("switched_off", []),  # #238
     }
     # Charts from the same rows (#142); each keeps its table as fallback and for reading.
     data["figures"] = {
-        "overview": figures.source_overview(data["overview"]),
         "synonyms": figures.synonyms(data["synonyms"]),
         "spread": figures.pathways(data["pathways"], by="kind"),  # Article 24 spread pattern (#251)
         "pathways": figures.pathways(data["pathways"]),
@@ -103,46 +100,47 @@ def _country_name(iso2: str) -> str:
     return country_name(iso2)
 
 
-def _stat(label: str, value, tip: str):
-    return ui.tooltip(ui.div(ui.div(label, class_="gias-tile-label"), ui.div(str(value), class_="gias-tile-value"),
-                             class_="gias-topic-tile gias-insight-stat"), tip, placement="top")
+def holdings_ui(t: dict):
+    """What GIAS holds, by topic and source (#264, #258 P3): one matrix in place of the
+    topic tiles, the number tiles and two counting views. A topic opens its window
+    (#261); a number opens the facts behind it (the map's fact window, ids in the
+    click only). Per-source numbers are never added together in a cell (#142)."""
+    head = ui.tags.tr(ui.tags.th("Topic"),
+                      *[ui.tags.th(ui.span("\u25cf", style=f"color: {source_colour(c)}"),
+                                   f" {c}" + (f" ({t['papers']})" if c == "Papers" else ""),
+                                   title="; ".join(t["paper_labels"]) if c == "Papers" else None, class_="text-end")
+                        for c in t["columns"]],
+                      ui.tags.th("Facts held", class_="text-end"))
 
+    def cell(c, col, row):
+        if not c["n"]:
+            return ui.tags.td()
+        return ui.tags.td(c["n"], class_="text-end gias-hold", title=f"{col}: {c['n']} fact{'s' if c['n'] != 1 else ''} in {row}",
+                          style=f"background: {c['shade']}; color: {'#fff' if c['dark'] else 'inherit'}; cursor: pointer",
+                          onclick=shell.set_input_js(FACT_INPUT, c["ids"]))
 
-def numbers_ui(n: dict):
+    body = []
+    for r in t["rows"]:
+        name = ui.tags.th(ui.tags.a(r["label"], href="#", onclick=shell.set_input_js("inspect_topic", r["topic"]) + "; return false;"),
+                          scope="row")
+        if r["note"]:
+            body.append(ui.tags.tr(name, ui.tags.td(r["note"], colspan=len(t["columns"]) + 1, class_="gias-muted")))
+        else:
+            body.append(ui.tags.tr(name, *[cell(c, col, r["label"]) for c, col in zip(r["cells"], t["columns"])],
+                                   ui.tags.td(ui.strong(r["total"]), class_="text-end")))
+    foot = [ui.tags.tr(ui.tags.th("Facts per source"), *[ui.tags.td(ui.strong(n), class_="text-end") for n in t["per_source"]],
+                       ui.tags.td(ui.strong(t["total"]), class_="text-end")),
+            ui.tags.tr(ui.tags.th("Not counted", title="Database records that are ids, metadata or empty, and paper "
+                                                       "passages the verifier removed: in the evidence package, marked."),
+                       *[ui.tags.td(n or "", class_="text-end gias-muted") for n in t["not_counted"]], ui.tags.td())]
+    notes = [ui.tags.li("Sections resting on one source: ", ", ".join(t["single_source"])) if t["single_source"] else None,
+             ui.tags.li("Sources adding one fact or none: ", "; ".join(t["thin"])) if t["thin"] else None]
     return ui.div(
-        _stat("Facts", n["facts"], "Kept records that say something about the species, counted once under their topic."),
-        _stat("From databases", n["database_facts"], f"From {n['databases']} databases, all name variants merged."),
-        _stat("From papers", n["paper_facts"], f"Verified passages from {n['papers']} paper(s)."),
-        _stat("Not counted", n["not_facts"] + n["passages_removed"],
-              f"{n['not_facts']} database records that are ids, metadata or empty, and "
-              f"{n['passages_removed']} paper passages the verifier removed. Kept in the evidence package, marked."),
-        class_="gias-topic-wrap",
+        ui.p(t["takeaway"], class_="gias-takeaway"),
+        ui.div(ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), ui.tags.tfoot(*foot),
+                             class_="table table-sm gias-holdings"), class_="table-responsive"),
+        ui.tags.ul(*[n for n in notes if n], class_="small gias-muted") if any(notes) else None,
     )
-
-
-def overview_ui(rows: list):
-    """Facts per topic as one stacked bar each: databases vs papers."""
-    if not rows:
-        return ui.p("No facts yet.", class_="gias-muted")
-    peak = max(r["database"] + r["literature"] for r in rows)
-    items = []
-    for r in rows:
-        total = r["database"] + r["literature"]
-        items.append(ui.div(
-            ui.div(topic_label(r["topic"]), class_="gias-bar-label"),
-            ui.div(
-                ui.div(class_="gias-bar-db", style=f"width:{100 * r['database'] / peak:.1f}%"),
-                ui.div(class_="gias-bar-lit", style=f"width:{100 * r['literature'] / peak:.1f}%"),
-                class_="gias-bar", role="img",
-                aria_label=f"{r['database']} from databases, {r['literature']} from papers",
-            ),
-            ui.div(f"{total}", ui.span(f" · {r['database']} ◆ {r['literature']} ¶", class_="gias-muted"),
-                   class_="gias-bar-value"),
-            class_="gias-bar-row",
-        ))
-    legend = ui.div(ui.span(ui.span(class_="gias-dot gias-bar-db"), " ◆ databases"),
-                    ui.span(ui.span(class_="gias-dot gias-bar-lit"), " ¶ papers"), class_="gias-legend")
-    return ui.div(legend, *items, class_="gias-bar-wrap")
 
 
 def synonyms_ui(grid: dict):
@@ -367,33 +365,6 @@ def water_matrix_ui(m: dict):
             class_="table table-sm"), class_="table-responsive"))
 
 
-def provenance_ui(p: dict):
-    """Section x source table (#59): which sources each section rests on."""
-    sources = [s for s in p["sources"] if s["facts"]]
-    head = ui.tags.tr(ui.tags.th("Section"), *[ui.tags.th(s["label"], title=s["label"])
-                                              for s in sources], ui.tags.th("Total"))
-    body = [ui.tags.tr(ui.tags.th(topic_label(r["topic"]), scope="row"),
-                       *[ui.tags.td(str(r["counts"].get(s["source_id"], "")), class_="text-end") for s in sources],
-                       ui.tags.td(ui.strong(str(r["total"])), class_="text-end"),
-                       class_="gias-single" if r["n_sources"] == 1 else None)
-            for r in p["rows"]]
-    warnings = []
-    if p["single_source_sections"]:
-        warnings.append(ui.tags.li("Sections resting on one source: ",
-                                   ", ".join(topic_label(t) for t in p["single_source_sections"])))
-    if p["thin_sources"]:
-        warnings.append(ui.tags.li("Sources adding one fact or none: ", "; ".join(p["thin_sources"])))
-    removed = [s for s in p["sources"] if s["not_reaching"]]
-    if removed:
-        warnings.append(ui.tags.li("Records that never reach the report (removed or dropped): ",
-                                   "; ".join(f"{s['label']} {s['not_reaching']}" for s in removed)))
-    return ui.div(
-        ui.div(ui.tags.table(ui.tags.thead(head), ui.tags.tbody(*body), class_="table table-sm gias-prov-table"),
-               class_="table-responsive"),
-        ui.tags.ul(*warnings, class_="small gias-muted") if warnings else None,
-    )
-
-
 def package_ui():
     """Report package (#57, #208) note on the Report sidebar: the package is built
     with every report, to share and, when it would hold more, for the user's own
@@ -420,10 +391,8 @@ def insights_ui(data: dict):
         sec("Insights", shell.help_icon(
             "Built by code from the fact memory: every number traces to a database record or a paper passage.")),
         shell.switched_off_note(data.get("switched_off"), "of every number, chart and the graph below"),
-        numbers_ui(data["numbers"]),
-        # Countries by who reports them and the EU Member States table moved under the map (#262).
-        ui.card(ui.card_header("Where the facts come from"), figure_ui(fig["overview"], overview_ui(data["overview"])),
-                class_="mt-3"),
+        # Countries by who reports them and the EU Member States table moved under the map (#262);
+        # facts per topic and source are the "What GIAS holds" matrix above the Insights (#264).
         ui.card(ui.card_header("Name variants × databases"), figure_ui(fig["synonyms"], synonyms_ui(data["synonyms"])),
                 class_="mt-3"),
         ui.card(ui.card_header(shell.with_help(
@@ -458,6 +427,4 @@ def insights_ui(data: dict):
                     "or pinch to zoom. The evidence package holds the same graph, with links to "
                     "every highlighted passage.")),
                 ui.HTML(data["graph"]), full_screen=True, class_="mt-3 gias-graph-card"),
-        ui.card(ui.card_header("Which sources each section rests on"), provenance_ui(data["provenance"]),
-                full_screen=True, class_="mt-3"),
     )

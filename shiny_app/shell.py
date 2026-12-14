@@ -616,7 +616,7 @@ def disclaimer_modal():
 
 
 def species_bar_ui(species: str, original: str, n_variants: int, silhouette: str | None,
-                   eu_concern: bool, n_fields, n_sources, name_match: dict | None = None):
+                   eu_concern: bool, n_facts, sources: str, name_match: dict | None = None):
     """Species context bar shown above every view once a species is loaded.
 
     `name_match` (#112): why this name was searched, written by code from GBIF's
@@ -644,7 +644,8 @@ def species_bar_ui(species: str, original: str, n_variants: int, silhouette: str
         ui.span("🇪🇺 EU IAS Union Concern", class_="gias-eu-badge") if eu_concern else None,
         *[
             ui.div(ui.div(label, class_="gias-stat-label"), ui.div(value if value else "—", class_="gias-stat-value"), class_="gias-stat")
-            for label, value in (("Fields", n_fields), ("Sources", n_sources))
+            # Facts held, the "What GIAS holds" matrix's total, the same number everywhere (#264).
+            for label, value in (("Facts", n_facts), ("Sources", sources))
         ],
         class_="gias-species-meta",
     )

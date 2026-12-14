@@ -36,7 +36,11 @@ SOURCE_COLOURS = {
     "CABI": "#6A828F",     # slate: links only, never in a chart
 }
 # Databases vs papers, as in the Insights bars (.gias-bar-db / .gias-bar-lit).
-ORIGIN_COLOURS = {"Databases": "#136BAE", "Papers": SOURCE_COLOURS["Papers"]}
+# One-hue ramp for counts, light to dark (the dataviz reference blue ramp, steps 100-600):
+# the "What GIAS holds" matrix shades its cells with it (#264). Text turns white from SEQUENTIAL_DARK.
+SEQUENTIAL = ["#cde2fb", "#b7d3f6", "#9ec5f4", "#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6",
+              "#256abf", "#1c5cab", "#184f95"]
+SEQUENTIAL_DARK = 6
 # Red only for harm (figure catalogue rule); green for benefit.
 HARM, BENEFIT = CORAL, KELP
 

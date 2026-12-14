@@ -39,7 +39,7 @@ from core.cache_layer.cache_cleanup import delete_source_cache, start_session_gc
 from core.cache_layer.workspace_snapshot import PDF_SUBDIR, serialize_research_state
 from core.cache_layer.workspace_snapshot import STATE_FILENAME as SNAPSHOT_FILENAME
 from core.dashboard.image_fetchers import get_species_image_url
-from core.dashboard.overview_metrics import compute_overview_metrics
+from core import figures
 from core.dashboard.species_data import get_taxonomic_data
 from core.registries.topic_registry import StandardTopicRegistry
 from core.utils.country_codes import ISO2_TO_ISO3
@@ -444,6 +444,8 @@ def _kb_memory_data(species_name: str, universal_id: str) -> dict:
         "counts": views.topic_counts(memory),
         # Species Interactions counts its interactions too (#259); the tile opens them.
         "notes": views.topic_notes(memory),
+        # What GIAS holds, by topic and source (#264): the matrix and the species bar's total.
+        "holdings": views.holdings(memory),
         "sources": sorted({s["db"] for s in memory["sources"] if s["source_type"] == "database"}),
         "tax_data": get_taxonomic_data(species_name, fields["taxonomic_identity"]),
         # Which name was searched and why, decided by code from GBIF (#112); None for older searches.
@@ -1448,10 +1450,13 @@ def server(input, output, session):
         data, extras = await kb_data(), await species_extras()
         state = STATE.get(workspace_id())
         synonyms = state.get("synonyms_searched", [])
-        metrics = compute_overview_metrics(data["fields"], synonyms, data["sources"])
         return shell.species_bar_ui(
             species_name, state.get("original_query", ""), len(synonyms), extras["silhouette"],
-            extras["eu_concern"], metrics.get("total_fields", 0), len(data["sources"]), data["name_match"],
+            extras["eu_concern"], data["holdings"]["total"],  # facts held: the matrix's total (#264)
+            f"{data['holdings']['databases']} databases" + (f" · {data['holdings']['papers']} paper"
+                                                            f"{'s' if data['holdings']['papers'] != 1 else ''}"
+                                                            if data["holdings"]["papers"] else ""),
+            data["name_match"],
         )
 
     # Per-session URLs that serve this workspace's PDFs (reports, research papers).
@@ -1713,14 +1718,18 @@ def server(input, output, session):
             shell.section_title("Where it is, since when"),
             knowledge_base.prefilled(ui.output_ui("distribution_map"), first_map),
             shell.section_title(
-                "Topic details",
+                "What GIAS holds",
+                shell.help_icon("Facts per topic and source. A fact is one database record or one paper passage; "
+                                "totals count what GIAS holds, not independent findings, since two sources can "
+                                "report the same thing. Click a topic for its charts and tables, a number for the "
+                                "facts behind it. Introductions and pathways keep one mark per source in their "
+                                "own charts."),
                 ui.span(f"including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,
             ),
-            ui.div(*[knowledge_base.topic_card(key, data["counts"].get(key, (0, 0)),
-                                               sum(map(len, data["tagged"].get(key, {}).values())),
-                                               data["notes"].get(key))
-                     for key in knowledge_base.topic_keys(fields, custom)],
-                   class_="gias-topic-wrap"),
+            # One matrix in place of the topic tiles (#264, #258 P3); a topic opens its window (#261).
+            ui.card(insights.holdings_ui(figures.holdings_table(
+                        data["holdings"], ["taxonomic_identity"] + knowledge_base.topic_keys(fields, custom),
+                        data["notes"])), class_="mt-2"),
             ui.div(knowledge_base.sources_ui(ext, ui.output_ui("kb_cabi_card")), class_="mt-4"),
             ui.output_ui("kb_insights", class_="mt-4"),
         )

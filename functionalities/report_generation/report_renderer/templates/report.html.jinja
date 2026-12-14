@@ -219,7 +219,21 @@
     </div>
     {% endif %}
 
-    {% if report.figures.source_overview %}{{ chart(report.figures.source_overview) }}{% endif %}
+    {#- What GIAS holds, by topic and source: the Knowledge base's matrix (#264) -#}
+    {% set h = report.holdings %}
+    {% if h and h.total %}
+    <figure class="chartfig keep">
+      <table class="tbl tbl-holdings">
+        <thead><tr><th>Topic</th>{% for c in h.columns %}<th class="num">{{ c }}{% if c == 'Papers' %} ({{ h.papers }}){% endif %}</th>{% endfor %}<th class="num">Facts held</th></tr></thead>
+        <tbody>{% for r in h.rows %}<tr><td class="k">{{ r.label }}</td>
+          {%- if r.note %}<td colspan="{{ h.columns|length + 1 }}" class="hold-note">{{ r.note }}</td>
+          {%- else %}{% for c in r.cells %}<td class="num"{% if c.n %} style="background:{{ c.shade }};{% if c.dark %}color:#fff;{% endif %}"{% endif %}>{{ c.n or '' }}</td>{% endfor %}<td class="num"><b>{{ r.total }}</b></td>{% endif %}</tr>{% endfor %}</tbody>
+        <tfoot><tr><td class="k"><b>Facts per source</b></td>{% for n in h.per_source %}<td class="num"><b>{{ n }}</b></td>{% endfor %}<td class="num"><b>{{ h.total }}</b></td></tr>
+          <tr><td class="k">Not counted</td>{% for n in h.not_counted %}<td class="num">{{ n or '' }}</td>{% endfor %}<td></td></tr></tfoot>
+      </table>
+      <figcaption class="chartfig-cap"><b>What GIAS holds.</b> {{ h.takeaway }} A fact is one database record or one paper passage; totals count what GIAS holds, not independent findings.{% for n in h.left_out %} {{ n }}{% endfor %}</figcaption>
+    </figure>
+    {% endif %}
     {% if not interactive %}<p class="glance__pkg">Every fact behind this report, with its passage or database record, is in the interactive report (.html) built with it: there, each citation opens its fact beside the text.</p>{% endif %}
 
     {# ---------- SECTIONS (Layer 1 selection) ---------- #}
@@ -412,17 +426,14 @@
 
     {# ---------- APPENDIX B · EVIDENCE OVERVIEW (fact memory, #59) ---------- #}
     {% set ev = report.evidence_overview %}
-    {% if report.include.provenance and ev and ev.sources %}
+    {% if report.include.provenance and ev and ev.numbers.facts %}
     <div class="section" id="sec-evidence" data-screen-label="Evidence overview">
       <div class="sec"><div class="sec-row"><span class="sec-no">B</span>
         <div><h2>Appendix · evidence overview</h2>
           <p class="sec-sub">{{ ev.numbers.facts }} facts: {{ ev.numbers.database_facts }} from databases (&#9670;), {{ ev.numbers.paper_facts }} from papers (&#182;).
             {{ ev.numbers.not_facts }} database records (ids, metadata, empty) and {{ ev.numbers.passages_removed }} removed paper passages are not counted.
             {% if not interactive %}Every fact, with its passage or record, is in the interactive report (.html) built with this PDF.{% endif %}</p></div></div><div class="sec-rule"></div></div>
-      <table class="tbl tbl-evidence tbl-prov">
-        <thead><tr><th>Source</th>{% for t in ev.topics %}<th class="num">{{ t }}</th>{% endfor %}<th class="num">Facts</th><th class="num">Not used</th></tr></thead>
-        <tbody>{% for s in ev.sources %}<tr><td class="k">{{ s.label }}</td>{% for c in s.counts %}<td class="num">{{ c or '' }}</td>{% endfor %}<td class="num"><b>{{ s.facts }}</b></td><td class="num">{{ s.not_reaching or '' }}</td></tr>{% endfor %}</tbody>
-      </table>
+      <p class="sec-sub">Facts per topic and source: the table "What GIAS holds" on the at-a-glance page.</p>
       {% if ev.single_source_sections %}<p class="omitted">Sections resting on one source: {{ ev.single_source_sections | join(', ') }}.</p>{% endif %}
       {% if ev.thin_sources %}<p class="omitted">Sources adding one fact or none: {{ ev.thin_sources | join('; ') }}.</p>{% endif %}
     </div>
