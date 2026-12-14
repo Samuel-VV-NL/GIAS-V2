@@ -404,23 +404,21 @@ def water_map_server(input, output, session, selection, workspace_id, workspace_
             except RuntimeError:
                 pass  # already running in another tab, or the workspace is at its job cap
 
-    shown = {}  # (data, job state) of the card the Knowledge base view last drew in place
-
     async def first_card():
-        """The card as `card` is about to send it, for the Knowledge base view to draw in
-        place: the page jumped ~470 px when the output filled a second later (#236)."""
-        with reactive.isolate():  # the card has its own output: water data never redraws the view
+        """The lens as `card` is about to send it, for the map card to draw in place: the
+        page jumped ~470 px when the output filled a second later (#236)."""
+        with reactive.isolate():  # the lens has its own output: water data never redraws the map card
             data, state = await local(), job_state()
-        shown["drawn"] = (data, state)
         return waters_ui(data, busy=bool(state and state[1] in ACTIVE))
 
+    # Runs while its lens is a hidden tab (#242): Shiny suspends hidden outputs, which left the
+    # lens marked as recalculating and its content stale until opened. The same content as
+    # drawn in place moves nothing; the map resizes when its lens is shown (VIEW_SCRIPT).
+    @output(suspend_when_hidden=False)
     @render.ui
     async def card():
         data = await local()
         state = job_state()
-        drawn = shown.get("drawn")
-        # Already drawn in place by the view: sending it again would redraw the map for nothing.
-        req(not (drawn and drawn[0] is data and drawn[1] == state), cancel_output=True)
         return waters_ui(data, busy=bool(state and state[1] in ACTIVE))
 
     return first_card
