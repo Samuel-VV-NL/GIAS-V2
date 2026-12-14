@@ -216,32 +216,39 @@ def prefilled(output, first):
 def map_ui(view, summary: dict | None):
     """The live map (#106) in one card (enlargeable): World / Europe tabs with the
     legend under them, the clicked country's panel beside them (under them when
-    narrow), EU presence and the summary line in the footer.
+    narrow), EU presence and the summary line in the footer. While the map job
+    runs, the same card with empty map boxes of the same shape, so the drawn map
+    takes their place without moving the page (#230).
     view = (status, error, figure JSON paths)."""
     from functionalities.report_generation.distribution_map import EXTENTS
     status, error, files = view
-    if not files:
-        if status in ACTIVE:
-            return ui.card(ui.card_header("Distribution & status"), ui.p("Drawing the distribution map…"))
-        if status == "failed":
-            return ui.p(f"Distribution map failed: {error}", class_="text-danger")
-        if status == "done":
-            return ui.p("No distribution data to map.")
+    if files:
+        figs = {Path(path).stem.rsplit("_", 1)[-1]: Path(path).read_text() for path in files}
+    elif status in ACTIVE:
+        figs = dict.fromkeys(EXTENTS)
+    elif status == "failed":
+        return ui.p(f"Distribution map failed: {error}", class_="text-danger")
+    elif status == "done":
+        return ui.p("No distribution data to map.")
+    else:
         return None  # not started yet; the next pass starts it
     panels, meta = [], {}
-    for path in files:
-        extent = Path(path).stem.rsplit("_", 1)[-1]
-        fig = Path(path).read_text()
-        meta = meta or json.loads(fig)["layout"].get("meta") or {}
+    for extent, fig in figs.items():
         lon, lat, _zoom = EXTENTS[extent]
         # The page keeps the extent's aspect ratio, so GBIF's image stays on the countries.
+        shape = f"aspect-ratio: {lon[1] - lon[0]} / {lat[1] - lat[0]};"
+        if fig is None:
+            panels.append(ui.nav_panel(extent.title(), ui.div(
+                "Drawing the distribution map…", class_="gias-map-plot gias-map-drawing", style=shape)))
+            continue
+        meta = meta or json.loads(fig)["layout"].get("meta") or {}
         panels.append(ui.nav_panel(extent.title(), ui.div(
             class_="gias-map-plot", data_fig=fig, data_uid=summary["uid"] if summary else "",
             role="img", aria_label=f"{extent.title()} distribution map; click a country for what each source says",
-            style=f"aspect-ratio: {lon[1] - lon[0]} / {lat[1] - lat[0]};")))
+            style=shape)))
     legend = ui.div(*[ui.span(ui.span(class_=f"gias-swatch is-{e['kind']}", style=f"--swatch:{e['color']};"), e["label"],
                               class_="gias-legend-item") for e in meta.get("legend", [])],
-                    class_="gias-map-legend")
+                    class_="gias-map-legend" if meta else "gias-map-legend is-drawing")
     footer = None
     if summary:
         footer = ui.card_footer(
