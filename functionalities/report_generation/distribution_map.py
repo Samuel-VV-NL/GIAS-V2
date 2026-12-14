@@ -20,11 +20,18 @@ only. The map is plate carrée so that image lines up with the countries.
 """
 
 import base64
+import json
+import math
 import re
+from functools import lru_cache
+from pathlib import Path
 
 import pandas as pd
 from typing import Dict, Any, Optional
 from core.utils.country_codes import ISO2_TO_ISO3, ISO3_TO_ISO2
+
+# Shipped country outlines (feature.id == ISO-3), for a country's close-up box (#237).
+_GEOJSON_PATH = Path(__file__).resolve().parents[2] / "core" / "assets" / "world_countries.geojson"
 
 # ---------------------------------------------------------------------------
 # Status constants
@@ -176,8 +183,8 @@ def gbif_legend(records: Dict[str, Any], top: int = 3) -> tuple:
     return f"GBIF occurrence records (all {total:,})", note
 
 
-def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_iso3=None, extent="world", bg="white",
-                      interactive=False):
+def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_iso3=None, extent=EXTENTS["world"],
+                      bg="white", interactive=False):
     """
     Build a distribution choropleth figure for the dashboard and report maps.
 
@@ -185,7 +192,8 @@ def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_
     no tile-provider licensing constraints. The PDF report exports it as a static
     PNG (kaleido); the Knowledge base draws it live (`interactive=True`, #106).
 
-    - extent: a key of EXTENTS ("world", "europe"), plate carrée
+    - extent: (lon range, lat range, GBIF tile zoom), plate carrée: a value of
+      EXTENTS, or a country's close-up box (`country_extent`, #237)
     - CartoDB-light palette: pale grey land, grey-blue ocean, soft white borders,
       translucent status fills
     - bg: background colour for geo/plot/paper. Default 'white' (required for PDF
@@ -245,7 +253,7 @@ def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_
 
     # GBIF's own map of every occurrence record: an image GBIF drew for exactly this
     # extent, laid on the map's box (plate carrée, so it lines up), with a legend swatch.
-    lon, lat, _zoom = EXTENTS[extent]
+    lon, lat, _zoom = extent
     x0, x1, y0, y1 = (0, 1, 0, 1) if interactive else _map_box(lon, lat)
     if gbif_layer:
         fig.add_layout_image(
@@ -375,6 +383,50 @@ def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_
                           meta={"legend": legend, "note": (gbif_layer or {}).get("note", "")})
 
     return fig
+
+
+# ---------------------------------------------------------------------------
+# A country's close-up (#237)
+# ---------------------------------------------------------------------------
+
+_CLOSE_UP_ASPECT = 1.5  # every close-up box is 3:2, so the panel keeps one height
+
+
+@lru_cache(maxsize=1)
+def _country_rings() -> Dict[str, list]:
+    """{ISO-2: outer ring of each of the country's polygons} from the shipped outline."""
+    with open(_GEOJSON_PATH, encoding="utf-8") as f:
+        features = json.load(f)["features"]
+    rings = {}
+    for feat in features:
+        iso2, geom = ISO3_TO_ISO2.get(feat.get("id")), feat.get("geometry") or {}
+        polygons = {"Polygon": [geom.get("coordinates")], "MultiPolygon": geom.get("coordinates")}.get(geom.get("type"))
+        if iso2 and polygons:
+            rings[iso2] = [p[0] for p in polygons if p]
+    return rings
+
+
+def _ring_area(ring: list) -> float:
+    return abs(sum(x0 * y1 - x1 * y0 for (x0, y0, *_), (x1, y1, *_) in zip(ring, ring[1:]))) / 2
+
+
+def country_extent(iso2: str) -> Optional[tuple]:
+    """(lon range, lat range, GBIF tile zoom) around a country's largest piece of
+    land, for its close-up in the Knowledge base panel (#237): France without
+    French Guiana, the USA without Alaska. Padded to a 3:2 box; the zoom draws
+    it about as sharply as the Europe map. None for a code the outline lacks."""
+    rings = _country_rings().get(iso2)
+    if not rings:
+        return None
+    ring = max(rings, key=_ring_area)
+    lons, lats = [p[0] for p in ring], [p[1] for p in ring]
+    cx, cy = (min(lons) + max(lons)) / 2, (min(lats) + max(lats)) / 2
+    height = max(max(lats) - min(lats), (max(lons) - min(lons)) / _CLOSE_UP_ASPECT, 2) * 1.2  # some land around it
+    width = height * _CLOSE_UP_ASPECT
+    west = min(max(cx - width / 2, -180), 180 - width)
+    south = min(max(cy - height / 2, -90), 90 - height)
+    zoom = max(0, min(10, math.floor(math.log2(360 / width))))  # about two GBIF tiles across
+    return (west, west + width), (south, south + height), zoom
 
 
 # ---------------------------------------------------------------------------

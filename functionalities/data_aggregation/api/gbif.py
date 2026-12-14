@@ -259,8 +259,9 @@ def get_records_per_name(usage_key: int, names: list) -> Dict[str, int]:
     return {name: by_key.get(binomial_key(name), 0) for name in names}
 
 
-def get_occurrence_summary(usage_key: int, top: int = 3) -> dict:
-    """GBIF's count of every occurrence record of the species, from one facet call (#175).
+def get_occurrence_summary(usage_key: int, top: int = 3, country: Optional[str] = None) -> dict:
+    """GBIF's count of every occurrence record of the species, from one facet call (#175);
+    with `country` (ISO-2), only the records in that country (the map's country panel, #237).
 
     The numbers beside the map's density layer: all records, records per
     country (map hover), and the datasets holding most of them, by name (the
@@ -272,7 +273,8 @@ def get_occurrence_summary(usage_key: int, top: int = 3) -> dict:
     if TEST_MODE:
         return {}
     try:
-        params = [("taxonKey", usage_key), ("limit", 0), ("occurrenceStatus", "PRESENT"),
+        where = [("country", country)] if country else []
+        params = [("taxonKey", usage_key), ("limit", 0), ("occurrenceStatus", "PRESENT"), *where,
                   ("facet", "country"), ("facet", "datasetKey"), ("facetLimit", 300)]
         response = http_get(f"{GBIF_API_BASE}/occurrence/search", params=params,
                             headers=HEADERS, timeout=REQUEST_TIMEOUT)
@@ -287,7 +289,8 @@ def get_occurrence_summary(usage_key: int, top: int = 3) -> dict:
             "records": data.get("count", 0),
             "by_country": {c["name"]: c["count"] for c in facets.get("COUNTRY", [])},
             "top_datasets": datasets,
-            "url": f"https://www.gbif.org/occurrence/search?taxon_key={usage_key}&occurrence_status=present",
+            "url": f"https://www.gbif.org/occurrence/search?taxon_key={usage_key}&occurrence_status=present"
+                   + (f"&country={country}" if country else ""),
         }
     except requests.exceptions.RequestException:
         record_failure("occurrence_summary")

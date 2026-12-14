@@ -41,6 +41,7 @@ from core.dashboard.image_fetchers import get_species_image_url
 from core.dashboard.overview_metrics import compute_overview_metrics
 from core.dashboard.species_data import get_taxonomic_data
 from core.registries.topic_registry import StandardTopicRegistry
+from core.utils.country_codes import ISO2_TO_ISO3
 from core.utils.session_context import (
     CLIENT_TOKEN_RE,
     get_session_cache_base,
@@ -781,6 +782,18 @@ def server(input, output, session):
         # drawn map, flash it and lose a click made meanwhile (#230).
         req(view != shown_map.get("view"), cancel_output=True)
         return knowledge_base.map_ui(view, (await kb_extras())["distribution"])
+
+    @render.ui
+    async def map_country_gbif():
+        """GBIF's records in the clicked country (#237). Its own output, so the
+        panel's statements do not wait for GBIF's answer."""
+        summary = (await kb_extras())["distribution"]
+        choice = input.map_country() if input.map_country.is_set() else None
+        iso2 = choice.get("iso2") if isinstance(choice, dict) and summary and choice.get("uid") == summary["uid"] else None
+        if iso2 not in ISO2_TO_ISO3:  # none clicked yet, another species' map, or not a country code (from the browser)
+            return knowledge_base.country_gbif_start(summary)
+        return await asyncio.to_thread(run_in_workspace, workspace_id(), knowledge_base.country_gbif,
+                                       summary["uid"], iso2)
 
     @render.ui
     async def map_country_panel():
@@ -1680,6 +1693,19 @@ def server(input, output, session):
             logger.exception("Insights could not be built")
             return ui.p("Insights could not be built for this species.", class_="text-warning small")
         return insights.insights_ui(data)
+
+    @reactive.effect
+    @reactive.event(input[knowledge_base.FACT_INPUT])
+    async def _open_fact():
+        # A fact chip in the map's country panel (#237), opened in the graph's window.
+        # The id comes from the browser: one that names no fact of this species is ignored.
+        universal_id = selection()[0]
+        if not universal_id:
+            return
+        found = await asyncio.to_thread(run_in_workspace, workspace_id(), knowledge_base.opened_fact, universal_id,
+                                        input[knowledge_base.FACT_INPUT]())
+        if found:
+            ui.modal_show(insights.node_modal(*found))
 
     @reactive.effect
     @reactive.event(input[insights.GRAPH_INPUT])

@@ -20,12 +20,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 
-def map_figures(cs: dict, interactive: bool = False) -> Dict[str, Any]:
+def map_figures(cs: dict, interactive: bool = False, extents: Dict[str, tuple] | None = None) -> Dict[str, Any]:
     """{extent: Plotly figure} for `views.country_statuses` output, one per extent
-    (world, europe): status fill, GBIF's image of every occurrence record (#175)
-    and the outline of countries approved papers name. The report exports them as
-    PNGs; the Knowledge base draws them live (`interactive`, #106). {} without
-    countries."""
+    (world, europe; or the `extents` given, such as a country's close-up, #237):
+    status fill, GBIF's image of every occurrence record (#175) and the outline of
+    countries approved papers name. The report exports them as PNGs; the
+    Knowledge base draws them live (`interactive`, #106). {} without countries."""
     from core.fact_memory.views import status_details
     from functionalities.data_aggregation.api.gbif import get_density_image
     from functionalities.report_generation.distribution_map import (
@@ -39,10 +39,10 @@ def map_figures(cs: dict, interactive: bool = False) -> Dict[str, Any]:
     literature_iso3 = [iso for iso in (iso2_to_iso3(c) for c in cs["literature"]) if iso]
     label, note = gbif_legend(gbif)
     figures = {}
-    for extent, (lon, lat, zoom) in EXTENTS.items():
+    for extent, (lon, lat, zoom) in (extents or EXTENTS).items():
         png = get_density_image(gbif["taxon_key"], lon, lat, zoom) if gbif.get("taxon_key") else None
         layer = {"png": png, "label": label, "note": note} if png else None
-        figures[extent] = _build_choropleth(df, COLOR_MAP, LEGEND_LABELS, layer, literature_iso3, extent,
+        figures[extent] = _build_choropleth(df, COLOR_MAP, LEGEND_LABELS, layer, literature_iso3, (lon, lat, zoom),
                                             interactive=interactive)
     return figures
 

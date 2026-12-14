@@ -36,6 +36,7 @@ from shiny_app.shell import set_input_js
 
 # Categories left out of the topic grid.
 NOT_TOPICS = ("taxonomic_identity", "data_metadata", "needs_review")
+FACT_INPUT = "kb_fact"  # a fact chip in the map's country panel sends its fact id here (#237)
 RANKS = ["genus", "family", "order", "class", "phylum", "kingdom"]
 _DB_COLORS = {"GBIF": "#4A90A4", "WRiMS": "#006BA6", "IUCN": "#22c55e", "EASIN": "#9333ea",
               "AquaNIS": "#0891b2", "CABI": "#5c8a00"}
@@ -64,6 +65,7 @@ def distribution_summary(universal_id: str) -> dict | None:
     and Insights (#111). Colours and caption text come from the map drawing
     module the report's map renderer uses too."""
     from core.fact_memory import load_memory
+    from core.fact_memory.evidence_package import fact_cites
     from core.fact_memory.views import country_statuses, report_labels, status_details
     from core.utils.session_context import get_session_cache_base
     from functionalities.report_generation.distribution_map import (
@@ -92,7 +94,92 @@ def distribution_summary(universal_id: str) -> dict | None:
         "statements": cs["statements"],
         "records": {r["place"]: r for r in cs["conflicts"]},
         "labels": report_labels(memory),  # a paper's title for its statements
+        "gbif_records": cs["gbif_records"],  # GBIF's counts, for the panel's GBIF part (#237)
+        # Each fact chip's readable source (#237).
+        "facts": fact_cites(memory, {f for rows in cs["statements"].values() for s in rows for f in s["fact_ids"]}
+                            | {f for r in cs["conflicts"] for side in r["sides"] for f in side["fact_ids"]}),
     }
+
+
+def opened_fact(universal_id: str, fact_id) -> tuple[str, str] | None:
+    """(title, body HTML) of the fact a chip in the country panel names (#237);
+    None when the id (from the browser) names no fact of this species (worker
+    thread, inside the workspace)."""
+    from core.fact_memory import load_memory
+    from core.fact_memory.evidence_package import fact_html
+    from core.utils.session_context import get_session_cache_base
+    return fact_html(load_memory(get_session_cache_base(create=False), universal_id), fact_id)
+
+
+def _gbif_block(line: str, box, more: str = "", link=None):
+    """GBIF's part of the country panel (#237), always one shape: a short line, a
+    3:2 box, three lines kept for the notes and a link line, so nothing moves
+    while it loads or between countries."""
+    return ui.div(ui.div("GBIF records", class_="gias-eyebrow-sm"), ui.p(line, class_="gias-gbif-line mb-1"), box,
+                  ui.p(more, class_="gias-muted small mb-1 gias-gbif-more", title=more or None),
+                  ui.div(link, class_="gias-gbif-link small"), class_="gias-country-gbif")
+
+
+def _gbif_box(message: str):
+    return ui.div(message, class_="gias-map-drawing gias-country-close-up")
+
+
+def country_gbif_start(summary: dict | None):
+    """GBIF's part before a country is clicked: the species' total, no request."""
+    gbif = (summary or {}).get("gbif_records")
+    if not gbif:
+        return _gbif_block("Not collected for this search",
+                           _gbif_box("GBIF's counts were not collected for this search; a new search collects them."))
+    return _gbif_block(f"{gbif['records']:,} records worldwide",
+                       _gbif_box("Click a country to see where GBIF recorded the species there."),
+                       link=ui.a("See them on GBIF", href=gbif["url"], target="_blank", rel="noopener"))
+
+
+def country_gbif(universal_id: str, iso2: str):
+    """GBIF's records in the clicked country (#237): how many, a close-up of the map
+    with GBIF's image of every record in it (also those just across the border),
+    the datasets holding most and a link to them on GBIF. All records, no sample;
+    nothing is filtered out (#238 designs a citizen-science toggle). Makes GBIF
+    requests (worker thread, inside the workspace)."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
+
+    import plotly.graph_objects as go
+
+    from core.fact_memory import load_memory
+    from core.fact_memory.views import country_statuses
+    from core.services.gazetteer import country_name
+    from core.utils.country_codes import ISO2_TO_ISO3
+    from core.utils.session_context import get_session_cache_base
+    from functionalities.data_aggregation.api.gbif import get_occurrence_summary
+    from functionalities.report_generation.distribution_map import country_extent
+    from functionalities.report_generation.map_renderer import map_figures
+    cs = country_statuses(load_memory(get_session_cache_base(create=False), universal_id))
+    gbif, name = cs["gbif_records"], country_name(iso2)
+    if not gbif:
+        return country_gbif_start(None)
+    n = gbif["by_country"].get(iso2, 0)
+    if not n:
+        return _gbif_block(f"No records in {name}", _gbif_box(f"GBIF has no records of this species in {name}."))
+    extent = country_extent(iso2)
+    with ThreadPoolExecutor(max_workers=1) as pool:  # GBIF's datasets while its image is fetched
+        asked = pool.submit(copy_context().run, get_occurrence_summary, gbif["taxon_key"], 3, iso2)
+        fig = map_figures(cs, interactive=True, extents={iso2: extent}).get(iso2) if extent else None
+        here = asked.result()
+    if fig:  # its neighbours often share its fill: outline the country itself
+        fig.add_trace(go.Choropleth(locations=[ISO2_TO_ISO3[iso2]], locationmode="ISO-3", z=[0], showscale=False,
+                                    colorscale=[[0, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0)"]], hoverinfo="skip",
+                                    marker_line_color="#0b3b4f", marker_line_width=2))
+    box = ui.div(class_="gias-map-plot gias-country-close-up", data_fig=fig.to_json(), data_uid=universal_id,
+                 role="img", aria_label=f"{name} close-up: GBIF records drawn as blue dots") if fig \
+        else _gbif_box(f"{name} has no outline on the map.")
+    datasets = ", ".join(f"{d['title'] or 'a dataset'} ({d['records']:,})" for d in here.get("top_datasets", []))
+    return _gbif_block(
+        f"{n:,} {'record' if n == 1 else 'records'} in {name}", box,
+        "Blue dots: every record GBIF could place, also those just across the border."
+        + (f" Most come from: {datasets}." if datasets else ""),
+        ui.a("See them on GBIF", href=here.get("url") or f"{gbif['url']}&country={iso2}",
+             target="_blank", rel="noopener"))
 
 
 def write_map_figures(universal_id: str, folder: Path) -> dict:
@@ -268,7 +355,8 @@ def map_ui(view, summary: dict | None):
             ui.div(ui.navset_underline(*panels), legend,
                    ui.div(meta["note"], class_="gias-muted small") if meta.get("note") else None,
                    class_="gias-map-main"),
-            prefilled(ui.output_ui("map_country_panel"), country_panel(summary, None)),
+            ui.div(prefilled(ui.output_ui("map_country_panel"), country_panel(summary, None)),
+                   prefilled(ui.output_ui("map_country_gbif"), country_gbif_start(summary)), class_="gias-map-side"),
             class_="gias-map-grid",
         ),
         footer,
@@ -300,9 +388,11 @@ def country_panel(summary: dict | None, choice: dict | None):
         name, status, record = country_name(iso2), summary["statuses"][iso2], summary["records"].get(iso2)
         body = [ui.div(_flag(iso2), " ", ui.strong(name), class_="gias-country-name"),
                 ui.span(LEGEND_LABELS[status], class_="gias-status-chip", style=f"--status:{COLOR_MAP[status]};"),
-                _conflict_box(record) if record and record["verdict"] == "conflict" else None,
+                _conflict_box(record, summary["facts"]) if record and record["verdict"] == "conflict" else None,
                 ui.div("What each source says", class_="gias-eyebrow-sm mt-3"),
-                *_source_statements(statements, summary["labels"], iso2)]
+                ui.p("Each chip is one fact GIAS keeps: a passage from a paper or a database record. "
+                     "Click it to read it; the code is its fact id.", class_="gias-muted small mb-0"),
+                *_source_statements(statements, summary["labels"], iso2, summary["facts"])]
     # The output wrapper has no box of its own (display: contents), so the panel is this div.
     return ui.div(ui.div("Country details", class_="gias-eyebrow-sm"), *body,
                   class_="gias-country-panel", aria_live="polite")
@@ -313,20 +403,30 @@ def _status_chip(status: str):
     return ui.span(SHORT_LABELS.get(status, status), class_="gias-status-chip", style=f"--status:{COLOR_MAP[status]};")
 
 
-def _fact_ids(ids: list, shown: int = 3):
-    """Fact id chips: the first few, the rest behind "+N more"."""
-    chips = [ui.tags.code(f, class_="gias-fact-id") for f in ids]
+def _fact_ids(ids: list, facts: dict, status: str, shown: int = 3):
+    """One chip per fact, named by its source (#237): a paper with its page, a
+    database with its word for the status ("WRiMS: Introduced"), the fact id
+    small after it. A click opens the fact. The first few, the rest behind "+N more"."""
+    from functionalities.report_generation.distribution_map import SHORT_LABELS
+
+    def chip(f: str):
+        fact = facts.get(f) or {"cite": "Fact", "paper": True}
+        cite = fact["cite"] if fact["paper"] else f"{fact['cite']}: {SHORT_LABELS.get(status, status)}"
+        return ui.tags.button(ui.span(cite, class_="gias-fact-cite"), ui.tags.code(f, class_="gias-fact-id"),
+                              type="button", class_="gias-fact-chip", title=f"Open {cite}",
+                              onclick=set_input_js(FACT_INPUT, f))
+    chips = [chip(f) for f in ids]
     more = ui.tags.details(ui.tags.summary(f"+{len(chips) - shown} more"), *chips[shown:]) if len(chips) > shown else None
     return ui.span(*chips[:shown], more, class_="gias-fact-ids")
 
 
-def _conflict_box(record: dict):
+def _conflict_box(record: dict, facts: dict):
     """The native and introduced sides of a conflict record, each source with its facts."""
     from core.fact_memory.views import shown_as
     sides = [s for s in record["sides"] if s["value"] in ("NATIVE", "INTRODUCED")]
     return ui.div(
         ui.strong("Sources disagree: native or introduced"),
-        *[ui.div(_status_chip(value), *[ui.span(shown_as(s["source"]), " ", _fact_ids(s["fact_ids"]), class_="gias-side")
+        *[ui.div(_status_chip(value), *[ui.span(shown_as(s["source"]), " ", _fact_ids(s["fact_ids"], facts, value), class_="gias-side")
                                        for s in sides if s["value"] == value], class_="gias-statement")
           for value in ("NATIVE", "INTRODUCED")],
         ui.p("GIAS shows both sides and does not pick one.", class_="gias-muted small mb-0"),
@@ -334,7 +434,7 @@ def _conflict_box(record: dict):
     )
 
 
-def _source_statements(statements: list, labels: dict, iso2: str) -> list:
+def _source_statements(statements: list, labels: dict, iso2: str, facts: dict) -> list:
     """One block per source (each paper by its title), its statuses highest first,
     each with the places it names (not the country itself) and its fact ids."""
     from core.fact_memory.views import STATUS_PRIORITY, shown_as
@@ -352,7 +452,7 @@ def _source_statements(statements: list, labels: dict, iso2: str) -> list:
         for status, g in sorted(by_status.items(), key=lambda kv: -STATUS_PRIORITY[kv[0]]):
             places = " · ".join(g["places"][:3]) + (f" · +{len(g['places']) - 3} more" if len(g["places"]) > 3 else "")
             rows.append(ui.div(_status_chip(status), ui.span(places, class_="gias-muted small") if places else None,
-                               _fact_ids(g["fact_ids"]), class_="gias-statement"))
+                               _fact_ids(g["fact_ids"], facts, status), class_="gias-statement"))
         blocks.append(ui.div(ui.div(who, class_="gias-source-name", title=who), *rows, class_="gias-source-block"))
     return blocks
 
