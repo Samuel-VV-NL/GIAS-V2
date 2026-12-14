@@ -6,7 +6,7 @@ Knowledge base view (#105): everything collected about the species, read-only.
 
 Taxonomic identity with name variants and conflict highlighting, common names
 by language, the live distribution map (click a country for what each source
-says, #106) with EU presence and the conflict / unmapped lists, topic cards
+says, #106) with one tabbed table of countries, conflicts and seas under it (#262), topic cards
 with a record modal, the sources panel and the CABI Compendium link.
 `extras()` gathers the slower data in one worker-thread call; the rest are UI
 builders.
@@ -59,7 +59,7 @@ This page is read-only. Use **Deep Research** to add more facts, or inspect any 
 # ── Data (run in a worker thread, inside the workspace) ─────────────────────
 
 def distribution_summary(universal_id: str) -> dict | None:
-    """Country statuses, EU presence, caption, the conflict / unmapped lists, and
+    """Country statuses, caption, the section's tables (#262), and
     for the clicked-country panel each source's statements and the conflict
     records (#25).
 
@@ -69,15 +69,10 @@ def distribution_summary(universal_id: str) -> dict | None:
     from core.fact_memory import load_memory
     from core.fact_memory.evidence_package import fact_cites
     from core import figures
-    from core.fact_memory.views import (country_statuses, first_years, introductions, member_states, report_labels,
-                                        status_details)
+    from core.fact_memory.views import (country_statuses, evidence_map, first_years, introductions, member_states,
+                                        report_labels, status_details)
     from core.utils.session_context import get_session_cache_base
-    from functionalities.report_generation.distribution_map import (
-        COLOR_MAP,
-        EU_COUNTRIES_ISO2,
-        SHORT_LABELS,
-        _build_map_caption,
-    )
+    from functionalities.report_generation.distribution_map import SHORT_LABELS, _build_map_caption
     from core.services.gazetteer import country_name
     memory = load_memory(get_session_cache_base(create=False), universal_id)
     cs = country_statuses(memory)
@@ -85,12 +80,9 @@ def distribution_summary(universal_id: str) -> dict | None:
     if not statuses and not cs["unmapped"]:
         return None
     details = status_details(cs["per_country"], SHORT_LABELS)
-    order = {"INTRODUCED": 0, "CONFLICT": 1, "UNCERTAIN": 2, "NATIVE": 3}
-    eu = sorted(((iso2, s) for iso2, s in statuses.items() if iso2 in EU_COUNTRIES_ISO2), key=lambda x: (order.get(x[1], 9), x[0]))
-    intro = introductions(memory)
+    intro, ms = introductions(memory), member_states(memory, SHORT_LABELS)
     return {
         "uid": universal_id,
-        "eu": [(iso2, COLOR_MAP.get(status, "#999")) for iso2, status in eu],
         "caption": _build_map_caption(statuses, cs["is_part_native"], len(cs["unmapped"])),
         "conflicts": [(iso2, country_name(iso2), details.get(iso2, "")) for iso2 in sorted(
             (i for i, s in statuses.items() if s == "CONFLICT"), key=country_name)],
@@ -107,9 +99,13 @@ def distribution_summary(universal_id: str) -> dict | None:
         # Where any source says native: the native range, in every year, never an arrival (Sam).
         "native": sorted(iso2 for iso2, rows in cs["statements"].items() if any(s["status"] == "NATIVE" for s in rows)),
         # The arrival chart under the map, linked to the slider; the data's one place in the app (Sam, #251).
-        "arrival": figures.arrival(intro, eu_named={r["iso2"] for r in member_states(memory, SHORT_LABELS)["eu"]},
-                                   timeline=True),
+        "arrival": figures.arrival(intro, eu_named={r["iso2"] for r in ms["eu"]}, timeline=True),
         "introductions": intro,
+        # The section's tables under the map (#262): EU Member States (#250), every country with
+        # who reports it (#56) and what each source says, conflicts, seas and regions.
+        "member_states": ms,
+        "countries": evidence_map(memory),
+        "details": details,
         # Each fact chip's readable source (#237).
         "facts": fact_cites(memory, {f for rows in cs["statements"].values() for s in rows for f in s["fact_ids"]}
                             | {f for r in cs["conflicts"] for side in r["sides"] for f in side["fact_ids"]}),
@@ -337,8 +333,8 @@ def map_ui(view, summary: dict | None, waters=None):
     """The live map (#106) in one card (enlargeable) with two lenses (#242): Countries
     (Europe / World tabs, the legend under them, the hover box and the clicked
     country's panel beside them, under them when narrow) and Waters (`waters`: the
-    water module's output, water_map.waters_ui), one "?" for both and EU presence in
-    the footer. While the map job runs, the same card with empty map boxes of the
+    water module's output, water_map.waters_ui), one "?" for both, and under them
+    one tabbed table (#262). While the map job runs, the same card with empty map boxes of the
     same shape, so the drawn map takes their place without moving the page (#230).
     view = (status, error, figure JSON paths)."""
     from functionalities.report_generation.distribution_map import EXTENTS
@@ -371,12 +367,6 @@ def map_ui(view, summary: dict | None, waters=None):
                               class_="gias-legend-item") for e in meta.get("legend", [])],
                     shell.timeline_gbif_item() if any(e["kind"] == "dot" for e in meta.get("legend", [])) else None,
                     class_="gias-map-legend" if meta else "gias-map-legend is-drawing")
-    footer = ui.card_footer(ui.div(
-        ui.span(f"EU presence · {len(summary['eu'])}", class_="gias-eyebrow-sm me-2"),
-        *[ui.span(ui.span(class_="gias-dot", style=f"background:{colour};"), _flag(iso2), f" {iso2}",
-                  class_="gias-eu-chip") for iso2, colour in summary["eu"]],
-        class_="d-flex flex-wrap align-items-center gap-1",
-    )) if summary and summary["eu"] else None
     years = (summary or {}).get("years") or []
     # The arrival chart (#251) under the map, linked to the year slider; the data's one place in the
     # app (Sam). Drawn in the Countries lens's map column, under its legend (no empty band beside
@@ -385,7 +375,8 @@ def map_ui(view, summary: dict | None, waters=None):
     if arrival is not None:  # opened by the timeline (shell.py), or by hand
         from shiny_app.insights import figure_ui, introductions_ui  # insights imports this module
         arrival = ui.tags.details(ui.tags.summary("Arrival year per country"),
-                                  figure_ui(arrival, introductions_ui(summary["introductions"])), class_="gias-arrival")
+                                  figure_ui(arrival, introductions_ui(summary["introductions"])), class_="gias-arrival",
+                                  open=True)  # open by default (#262)
     countries = ui.div(
         ui.div(ui.navset_underline(*panels), legend,
                shell.switched_off_note((summary or {}).get("switched_off"),
@@ -417,7 +408,7 @@ def map_ui(view, summary: dict | None, waters=None):
                                class_="gias-map-title"),
                        slider, class_="gias-map-header"),
         lenses,
-        footer,
+        where_tables_ui(summary),
         full_screen=True, class_="gias-map-card",
     )
 
@@ -448,6 +439,13 @@ def _map_help(meta: dict, summary: dict | None, waters: bool = False):
              "source gives which year). GBIF's records are hidden while a year is chosen: their dates are not used yet. "
              "▶ plays the years. The arrival chart under the map follows the slider; click a dot to go to its year.")
         if (summary or {}).get("years") else None,
+        ui.p(ui.strong("Tables under the map. "), "EU Member States: each source as it is, never added together; status "
+             "words as on the map (\"Uncertain\": the source lists the species without saying native or introduced); "
+             "first dated introduction: the oldest year a source gives, and which; establishment only where a source "
+             "says more than \"present\"; Member State concern: the Member State lists it (EASIN). All countries: "
+             "who reports each one (a country only papers name may be ahead of the databases). Conflicts: native in "
+             "one source, introduced in another. Seas & regions: records with no single country, listed rather than "
+             "dropped. Click a country to see it in the panel beside the map.") if summary else None,
         ui.p(summary["caption"], class_="gias-muted small mb-0") if summary else None,
     )
 
@@ -558,40 +556,61 @@ def _source_statements(statements: list, labels: dict, iso2: str, facts: dict) -
     return blocks
 
 
-def distribution_details_ui(summary: dict | None):
-    """The conflicting-countries and marine-localities lists, collapsed. Each
-    conflict row opens the same panel as clicking the country on the map."""
+def country_button(uid: str, iso2: str, name: str):
+    """A country name that shows the country in the map's panel, as a click on the map does."""
+    return ui.tags.button(name, type="button", class_="btn btn-link btn-sm p-0 text-start",
+                          onclick=f"giasShowCountry({json.dumps(uid)}, {json.dumps(iso2)})",
+                          aria_label=f"Show what each source says about {name}")
+
+
+def where_tables_ui(summary: dict | None):
+    """Under the map (#262, Sam's pick from #258): one tabbed table instead of the EU chips,
+    "Countries by who reports them", the EU table and the closed conflict / seas lists.
+    Nothing dropped, only combined; a country row shows it in the map's panel."""
     if not summary:
         return None
-    panels = []
-    if summary["conflicts"]:
-        rows = [(ui.tags.button(name, type="button", class_="btn btn-link btn-sm p-0 text-start",
-                                onclick=f"giasShowCountry({json.dumps(summary['uid'])}, {json.dumps(iso2)})",
-                                aria_label=f"Show what each source says about {name}"), detail)
-                for iso2, name, detail in summary["conflicts"]]
-        panels.append(ui.accordion_panel(
-            f"⚠ Conflicting distribution data ({len(summary['conflicts'])})",
-            ui.p("Sources disagree on whether the species is native or introduced in these countries. "
-                 "The map shows them in a distinct colour rather than picking a winner. "
-                 "Click a country for each source's statements.", class_="small"),
-            _table(("Country", "Sources"), rows),
-        ))
-    if summary["unmapped"]:
-        panels.append(ui.accordion_panel(
-            f"Seas, rivers and regions ({len(summary['unmapped'])})",
-            ui.p("These records name a sea, river, continent or region with no single country, so they can't fill a "
-                 "country polygon — listed here rather than dropped.", class_="small"),
-            _table(("Locality", "Status", "Source"), summary["unmapped"]),
-        ))
-    return ui.accordion(*panels, open=False, multiple=True, class_="mt-2") if panels else None
+    from core.services.gazetteer import country_name
+    from shiny_app.insights import member_states_ui  # insights imports this module
+    uid, ms = summary["uid"], summary["member_states"]
+    who = {"both": "databases and papers", "databases only": "databases", "literature only": "papers"}
+
+    def reported(r):
+        n = [f"{r['n_database_sources']} database{'s' if r['n_database_sources'] != 1 else ''}"] if r["n_database_sources"] else []
+        n += [f"{r['n_papers']} paper{'s' if r['n_papers'] != 1 else ''}"] if r["n_papers"] else []
+        return " and ".join(n) or who[r["reported_by"]]
+
+    status = summary["statuses"]
+    countries = sorted(summary["countries"], key=lambda r: country_name(r["iso2"]))
+    rows = [(country_button(uid, r["iso2"], country_name(r["iso2"])),
+             _status_chip(status[r["iso2"]]) if r["iso2"] in status else "Reported in literature",
+             summary["details"].get(r["iso2"], "—"),
+             " · ".join(f"{src} {y}" for src, y in sorted(summary["first_years"].get(r["iso2"], {}).items(),
+                                                       key=lambda x: (x[1], x[0]))) or "—",
+             reported(r)) for r in countries]
+    conflicts = [(country_button(uid, iso2, name), detail) for iso2, name, detail in summary["conflicts"]]
+    tabs = [
+        ui.nav_panel(f"EU Member States ({len(ms['eu'])})", member_states_ui(ms, uid)),
+        ui.nav_panel(f"All countries ({len(rows)})",
+                     _table(("Country", "Status", "What each source says", "First dated", "Reported by"), rows)
+                     if rows else ui.p("No source names a country.", class_="gias-muted small")),
+        ui.nav_panel(f"Conflicts ({len(conflicts)})",
+                     ui.div(ui.p("Native in one source, introduced in another; drawn brown on the map.",
+                                 class_="gias-muted small mb-1"), _table(("Country", "What each source says"), conflicts))
+                     if conflicts else ui.p("No source contradicts another.", class_="gias-muted small")),
+        ui.nav_panel(f"Seas & regions ({len(summary['unmapped'])})",
+                     ui.div(ui.p("Records naming a sea, river or region with no single country: listed, not dropped.",
+                                 class_="gias-muted small mb-1"), _table(("Place", "Status", "Source"), summary["unmapped"]))
+                     if summary["unmapped"] else ui.p("Every record names a country.", class_="gias-muted small")),
+    ]
+    return ui.div(ui.navset_underline(*tabs), class_="gias-where-tables")
 
 
 def _table(headers: tuple, rows: list[tuple]):
-    return ui.tags.table(
+    return ui.div(ui.tags.table(
         ui.tags.thead(ui.tags.tr(*[ui.tags.th(h) for h in headers])),
         ui.tags.tbody(*[ui.tags.tr(*[ui.tags.td(c) for c in row]) for row in rows]),
         class_="table table-sm",
-    )
+    ), class_="table-responsive")
 
 
 # ── Topics ──────────────────────────────────────────────────────────────────

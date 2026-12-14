@@ -1668,10 +1668,6 @@ def server(input, output, session):
         return await asyncio.to_thread(knowledge_base.cabi_links, species_name)
 
     @render.ui
-    async def kb_distribution_details():
-        return knowledge_base.distribution_details_ui((await kb_extras())["distribution"])
-
-    @render.ui
     async def kb_cabi_card():
         return knowledge_base.cabi_ui(*(await kb_cabi()))
 
@@ -1703,10 +1699,10 @@ def server(input, output, session):
                 "Results may be missing name variants. Re-run the search to retry.",
                 class_="alert alert-warning py-2 mt-3",
             ) if failed else None,
-            # Shown at once, so the page does not jump when these outputs send the same (#106).
-            knowledge_base.prefilled(ui.output_ui("distribution_map", class_="mt-4"), first_map),
-            knowledge_base.prefilled(ui.output_ui("kb_distribution_details"),
-                                     knowledge_base.distribution_details_ui(ext["distribution"])),
+            # Where it is, since when (#262): the map card holds the map, the timeline, the arrival
+            # chart and one tabbed table. Shown at once, so the page does not jump (#106).
+            shell.section_title("Where it is, since when"),
+            knowledge_base.prefilled(ui.output_ui("distribution_map"), first_map),
             shell.section_title(
                 "Topic details",
                 ui.span(f"including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,

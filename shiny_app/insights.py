@@ -28,8 +28,7 @@ from core.fact_memory import load_memory
 from core.fact_memory import views
 from core.fact_memory.evidence_package import node_facts as _node_facts, provenance_graph_html
 from core.utils.session_context import get_session_cache_base
-from functionalities.report_generation.distribution_map import SHORT_LABELS
-from shiny_app.knowledge_base import FACT_INPUT
+from shiny_app.knowledge_base import FACT_INPUT, country_button
 from shiny_app import shell
 from shiny_app.research_service import topic_label
 
@@ -48,8 +47,6 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "numbers": views.key_numbers(memory),
         "overview": views.source_overview(memory),
         "synonyms": views.synonym_grid(memory),
-        "countries": views.evidence_map(memory),
-        "member_states": views.member_states(memory, SHORT_LABELS),  # #250
         "interactions": views.interactions(memory),
         "impacts": views.impacts(memory),
         "pathways": views.pathways(memory),
@@ -171,41 +168,21 @@ def synonyms_ui(grid: dict):
     )
 
 
-def countries_ui(rows: list):
-    groups = []
-    for who, tip in (("both", "Databases and papers agree the species is here."),
-                     ("literature only", "Only papers name this country: databases may be behind the literature."),
-                     ("databases only", "Only databases list this country.")):
-        chips = [ui.span(_country_name(r["iso2"]), ui.span(f" {r['status']}", class_="gias-muted"),
-                         class_=f"gias-country-chip is-{r['status']}",
-                         title=f"{r['n_database_sources']} database source(s), {r['n_papers']} paper(s)")
-                 for r in rows if r["reported_by"] == who]
-        groups.append(ui.div(ui.div(f"{who.capitalize()} · {len(chips)}", shell.help_icon(tip),
-                                    class_="gias-eyebrow-sm mb-1"),
-                             ui.div(*chips, class_="d-flex flex-wrap gap-1") if chips else ui.span("—", class_="gias-muted"),
-                             class_="gias-country-group"))
-    return ui.div(*groups, class_="gias-country-groups")
-
-
 def _sources_said(r: dict) -> str:
     """What each database says, in the map's words, then how many papers name it."""
     papers = f"{r['papers']} paper{'s' if r['papers'] != 1 else ''}" if r["papers"] else ""
     return " · ".join(p for p in (r["says"], papers) if p) or "—"
 
 
-_MS_TIP = ("Each source as it is: never added together. Status words as on the map; \"Uncertain\" means "
-           "the source lists the species here without saying native or introduced. First dated introduction: "
-           "the oldest year a source gives, and which sources give it. Establishment: only where a source says "
-           "more than \"present\". Member State concern: the Member State lists it (EASIN).")
-
-
-def member_states_ui(ms: dict):
-    """EU-27 Member States a source names, then other European countries (#250)."""
+def member_states_ui(ms: dict, uid: str | None = None):
+    """EU-27 Member States a source names, then other European countries (#250). With the
+    species' `uid` (the map card's table, #262) a country name shows it in the map's panel."""
     if not ms["eu"] and not ms["other"]:
         return ui.p("No source names a European country for this species.", class_="gias-muted")
     head = ("Country", "What the sources say", "First dated introduction", "Establishment")
     def rows(items, concern):
-        return [(r["country"], _sources_said(r), r["first"] or "—", r["establishment"] or "—")
+        return [(ui.tags.td(country_button(uid, r["iso2"], r["country"])) if uid else r["country"],
+                 _sources_said(r), r["first"] or "—", r["establishment"] or "—")
                 + (("yes (EASIN)" if r["ms_concern"] else "—",) if concern else ()) for r in items]
     parts = [_table(head + ("Member State concern",), rows(ms["eu"], True)) if ms["eu"]
              else ui.p("No source names an EU Member State.", class_="gias-muted")]
@@ -405,14 +382,9 @@ def insights_ui(data: dict):
             "Built by code from the fact memory: every number traces to a database record or a paper passage.")),
         shell.switched_off_note(data.get("switched_off"), "of every number, chart and the graph below"),
         numbers_ui(data["numbers"]),
-        ui.layout_columns(
-            ui.card(ui.card_header("Where the facts come from"), figure_ui(fig["overview"], overview_ui(data["overview"]))),
-            ui.card(ui.card_header("Countries by who reports them"), countries_ui(data["countries"])),
-            col_widths={"sm": 12, "lg": 6}, class_="mt-3",
-        ),
-        ui.card(ui.card_header(shell.with_help(
-                    f"EU Member States · {len(data['member_states']['eu'])} of 27 named", _MS_TIP)),
-                member_states_ui(data["member_states"]), class_="mt-3"),
+        # Countries by who reports them and the EU Member States table moved under the map (#262).
+        ui.card(ui.card_header("Where the facts come from"), figure_ui(fig["overview"], overview_ui(data["overview"])),
+                class_="mt-3"),
         ui.card(ui.card_header("Name variants × databases"), figure_ui(fig["synonyms"], synonyms_ui(data["synonyms"])),
                 class_="mt-3"),
         ui.card(ui.card_header(shell.with_help(

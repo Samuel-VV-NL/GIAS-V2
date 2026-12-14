@@ -613,11 +613,15 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-map-card.is-timeline .gias-timeline-only{ display:inline-flex; }
 .gias-map-card.is-timeline .gias-legend-item:has(> .gias-swatch.is-dot:not(.is-off)){ display:none; }
 .gias-swatch.is-dot.is-off{ background:transparent; border:1.5px dashed var(--ink-2); }
-/* The arrival chart directly under the map, opened by the timeline (#141). */
+/* The arrival chart directly under the map, open by default (#141, #262). */
 .gias-map-card .gias-arrival{ margin:.5rem 0 0; }
 .gias-map-card .gias-arrival > summary{ font-size:.8rem; color:var(--ink-2); cursor:pointer; }
 .gias-map-card .gias-arrival .gias-takeaway{ font-size:.8rem; font-weight:normal; color:var(--ink-2); margin:.25rem 0; }
 .gias-map-card .gias-arrival .gias-chart{ min-width:0; }
+/* One tabbed table under the map (#262): EU Member States | All countries | Conflicts | Seas & regions. */
+.gias-map-card .gias-where-tables{ margin-top:1rem; min-width:0; }
+.gias-map-card .gias-where-tables .tab-content{ padding-top:.5rem; }
+.gias-map-card .gias-where-tables table{ font-size:.85rem; }
 .gias-map-card .gias-arrival .gias-chart .mark-symbol path, .gias-map-card .gias-arrival .gias-chart .mark-rule line{ cursor:pointer; }
 /* The lens switch (#242): pills above both lenses. */
 .gias-map-card > .card-body > .nav-pills, .gias-map-card .nav-pills{ margin-bottom:.25rem; }

@@ -246,9 +246,7 @@ HEAD = ui.head_content(
     card.querySelectorAll('.gias-map-plot[data-drawn], #gias-water-plot').forEach(function (el) {
       if (!el.classList.contains('gias-country-close-up') && el.offsetWidth) paintMap(el);
     });
-    var arrival = card.querySelector('.gias-arrival');  // opened by the timeline once; then the user's to close
-    if (arrival && !st.all && !arrival.dataset.opened) { arrival.dataset.opened = '1'; arrival.open = true; }
-    var chart = arrival && arrival.querySelector('.gias-chart');
+    var chart = card.querySelector('.gias-arrival .gias-chart');
     if (chart && chart._view) chart._view.signal('year', st.all ? 0 : st.year).runAsync();  // its year line
   };
   // The arrival chart under the map (#141, Sam: one place for the data): a click on a dot or
