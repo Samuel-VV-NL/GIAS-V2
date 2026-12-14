@@ -11,7 +11,8 @@ Tables: status (origin / establishment / invasiveness words), habitat (each
 scheme's habitat terms -> water_body / salinity), place_codes (database place
 codes that are not ISO, e.g. EASIN "8B" = Black Sea), water_words (words that
 make a name a water body), units (units of paper measurements, #55), tolerance
-(how the tolerance marker's answers normalise: variables, roles, settings, #143). `decode_tool` lets an AI
+(how the tolerance marker's answers normalise: variables, roles, settings, #143),
+organisms (disease -> agent, broad-group words for interaction partners, #266). `decode_tool` lets an AI
 agent read any of them instead of guessing what a code means.
 """
 
@@ -43,7 +44,8 @@ def lookup(name: str, section: str, word) -> Tuple[Optional[Any], Optional[str]]
     t = table(name)
     if key in t.get("_empty", []):
         return None, None
-    value = t[section].get(key)
+    words = t[section]  # a dict of word -> value, or a list of words (organisms' group words, #266)
+    value = (key if key in words else None) if isinstance(words, list) else words.get(key)
     return (value, None) if value else (None, str(word).strip())
 
 

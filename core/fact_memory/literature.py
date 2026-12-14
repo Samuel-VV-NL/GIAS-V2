@@ -315,6 +315,22 @@ def _is_named(text: str) -> bool:
                for w in re.findall(r"[A-Za-z][\w'-]*", text))
 
 
+# A negation right before an interaction partner (#266): "does not prey on", "no predation on".
+# "not only", "not as much studied as" compare or add; they deny nothing.
+_NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|without|cannot)\b|n't\b", re.I)
+_NOT_DENIAL = re.compile(r"\s+(?:only|just|as|so|less|least)\b", re.I)
+
+
+def _negated(quote: str, span: Tuple[int, int]) -> bool:
+    """A negation among the six words before the partner, in its clause. Marked on
+    the row, never a reason to drop it: "no biocontrol agent approved" is news too."""
+    start = clause_bounds(quote, *span)[0]
+    before = quote[start:span[0]]
+    words = list(re.finditer(r"\S+", before))[-6:]
+    window = before[words[0].start():] if words else ""
+    return any(not _NOT_DENIAL.match(window, m.end()) for m in _NEGATION.finditer(window))
+
+
 def _check_mark(quote: str, mark: dict, taken: set, epithets: set = frozenset()) -> dict:
     """One AI mark -> {'ok': True, ...parsed} or {'ok': False, 'reason': ...}. Code only."""
     span = _locate(quote, mark["text"], taken)
@@ -486,7 +502,8 @@ def _sort_marks(quote: str, marks: List[dict], places: List[dict], epithets: set
             rows.append(("pathway", {"category": checked["category"], "term": text, "span": list(span),
                                      "unmapped_terms": [checked["unmapped"]] if checked["unmapped"] else None}))
         elif tag == "organism":
-            rows.append(("interaction", {"organism": text, "role": checked["role"], "span": list(span)}))
+            rows.append(("interaction", {"organism": text, "role": checked["role"], "span": list(span),
+                                         "negated": _negated(quote, span) or None}))
     return years, rows, {"accepted": len(marks) - len(rejected), "rejected": rejected}
 
 

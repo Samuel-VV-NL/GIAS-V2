@@ -33,7 +33,7 @@ from core.cache_layer.raw_data_store import RawDataStore
 from core.cache_layer.workspace_snapshot import DOC_SUBDIR, STATE_FILENAME, load_document
 from core.fact_memory.database import (MAPPING_FILE, apply_place_judgements, apply_topic_judgements,
                                        database_evidence, database_observations)
-from core.services import topic_judge
+from core.services import partner_names, topic_judge
 from core.services.place_judge import judgements_path, load_judgements
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.literature import literature_evidence, passage_observations
@@ -42,7 +42,7 @@ from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 25  # 25: WRiMS records GBIF passes on count once (#249); 24: AquaNIS by AquaNISID (#239)
+BUILD_VERSION = 26  # 26: interaction partners named, negations marked (#266); 25: WRiMS records GBIF passes on count once (#249); 24: AquaNIS by AquaNISID (#239)
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -65,7 +65,8 @@ def _inputs(workspace: Path, uid: str) -> Iterable[Path]:
     resolution = _resolution_path(workspace, uid)
     if resolution.is_file():
         yield resolution
-    for path in (judgements_path(workspace, uid), topic_judge.judgements_path(workspace, uid)):
+    for path in (judgements_path(workspace, uid), topic_judge.judgements_path(workspace, uid),
+                 partner_names.names_path(workspace, uid)):
         if path.is_file():
             yield path
     yield MAPPING_FILE
@@ -213,6 +214,9 @@ def _build(workspace: Path, universal_id: str, markdown: dict, decisions: dict) 
     names = resolution.get("synonym_list") or [resolution.get("corrected_name")]
     observations = database_observations(db_evidence) + passage_observations(lit_evidence, lit_sources, names)
     n_judged = apply_place_judgements(observations, load_judgements(workspace, universal_id))
+    # Interaction partners: one name per organism, from saved GBIF matches and the crosswalk (#266).
+    n_partners = partner_names.apply_partner_names(
+        observations, partner_names.load_partner_names(workspace, universal_id))
     apply_tags(evidence, observations)
     apply_entity_tags(evidence, observations)
 
@@ -237,6 +241,8 @@ def _build(workspace: Path, universal_id: str, markdown: dict, decisions: dict) 
         "ai_fallback": n_ai_fallback,
         # Occurrences placed by the place judge's saved answers (#54).
         "places_judged": n_judged,
+        # Interaction rows whose partner is named otherwise than the paper wrote it (#266).
+        "partners_renamed": n_partners,
         # The passage tagger's marks and the tolerance marks (#143) after the code checks (#55): what failed, and why.
         "ai_marks": _mark_summary(lit_evidence),
         "fingerprint": fingerprint,

@@ -1,0 +1,39 @@
+{
+  "_about": "Interaction partners (#266): a disease name -> the organism that causes it, and words that name a broad group rather than one organism. Written once for all species, never per species. A disease agent is a genus when more than one species of it causes the disease. Matched case-insensitively on the whole name (disease) or on any word (group); a word not listed claims nothing.",
+  "disease": {
+    "crayfish plague": "Aphanomyces astaci",
+    "white spot disease": "White spot syndrome virus",
+    "white spot syndrome": "White spot syndrome virus",
+    "white spot syndrome virus": "White spot syndrome virus",
+    "wssv": "White spot syndrome virus",
+    "chytridiomycosis": "Batrachochytrium",
+    "whirling disease": "Myxobolus cerebralis",
+    "gyrodactylosis": "Gyrodactylus",
+    "bonamiosis": "Bonamia",
+    "marteiliosis": "Marteilia",
+    "spring viraemia of carp": "Spring viraemia of carp virus",
+    "spring viremia of carp": "Spring viraemia of carp virus",
+    "koi herpesvirus disease": "Cyprinid herpesvirus 3",
+    "koi herpesvirus": "Cyprinid herpesvirus 3",
+    "infectious salmon anaemia": "Infectious salmon anaemia virus",
+    "infectious salmon anemia": "Infectious salmon anaemia virus",
+    "paragonimiasis": "Paragonimus",
+    "tularaemia": "Francisella tularensis",
+    "tularemia": "Francisella tularensis",
+    "schistosomiasis": "Schistosoma",
+    "angiostrongyliasis": "Angiostrongylus",
+    "ranavirosis": "Ranavirus"
+  },
+  "group": [
+    "alga", "algae", "macrophyte", "plant", "phytoplankton", "zooplankton", "plankton", "periphyton",
+    "invertebrate", "macroinvertebrate", "vertebrate", "insect", "larva", "larvae",
+    "fish", "fingerling", "fry", "tadpole", "amphibian", "frog", "toad", "newt", "salamander",
+    "bird", "waterbird", "waterfowl", "mammal", "animal", "reptile",
+    "snail", "mollusc", "mollusk", "bivalve", "mussel", "clam", "crustacean", "crayfish", "shrimp", "worm",
+    "organism", "microorganism", "microbe", "bacteria", "bacterium", "fungi", "fungus", "virus", "viruses",
+    "parasite", "pathogen", "predator", "prey", "herbivore", "grazer",
+    "digenean", "trematode", "nematode", "cestode", "flatworm", "leech", "copepod", "amphipod", "isopod",
+    "rotifer", "ciliate", "protozoa", "protozoan", "oomycete",
+    "species", "taxa", "fauna", "flora", "benthos", "community", "communities"
+  ]
+}

@@ -426,28 +426,64 @@ def first_years(rows: List[dict]) -> Dict[str, Dict[str, int]]:
     return dict(out)
 
 
+# What a partner is, most specific first (#266): a merged row takes the first its names give.
+_KIND_ORDER = ("species", "genus", "disease", "group", None)
+
+
 def interactions(memory: dict) -> List[dict]:
     """Other organisms named in approved paper passages, each with its role to the
-    species (#195): one row per organism, role and paper, by organism, with every
-    page and topic it is named under (overlapping passages name it more than once)."""
+    species (#195): one row per partner, role and paper, by partner, with every
+    page and topic it is named under (overlapping passages name it more than once).
+
+    Names that are one organism are one partner (#266): "A. astaci", "Aphanomyces
+    astaci" and "crayfish plague" are rows of *Aphanomyces astaci*; `names` keeps how
+    the paper wrote them. `kind` says what the partner is (species, genus, group,
+    disease, or None). A denied interaction ("does not prey on") is its own row,
+    `negated`, never merged with the stated one."""
     labels, who_of = source_labels(memory), row_source(memory)
     by_fact = {e["fact_id"]: e for e in memory["evidence"]}
     rows: Dict[tuple, dict] = {}
     for o in memory["observations"]:
         if o["kind"] != "interaction" or not who_of(o):
             continue
+        s = o["slots"]
         e = by_fact.get(o.get("derived_from"), {})
-        key = (o["slots"]["organism"].lower(), o["slots"]["role"], o["source_id"])
-        row = rows.setdefault(key, {"organism": o["slots"]["organism"], "role": o["slots"]["role"],
-                                    "source": labels.get(o["source_id"], o["source_id"]), "pages": [],
+        name = s.get("partner") or s["organism"]
+        key = (name.lower(), s["role"], bool(s.get("negated")), o["source_id"])
+        row = rows.setdefault(key, {"organism": name, "kind": s.get("partner_kind"), "role": s["role"],
+                                    "negated": bool(s.get("negated")),
+                                    "source": labels.get(o["source_id"], o["source_id"]), "names": [], "pages": [],
                                     "topics": [], "quotes": [], "fact_ids": []})
-        for field, value in (("pages", e.get("page")), ("topics", e.get("topic")), ("quotes", e.get("quote"))):
+        if _KIND_ORDER.index(s.get("partner_kind")) < _KIND_ORDER.index(row["kind"]):
+            row["kind"] = s.get("partner_kind")  # the most specific a merged name says
+        for field, value in (("names", s["organism"]), ("pages", e.get("page")), ("topics", e.get("topic")),
+                             ("quotes", e.get("quote"))):
             if value and value not in row[field]:
                 row[field].append(value)
         row["fact_ids"] += o["fact_ids"]
     for row in rows.values():
         row["pages"].sort(key=lambda p: int(p) if str(p).isdigit() else 10_000)
-    return sorted(rows.values(), key=lambda r: (r["organism"].lower(), r["role"], r["source"]))
+    return sorted(rows.values(), key=lambda r: (r["organism"].lower(), r["role"], r["negated"], r["source"]))
+
+
+def interaction_statements(memory: dict) -> List[dict]:
+    """Approved passages filed or tagged under Species Interactions that name no
+    partner row (#266): free text the extraction kept ("Crayfish contributed at least
+    22% to the diet of carp"), so the view loses nothing the tagger did not mark."""
+    labels = source_labels(memory)
+    with_rows = {o.get("derived_from") for o in memory["observations"] if o["kind"] == "interaction"}
+    return [{"value": e["value"], "quote": e.get("quote"), "page": e.get("page"), "topic": e["topic"],
+             "source": labels.get(e["source_id"], e["source_id"]), "fact_ids": [e["fact_id"]]}
+            for e in facts(memory)
+            if e["source_type"] == "literature" and e["fact_id"] not in with_rows
+            and (e["topic"] == "species_interactions" or "species_interactions" in (e.get("user_tags") or []))]
+
+
+def interactions_view(memory: dict) -> dict:
+    """Everything the papers say about other organisms, in one place (#266): the
+    partner rows and the statements that name no partner. The topic window,
+    Insights and the report read this (#268)."""
+    return {"partners": interactions(memory), "statements": interaction_statements(memory)}
 
 
 def impacts(memory: dict) -> List[dict]:

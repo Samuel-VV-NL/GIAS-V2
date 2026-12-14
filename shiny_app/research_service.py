@@ -548,11 +548,15 @@ def extract_source_job(store, key: str, extra_topics: list[str], species_name: s
     # #55: the AI marks places, years, measurements and pathways in the new kept
     # passages; the fact memory checks them by code. Names the gazetteer lacks go
     # to the place judge (#54). Both never raise: a failure leaves code-only rows.
+    # Interaction partners named by the tagger get one GBIF match each (#266), saved
+    # for the fact memory build. Never raises either.
+    from core.services.partner_names import resolve_partner_names
     from core.services.passage_tagger import tag_new_passages
     from core.services.place_judge import judge_unsettled_places
     update(stage="Marking places, years and figures…")
     if tag_new_passages(extracted_dir / universal_id, species):
         judge_unsettled_places(extracted_dir.parent, universal_id)
+    resolve_partner_names(extracted_dir.parent, universal_id)
     return {"topics": topics}
 
 
