@@ -218,6 +218,7 @@ a.cite{ color:var(--ocean); text-decoration:none; }
 .glance__hint{ color:var(--slate-2); }
 .chartfig img{ width:100%; height:auto; }
 .chartfig-cap{ font-size:9pt; line-height:1.45; color:var(--ink-2); margin-top:4px; }
+.wsrc{ white-space:nowrap; margin-right:8px; }  /* a source in the water types matrix (#251) */
 .ai-note{ font-family:var(--mono); font-size:7.5pt; color:var(--ocean-700); letter-spacing:.03em; text-transform:uppercase; margin:0 0 6px; }
 .ai-method-note{ font-size:8.5pt; color:var(--slate); border-left:3px solid var(--cyan-wash); padding:8px 12px; margin:14px 0 18px; line-height:1.5; }
 .appendix-page{ break-before:page; }

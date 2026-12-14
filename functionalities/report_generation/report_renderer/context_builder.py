@@ -266,7 +266,6 @@ def _figures(memory: Optional[dict], assets_dir: Path) -> Dict[str, Dict[str, An
                 r["iso2"] for r in views.member_states(memory, SHORT_LABELS)["eu"]}),  # coverage, #251
             "spread": figures.pathways(views.pathways(memory), by="kind"),
             "pathways": figures.pathways(views.pathways(memory)),
-            "water_types": figures.water_types(views.water_types(memory)),
             "impacts": figures.impacts(views.impacts(memory)),
             "source_overview": figures.source_overview(views.source_overview(memory)),
         }
@@ -278,6 +277,8 @@ def _figures(memory: Optional[dict], assets_dir: Path) -> Dict[str, Dict[str, An
                 path.write_text(fig.svg(), encoding="utf-8")
                 url = path.as_uri()
             out[key] = {"title": fig.title, "takeaway": fig.takeaway, "gap": fig.gap, "url": url}
+        # Water types: the Insights matrix, drawn as a table, not a chart (#251, Sam).
+        out["water_types"] = {**figures.water_matrix(views.water_types(memory)), "url": ""}
         return out
     except Exception as e:
         logger.warning("Report figures failed: %s", e)

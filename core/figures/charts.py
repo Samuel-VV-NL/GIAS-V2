@@ -28,8 +28,7 @@ from core.registries.topic_registry import StandardTopicRegistry
 from core.services.gazetteer import country_name
 
 # Fewest rows a figure needs before a chart says more than its table (catalogue: F6 3 events, 2 pathway rows).
-MIN_ROWS = {"arrival": 3, "pathways": 2, "spread": 2, "impacts": 2, "source_overview": 1, "synonyms": 1,
-            "water_types": 2}
+MIN_ROWS = {"arrival": 3, "pathways": 2, "spread": 2, "impacts": 2, "source_overview": 1, "synonyms": 1}
 
 
 @dataclass
@@ -307,33 +306,36 @@ def water_type_label(water_body: Optional[str]) -> str:
     return WATER_BODY_LABELS.get(water_body, water_body) if water_body else NOT_GIVEN
 
 
-def water_types(rows: List[dict]) -> Figure:
-    """Water body x salinity the sources name (views.water_types, #251): one dot per
-    source in each cell, its records in the tooltip; never added across sources."""
+def water_matrix(rows: List[dict]) -> dict:
+    """Water types as a matrix (views.water_types, #251; Sam chose it over a dot chart):
+    one row per water body type a source names (table order, "not given" last), one
+    column per salinity (always all four), each cell the sources that say so with their
+    records and colour; never added across sources. Insights and the report draw it.
+
+    {"title", "takeaway", "gap", "columns": [salinity], "rows": [{"water", "cells": [[{source, records, colour}]]}]}
+    """
     title = "Water types"
-    if fig := _too_little("water_types", title, len(rows), "water type record", "water type records"):
-        return fig
-    data = [{"water": water_type_label(r["water_body"]), "salinity": r["salinity"] or NOT_GIVEN,
-             "source": _db(r["source"]), "records": r["records"]} for r in rows]
-    waters = [v for v in list(WATER_BODY_LABELS.values()) + [NOT_GIVEN] if any(d["water"] == v for d in data)]
-    waters += sorted({d["water"] for d in data} - set(waters))  # a term the labels lack, as written
-    salinities = [v for v in (*SALINITY, NOT_GIVEN) if any(d["salinity"] == v for d in data)]
-    sources = sorted({d["source"] for d in data})
-    chart = alt.Chart(alt.Data(values=data)).mark_circle(size=150, opacity=1).encode(
-        x=alt.X("salinity:N", sort=salinities, title=None, axis=alt.Axis(orient="top", labelAngle=0)),
-        xOffset=alt.XOffset("source:N", sort=sources),
-        y=alt.Y("water:N", sort=waters, title=None, axis=alt.Axis(grid=False)),
-        color=alt.Color("source:N", scale=_scale(sources), title=None),
-        tooltip=[alt.Tooltip("water:N", title="Water"), alt.Tooltip("salinity:N", title="Salinity"),
-                 alt.Tooltip("source:N", title="Source"), alt.Tooltip("records:Q", title="Records")],
-    ).properties(width="container", height=max(80, 32 * len(waters)))
+    if not rows:
+        return {"title": title, "takeaway": None, "gap": "No source names a water type.", "columns": [], "rows": []}
+    columns = [*SALINITY, NOT_GIVEN]
+    cells: dict = {}
+    for r in rows:
+        key = (water_type_label(r["water_body"]), r["salinity"] or NOT_GIVEN)
+        cells.setdefault(key, []).append({"source": _db(r["source"]), "records": r["records"],
+                                          "colour": T.source_colour(_db(r["source"]))})
+    waters = [v for v in list(WATER_BODY_LABELS.values()) + [NOT_GIVEN] if any(k[0] == v for k in cells)]
+    waters += sorted({k[0] for k in cells} - set(waters))  # a term the labels lack, as written
+    matrix = [{"water": w[0].upper() + w[1:], "cells": [sorted(cells.get((w, c), []), key=lambda x: -x["records"])
+                                                         for c in columns]} for w in waters]
     named = [w for w in waters if w != NOT_GIVEN]
-    salt = [v for v in salinities if v != NOT_GIVEN]
-    top = max(data, key=lambda d: d["records"])
+    salt = [c for c in SALINITY if any(k[1] == c for k in cells)]
+    sources = sorted({x["source"] for found in cells.values() for x in found})
+    top = max((x | {"water": k[0], "salinity": k[1]} for k, found in cells.items() for x in found),
+              key=lambda x: x["records"])
     takeaway = (f"{len(named)} water type{'s' if len(named) != 1 else ''} named" if named
                 else "Only how salt the water is named, no water body")
     takeaway += f" ({', '.join(salt[:-1]) + ' and ' + salt[-1] if len(salt) > 1 else salt[0]} water)" if salt else ""
     takeaway += (f", by {len(sources)} source{'s' if len(sources) != 1 else ''}. "
                  f"Most records: {top['water'].lower() if top['water'] != NOT_GIVEN else top['salinity'] + ' water'} "
                  f"({top['records']} in {top['source']}).")
-    return Figure("water_types", title, _finish(chart), takeaway)
+    return {"title": title, "takeaway": takeaway, "gap": None, "columns": columns, "rows": matrix}

@@ -76,6 +76,11 @@
   {#- a dashboard chart (#142) as static SVG with its takeaway; too little data → its gap note, never an empty chart -#}
   {% macro chart(f) -%}
   {%- if f.url %}<figure class="chartfig keep"><img src="{{ f.url }}" alt="{{ f.title }}" /><figcaption class="chartfig-cap"><b>{{ f.title }}.</b> {{ f.takeaway }}</figcaption></figure>
+  {%- elif f.rows %}{#- a matrix the dashboard draws as a table (#251): each cell its sources, in their colours -#}
+  <figure class="chartfig keep"><table class="tbl">
+    <thead><tr><th>Water</th>{% for c in f.columns %}<th>{{ c|capitalize }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for r in f.rows %}<tr><td class="k">{{ r.water }}</td>{% for found in r.cells %}<td>{% for x in found %}<span class="wsrc"><span style="color: {{ x.colour }}">&#9679;</span> {{ x.source }}</span>{% endfor %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table><figcaption class="chartfig-cap"><b>{{ f.title }}.</b> {{ f.takeaway }}</figcaption></figure>
   {%- elif f.gap %}<p class="omitted">{{ f.title }}: {{ f.gap }}</p>{% endif -%}
   {%- endmacro %}
 

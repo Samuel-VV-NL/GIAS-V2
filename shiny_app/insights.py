@@ -54,7 +54,7 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "interactions": views.interactions(memory),
         "impacts": views.impacts(memory),
         "pathways": views.pathways(memory),
-        "water_types": views.water_types(memory),  # #251
+        "water_types": figures.water_matrix(views.water_types(memory)),  # #251: a matrix, Sam's pick over a chart
         "measurements": views.measurements(memory),  # #204
         "provenance": views.provenance(memory),
         # The same graph as the report package's overview (index.html, #211); a click opens a dot's facts (#197).
@@ -69,7 +69,6 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "introductions": figures.arrival(data["introductions"], eu_named={r["iso2"] for r in data["member_states"]["eu"]}),
         "spread": figures.pathways(data["pathways"], by="kind"),  # Article 24 spread pattern (#251)
         "pathways": figures.pathways(data["pathways"]),
-        "water_types": figures.water_types(data["water_types"]),
         "impacts": figures.impacts(data["impacts"]),
     }
     return data
@@ -336,13 +335,23 @@ def measurements_ui(m: dict):
     return ui.div(*parts)
 
 
-def water_types_ui(rows: list):
-    """Water body x salinity per source (#251), as the chart draws it."""
-    if not rows:
-        return ui.p("No source names a water type for this species.", class_="gias-muted")
-    return _table(("Water", "Salinity", "Source", "Records"),
-                  [(figures.water_type_label(r["water_body"]), r["salinity"] or "not given", r["source"], r["records"])
-                   for r in rows])
+def water_matrix_ui(m: dict):
+    """Water type x salinity, each cell the sources that say so, in their colours (#251);
+    the records of each source on hover. Empty cells stay blank."""
+    if m["gap"]:
+        return ui.p(m["gap"], class_="gias-muted")
+    def cell(found):
+        return ui.tags.td(*[ui.span(ui.span("\u25cf", style=f"color: {x['colour']}"), f" {x['source']}",
+                                    class_="me-2 text-nowrap",
+                                    title=f"{x['source']}: {x['records']} record{'s' if x['records'] != 1 else ''}")
+                            for x in found])
+    return ui.div(
+        ui.p(m["takeaway"], class_="gias-takeaway"),
+        ui.div(ui.tags.table(
+            ui.tags.thead(ui.tags.tr(ui.tags.th("Water"), *[ui.tags.th(c.capitalize()) for c in m["columns"]])),
+            ui.tags.tbody(*[ui.tags.tr(ui.tags.td(r["water"]), *[cell(found) for found in r["cells"]])
+                            for r in m["rows"]]),
+            class_="table table-sm"), class_="table-responsive"))
 
 
 def provenance_ui(p: dict):
@@ -425,10 +434,10 @@ def insights_ui(data: dict):
         ),
         ui.card(ui.card_header(shell.with_help(
                     "Water types",
-                    "The kinds of water the sources name for this species (river, lake, estuary, sea, ...) and how "
-                    "salt it is, one dot per source: never added together. AquaNIS counts one record per "
-                    "introduction that names the water type.")),
-                figure_ui(fig["water_types"], water_types_ui(data["water_types"])), class_="mt-3"),
+                    "The kinds of water the sources name for this species (river, lake, estuary, ...) and how "
+                    "salt it is. Each cell lists the sources that say so, never added together; point at a source "
+                    "for its records. AquaNIS counts one record per introduction that names the water type.")),
+                water_matrix_ui(data["water_types"]), class_="mt-3"),
         ui.card(ui.card_header(shell.with_help(
                     "Measured values from papers",
                     "Numbers the merged papers measured, as the paper writes them: control results, spread, "
