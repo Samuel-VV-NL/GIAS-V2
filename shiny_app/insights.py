@@ -28,6 +28,7 @@ from core.fact_memory import load_memory
 from core.fact_memory import views
 from core.fact_memory.evidence_package import node_facts as _node_facts, provenance_graph_html
 from core.utils.session_context import get_session_cache_base
+from functionalities.report_generation.distribution_map import SHORT_LABELS
 from shiny_app import shell
 from shiny_app.research_service import topic_label
 
@@ -47,6 +48,7 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "overview": views.source_overview(memory),
         "synonyms": views.synonym_grid(memory),
         "countries": views.evidence_map(memory),
+        "member_states": views.member_states(memory, SHORT_LABELS),  # #250
         "introductions": views.introductions(memory),
         "interactions": views.interactions(memory),
         "impacts": views.impacts(memory),
@@ -183,6 +185,38 @@ def countries_ui(rows: list):
     return ui.div(*groups, class_="gias-country-groups")
 
 
+def _sources_said(r: dict) -> str:
+    """What each database says, in the map's words, then how many papers name it."""
+    papers = f"{r['papers']} paper{'s' if r['papers'] != 1 else ''}" if r["papers"] else ""
+    return " · ".join(p for p in (r["says"], papers) if p) or "—"
+
+
+_MS_TIP = ("Each source as it is: never added together. Status words as on the map; \"Uncertain\" means "
+           "the source lists the species here without saying native or introduced. First dated introduction: "
+           "the oldest year a source gives, and which sources give it. Establishment: only where a source says "
+           "more than \"present\". Member State concern: the Member State lists it (EASIN).")
+
+
+def member_states_ui(ms: dict):
+    """EU-27 Member States a source names, then other European countries (#250)."""
+    if not ms["eu"] and not ms["other"]:
+        return ui.p("No source names a European country for this species.", class_="gias-muted")
+    head = ("Country", "What the sources say", "First dated introduction", "Establishment")
+    def rows(items, concern):
+        return [(r["country"], _sources_said(r), r["first"] or "—", r["establishment"] or "—")
+                + (("yes (EASIN)" if r["ms_concern"] else "—",) if concern else ()) for r in items]
+    parts = [_table(head + ("Member State concern",), rows(ms["eu"], True)) if ms["eu"]
+             else ui.p("No source names an EU Member State.", class_="gias-muted")]
+    if ms["not_named"]:
+        parts.append(ui.p(f"No source names {len(ms['not_named'])} Member State"
+                          f"{'s' if len(ms['not_named']) != 1 else ''}: {', '.join(ms['not_named'])}.",
+                          class_="gias-muted small"))
+    if ms["other"]:
+        parts += [ui.div(f"Other European countries · {len(ms['other'])}", class_="gias-eyebrow-sm mt-3 mb-1"),
+                  _table(head, rows(ms["other"], False))]
+    return ui.div(*parts)
+
+
 def _table(headers, rows, class_=""):
     return ui.div(ui.tags.table(
         ui.tags.thead(ui.tags.tr(*[ui.tags.th(h) for h in headers])),
@@ -317,6 +351,9 @@ def insights_ui(data: dict):
             ui.card(ui.card_header("Countries by who reports them"), countries_ui(data["countries"])),
             col_widths={"sm": 12, "lg": 6}, class_="mt-3",
         ),
+        ui.card(ui.card_header(shell.with_help(
+                    f"EU Member States · {len(data['member_states']['eu'])} of 27 named", _MS_TIP)),
+                member_states_ui(data["member_states"]), class_="mt-3"),
         ui.card(ui.card_header("Name variants × databases"), figure_ui(fig["synonyms"], synonyms_ui(data["synonyms"])),
                 class_="mt-3"),
         ui.card(ui.card_header("Introductions"), figure_ui(fig["introductions"], introductions_ui(data["introductions"])),

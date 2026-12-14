@@ -69,3 +69,20 @@ ISO2_TO_ISO3.update({
 })
 
 ISO3_TO_ISO2: Dict[str, str] = {v: k for k, v in ISO2_TO_ISO3.items()}
+
+# EU-27 Member States (ISO-2): the Knowledge base's EU presence list, the report's
+# EU presence tile (#249) and the Member State table (#250).
+EU_COUNTRIES_ISO2: frozenset = frozenset({
+    "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI",
+    "FR", "GR", "HR", "HU", "IE", "IT", "LT", "LU", "LV", "MT",
+    "NL", "PL", "PT", "RO", "SE", "SI", "SK",
+})
+
+# Other European countries for the Member State table (#250): the rest of
+# geographic Europe and the Council of Europe area (Türkiye, the Caucasus),
+# which EASIN also lists. Not North Africa or the Middle East.
+EUROPE_NON_EU_ISO2: frozenset = frozenset({
+    "AD", "AL", "AM", "AZ", "BA", "BY", "CH", "FO", "GB", "GE", "GG", "GI", "IM",
+    "IS", "JE", "LI", "MC", "MD", "ME", "MK", "NO", "RS", "RU", "SM", "TR", "UA",
+    "VA", "XK",
+})

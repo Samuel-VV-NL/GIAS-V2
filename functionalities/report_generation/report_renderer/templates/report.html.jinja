@@ -160,7 +160,8 @@
       {% for sec in report.sections %}
       <a class="toc__row" href="#sec-{{ loop.index }}"><span class="toc__no">{{ '%02d'|format(loop.index) }}</span>{{ sec.title }}</a>
       {% endfor %}
-      {% if report.appendix.records or report.appendix.countries or report.distribution_unmapped %}
+      {% set ms = report.appendix.member_states %}
+      {% if report.appendix.records or report.appendix.countries or report.distribution_unmapped or (ms and (ms.eu or ms.other)) %}
       <a class="toc__row" href="#sec-appendix"><span class="toc__no">A</span>Appendix · distribution</a>{% endif %}
       {% if report.include.provenance %}
       <a class="toc__row" href="#sec-sources"><span class="toc__no">C</span>Sources &amp; provenance</a>{% endif %}
@@ -341,11 +342,31 @@
     {% endfor %}
 
     {# ---------- APPENDIX: distribution records (xltabular-style) ---------- #}
-    {% if report.appendix.records or report.appendix.countries or report.distribution_unmapped %}
+    {% set ms = report.appendix.member_states %}
+    {% if report.appendix.records or report.appendix.countries or report.distribution_unmapped or (ms and (ms.eu or ms.other)) %}
     <div class="section" id="sec-appendix" data-screen-label="Appendix · distribution">
       <div class="sec"><div class="sec-row"><span class="sec-no">A</span>
         <div><h2>Appendix · distribution</h2>
           <p class="sec-sub">Status per country, as the maps show it, then record-level provenance grouped by region.</p></div></div><div class="sec-rule"></div></div>
+      {#- EU Member States, then other European countries: the Insights table (#250) -#}
+      {% if ms and (ms.eu or ms.other) %}
+      <h3 class="blk">EU Member States</h3>
+      <p class="sec-sub">What each database says per Member State, in the map's words, never added together; the oldest dated introduction and the sources that date it; establishment where a source says more than "present"; Member State concern as EASIN lists it.</p>
+      {% if ms.eu %}
+      <table class="tbl">
+        <thead><tr><th>Country</th><th>What the sources say</th><th>First dated</th><th>Establishment</th><th>Member State concern</th></tr></thead>
+        <tbody>{% for r in ms.eu %}<tr><td class="k">{{ r.country }}</td><td>{{ r.says or '—' }}{% if r.papers %}{{ ' · ' if r.says }}{{ r.papers }} paper{{ 's' if r.papers != 1 }}{% endif %}</td><td>{{ r.first or '—' }}</td><td>{{ r.establishment or '—' }}</td><td>{{ 'yes (EASIN)' if r.ms_concern else '—' }}</td></tr>{% endfor %}</tbody>
+      </table>
+      {% endif %}
+      {% if ms.not_named %}<p class="omitted">No source names {{ ms.not_named|length }} Member State{{ 's' if ms.not_named|length != 1 }}: {{ ms.not_named|join(', ') }}.</p>{% endif %}
+      {% if ms.other %}
+      <h3 class="blk">Other European countries</h3>
+      <table class="tbl">
+        <thead><tr><th>Country</th><th>What the sources say</th><th>First dated</th><th>Establishment</th></tr></thead>
+        <tbody>{% for r in ms.other %}<tr><td class="k">{{ r.country }}</td><td>{{ r.says or '—' }}{% if r.papers %}{{ ' · ' if r.says }}{{ r.papers }} paper{{ 's' if r.papers != 1 }}{% endif %}</td><td>{{ r.first or '—' }}</td><td>{{ r.establishment or '—' }}</td></tr>{% endfor %}</tbody>
+      </table>
+      {% endif %}
+      {% endif %}
       {% set ct = report.appendix.countries %}
       {% if ct %}
       <h3 class="blk">{{ ct.caption }}</h3>

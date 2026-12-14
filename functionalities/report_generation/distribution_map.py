@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pandas as pd
 from typing import Dict, Any, Optional
-from core.utils.country_codes import ISO2_TO_ISO3, ISO3_TO_ISO2
+from core.utils.country_codes import EU_COUNTRIES_ISO2, ISO2_TO_ISO3, ISO3_TO_ISO2  # noqa: F401  (EU list re-exported)
 
 # Shipped country outlines (feature.id == ISO-3), for a country's close-up box (#237).
 _GEOJSON_PATH = Path(__file__).resolve().parents[2] / "core" / "assets" / "world_countries.geojson"
@@ -77,12 +77,6 @@ _PLOT_H = MAP_HEIGHT - _MARGIN["t"] - _MARGIN["b"]
 # provenance (extracted from papers) is unmistakable and overlaps with API data stay visible.
 LITERATURE_COLOR: str = "#7c3aed"
 
-# EU-27 member states (ISO-2): the Knowledge base's EU presence list.
-EU_COUNTRIES_ISO2: frozenset = frozenset({
-    "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI",
-    "FR", "GR", "HR", "HU", "IE", "IT", "LT", "LU", "LV", "MT",
-    "NL", "PL", "PT", "RO", "SE", "SI", "SK",
-})
 
 # ---------------------------------------------------------------------------
 # Country name → ISO-2 lookup (covers realistic AquaNIS / marine invasion names)

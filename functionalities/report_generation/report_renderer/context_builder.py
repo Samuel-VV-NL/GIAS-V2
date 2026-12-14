@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from functionalities.report_generation.display_utils import INTERNAL_SOURCE_LABELS
+from functionalities.report_generation.distribution_map import SHORT_LABELS
 from functionalities.report_generation.report_formatter import ReportDataBuilder
 from functionalities.report_generation.report_renderer import phylopic
 
@@ -195,7 +196,9 @@ def build_report_context(
         "distribution_map_europe_url": map_europe_url,
         "distribution_conflicts": distribution_conflicts,
         "distribution_unmapped": distribution_unmapped,
-        "appendix": {"records": distribution_records or [], "countries": appendix_countries},
+        "appendix": {"records": distribution_records or [], "countries": appendix_countries,
+                     # The Insights table of EU Member States, from the same view (#250).
+                     "member_states": views.member_states(memory, SHORT_LABELS) if memory else None},
         "references": references,
         # What a source's terms keep out of this report, said in Appendix C (#248).
         "left_out": (memory or {}).get("left_out", []),

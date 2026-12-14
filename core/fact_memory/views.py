@@ -16,6 +16,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from core.fact_memory.conflicts import country_status_records
 from core.fact_memory.field_kinds import FACT_KINDS
+from core.services.gazetteer import country_iso2, country_name
+from core.utils.country_codes import EU_COUNTRIES_ISO2, EUROPE_NON_EU_ISO2
 
 # Report chapters, in report order; metadata and unreviewed fields are not chapters.
 NOT_CHAPTERS = ("data_metadata", "needs_review")
@@ -297,6 +299,51 @@ def status_details(per_country: Dict[str, Dict[str, str]], short_labels: Dict[st
     """{iso2: "EASIN: Introduced · GBIF checklists: Uncertain"}: who says what, for hover and tables."""
     return {iso2: " · ".join(f"{shown_as(db)}: {short_labels.get(st, st)}" for db, st in sorted(per.items()))
             for iso2, per in per_country.items()}
+
+
+def member_states(memory: dict, short_labels: Dict[str, str]) -> dict:
+    """The EU-27 Member States a source names, then the other European countries
+    (#250, Article 24 (b): is it in my country, since when, is it established).
+
+    Per country: what each database says, in the map's words (`status_details`,
+    never merged across databases, #142); how many approved papers name it; the
+    first dated introduction and the sources that date it; establishment words
+    other than "present" (which the status already says); EASIN's Member State
+    concern. `not_named`: EU-27 Member States no source names, by name.
+    """
+    cs = country_statuses(memory)
+    who_of = row_source(memory)
+    first: Dict[str, dict] = {}
+    for r in introductions(memory):  # oldest first
+        if not r["country"]:
+            continue
+        f = first.setdefault(r["country"], {"year": r["year"], "sources": []})
+        source = r["source"].split(" (")[0]  # "AquaNIS (Procambarus clarkii)": the database, not the name
+        if r["year"] == f["year"] and source not in f["sources"]:
+            f["sources"].append(source)
+    settled: Dict[str, Dict[str, set]] = defaultdict(lambda: defaultdict(set))
+    for o in memory["observations"]:
+        word, country = o["slots"].get("establishment"), o["slots"].get("country")
+        who = who_of(o) if o["kind"] == "occurrence" and country and word and word != "present" else None
+        if who:
+            settled[country][who].add(word)
+    concern = {country_iso2(e["value"].get("MS")) for e in memory["evidence"]
+               if e["field"] == "concerned_member_states" and e["status"] == "kept" and isinstance(e["value"], dict)}
+    per_db = {iso2: {w: s for w, s in per.items() if w != "Papers"} for iso2, per in cs["per_country"].items()}
+    says = status_details(per_db, short_labels)
+    named = set(cs["per_country"]) | set(cs["literature"]) | concern
+
+    def row(iso2: str) -> dict:
+        f = first.get(iso2)
+        return {"iso2": iso2, "country": country_name(iso2), "says": says.get(iso2, ""),
+                "papers": len(cs["literature"].get(iso2, [])),
+                "first": f"{f['year']} ({', '.join(f['sources'])})" if f else "",
+                "establishment": " · ".join(f"{shown_as(w)}: {', '.join(sorted(v))}"
+                                            for w, v in sorted(settled[iso2].items())),
+                "ms_concern": iso2 in concern}
+    return {"eu": sorted((row(c) for c in named & EU_COUNTRIES_ISO2), key=lambda r: r["country"]),
+            "other": sorted((row(c) for c in named & EUROPE_NON_EU_ISO2), key=lambda r: r["country"]),
+            "not_named": sorted(country_name(c) for c in EU_COUNTRIES_ISO2 - named)}
 
 
 def evidence_map(memory: dict) -> List[dict]:

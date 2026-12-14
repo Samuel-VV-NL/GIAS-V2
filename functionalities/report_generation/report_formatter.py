@@ -27,8 +27,8 @@ from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
 
 from functionalities.report_generation.display_utils import INTERNAL_SOURCE_LABELS
-from functionalities.report_generation.distribution_map import EU_COUNTRIES_ISO2
 from core.services.gazetteer import country_iso2
+from core.utils.country_codes import EU_COUNTRIES_ISO2
 from core.utils.species_name_utils import merge_name_variants
 
 # Canonical taxonomic ranks, in display order — drives the classification table.
