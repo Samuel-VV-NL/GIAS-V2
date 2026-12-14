@@ -190,12 +190,35 @@ def _table(headers, rows, class_=""):
         class_=f"table table-sm {class_}"), class_="table-responsive")
 
 
+# The source region of an introduction is where that introduction came from (#239).
+_CAME_FROM_TIP = "Source of this introduction, as AquaNIS lists it. Not the native range."
+
+
+def _place_cell(r: dict):
+    """The place, linked to the record's own AquaNIS page when it has one (#239)."""
+    if not r.get("link"):
+        return r["place"]
+    return ui.tags.td(ui.tags.a(r["place"] or "record", href=r["link"], target="_blank", rel="noopener"))
+
+
+def _references_cell(refs: list):
+    """References AquaNIS lists for the record, shown as listed (#239): not matched to papers."""
+    if not refs:
+        return ""
+    return ui.tags.td(ui.tags.details(
+        ui.tags.summary(f"{len(refs)} reference{'s' if len(refs) > 1 else ''}, as listed by AquaNIS"),
+        ui.tags.ul(*[ui.tags.li(ref) for ref in refs], class_="small mb-0")))
+
+
 def introductions_ui(rows: list):
     if not rows:
         return ui.p("No dated introduction records in the databases.", class_="gias-muted")
-    return _table(("Year", "Country", "Place", "Source"),
+    came_from = ui.tags.span("Source of this introduction", title=_CAME_FROM_TIP)
+    return _table(("Year", "Country", "Place", came_from, "Reported by", "References"),
                   [(f"{r['year']}–{r['year_to']}" if r["year_to"] and r["year_to"] != r["year"] else r["year"],
-                    _country_name(r["country"]) if r["country"] else "", r["place"], r["source"]) for r in rows])
+                    _country_name(r["country"]) if r["country"] else "", _place_cell(r),
+                    "; ".join(r.get("came_from") or []), r["source"], _references_cell(r.get("references")))
+                   for r in rows])
 
 
 def interactions_ui(rows: list):
@@ -229,8 +252,9 @@ def impacts_ui(rows: list):
 def pathways_ui(rows: list):
     if not rows:
         return ui.p("No pathway records in the databases.", class_="gias-muted")
-    return _table(("Pathway", "Detail", "Database", "Records"),
-                  [(r["category"], r["subcategory"], r["source"], r["records"]) for r in rows])
+    return _table(("Pathway", "Detail", "AquaNIS pathway / vector", "Database", "Records"),
+                  [(r["category"], r["subcategory"], "; ".join(r.get("aquanis_pathways") or []), r["source"],
+                    r["records"]) for r in rows])
 
 
 def provenance_ui(p: dict):

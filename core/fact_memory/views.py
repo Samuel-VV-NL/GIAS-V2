@@ -301,8 +301,16 @@ def evidence_map(memory: dict) -> List[dict]:
 
 def introductions(memory: dict) -> List[dict]:
     """Introduction events with a year, oldest first: databases (AquaNIS, EASIN)
-    and approved paper passages ("Papers", #55)."""
+    and approved paper passages ("Papers", #55). AquaNIS rows also carry where
+    the introduction came from (`came_from`: the source of this introduction,
+    not a native range), the record's own page and its references as AquaNIS
+    lists them (#239)."""
     labels, who_of = source_labels(memory), row_source(memory)
+    # The source of each introduction (AquaNIS SourceRegion, #239), by the record it is in.
+    came_from: Dict[str, List[str]] = defaultdict(list)
+    for o in memory["observations"]:
+        if o["kind"] == "source_region" and o["slots"].get("from_region"):
+            came_from[o["fact_ids"][0]].append(o["slots"]["from_region"])
     rows = []
     for o in memory["observations"]:
         s, who = o["slots"], who_of(o)
@@ -310,6 +318,8 @@ def introductions(memory: dict) -> List[dict]:
             rows.append({"year": s.get("year_from") or s.get("year_to"), "year_to": s.get("year_to"),
                          "country": s.get("to_country"), "place": s.get("to_place"),
                          "source": who if who == "Papers" else labels.get(o["source_id"], o["source_id"]),
+                         "came_from": came_from.get(o["fact_ids"][0], []),
+                         "link": s.get("link"), "references": s.get("references") or [],
                          "fact_ids": o["fact_ids"]})
     return sorted(rows, key=lambda r: (r["year"], r["country"] or ""))
 
@@ -351,14 +361,20 @@ def pathways(memory: dict) -> List[dict]:
     Never summed across databases (#142): AquaNIS and EASIN may describe the
     same introduction, so adding their counts could count one event twice. The
     source is the database, or "Papers" for approved paper passages (#55, #108).
+    `aquanis_pathways`: AquaNIS's own pathway and vectors behind the row (#239).
     """
     counts = Counter()
+    own: Dict[tuple, set] = defaultdict(set)
     who_of = row_source(memory)
     for o in memory["observations"]:
         who = who_of(o)
         if o["kind"] == "pathway" and who:
-            counts[(o["slots"].get("category"), o["slots"].get("subcategory"), who)] += 1
-    return [{"category": k[0], "subcategory": k[1], "source": k[2], "records": n}
+            key = (o["slots"].get("category"), o["slots"].get("subcategory"), who)
+            counts[key] += 1
+            if o["slots"].get("aquanis_pathway"):
+                own[key].add(o["slots"]["aquanis_pathway"])
+    return [{"category": k[0], "subcategory": k[1], "source": k[2], "records": n,
+             "aquanis_pathways": sorted(own[k])}
             for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0][2]))]
 
 

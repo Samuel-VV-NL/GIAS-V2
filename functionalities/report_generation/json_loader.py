@@ -59,6 +59,13 @@ class JSONLoaderComponent:
                         and rec and isinstance(rec["value"], dict) and rec["value"].get("description")):
                     categorized_fields.setdefault("management_biosecurity", {}).setdefault("entry_into_force", []).append(
                         {"value": rec["value"]["description"], "source": rec["db"], "fact_ids": [rec["fact_id"]]})
+            # Where AquaNIS introductions came from (#239), for the report's count tile:
+            # the source of each introduction, filed under pathways, never under distribution.
+            regions = sorted({o["slots"]["from_region"] for o in memory["observations"]
+                              if o["kind"] == "source_region" and o["slots"].get("from_region")})
+            if regions:
+                categorized_fields.setdefault("introduction_pathways", {})["source_regions"] = [
+                    {"value": regions, "source": "AquaNIS"}]
             statuses = views.country_statuses(memory)["statuses"]
             if statuses:
                 categorized_fields.setdefault("distribution_and_status", {})["normalized_countries"] = [{

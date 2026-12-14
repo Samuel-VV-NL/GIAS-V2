@@ -44,6 +44,7 @@ _COUNTRY_FIELDS = ('normalized_countries', 'present_in_countries')
 _OMIT_SECTION_FIELDS = frozenset(
     set(_RANK_ORDER) | {'taxonomy', 'distribution_records', 'occurrence_sample'}
     | {'normalized_countries', 'extracted_distribution'}  # drawn by the map
+    | {'source_regions'}  # where introductions came from: a count tile (#239)
 )
 
 
@@ -196,9 +197,10 @@ class ReportDataBuilder:
         dist = cleaned_data.get('distribution_and_status', {})
         paths = cleaned_data.get('introduction_pathways', {})
 
-        # The fact memory files AquaNIS introduction records under pathways (#53).
-        intro = self._record_count(dist.get('introduction_records') or paths.get('introduction_records'))
-        regions = self._record_count(dist.get('source_regions'))
+        # The fact memory files AquaNIS introduction records under pathways (#53),
+        # one fact (entry) per record: the count is the entries, not the first one's size (#239).
+        intro = len(dist.get('introduction_records') or paths.get('introduction_records') or [])
+        regions = self._record_count(paths.get('source_regions'))
         occurrences = self._record_count(dist.get('occurrence_sample'))
         pathways = sum(
             self._record_count(paths.get(f))

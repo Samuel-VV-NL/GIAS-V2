@@ -20,7 +20,9 @@ CHAPTER_VIEWS = {
     # IUCN threats and stresses are what threatens the species (its conservation
     # context), not harm it causes: never in the impacts view.
     "distribution_and_status": ("occurrence", "introduction_event", "listing", "threat"),
-    "introduction_pathways": ("pathway", "introduction_event"),
+    # Where an introduction came from (AquaNIS SourceRegion, #239): pathways only,
+    # never distribution, so it is never read as where the species lives.
+    "introduction_pathways": ("pathway", "introduction_event", "source_region"),
     "habitat_ecology": ("habitat",),
     "impacts": ("impact",),
     "management_biosecurity": ("listing",),

@@ -210,20 +210,47 @@ def _status(**words) -> dict:
     return slots
 
 
+# A SourceRegion entry's parts, in the order AquaNIS gives them (#239).
+_SOURCE_REGION_PARTS = ("Country", "LME", "Sea", "Ocean", "Ocean region")
+
+
+def _aquanis_pathway(p: dict) -> Optional[str]:
+    """AquaNIS's own pathway and vectors as one line: "Vessels: Ballast water"."""
+    vectors = ", ".join(v for v in p.get("Vectors") or [] if v)
+    return f"{p.get('Pathway')}: {vectors}" if p.get("Pathway") and vectors else p.get("Pathway") or vectors or None
+
+
 def _aquanis_intro(rec, v):
+    to_country = country_iso2(v.get("RecipientCountry"))
     out = [_obs(rec, "introduction_event", {
-        "to_country": country_iso2(v.get("RecipientCountry")),
+        "to_country": to_country,
         "to_place": v.get("RecipientRegionFull"), "to_sea": v.get("RecipientSEA"),
         "year_from": _year(v.get("DateFrom")), "year_to": _year(v.get("DateTo")),
         **_status(origin=v.get("Status")),
+        # The record's own page and the references AquaNIS lists for it, as listed:
+        # never matched to papers by code (#239).
+        "link": v.get("Link"), "references": [r for r in v.get("References") or [] if r and str(r).strip()],
     })]
-    for p in v.get("PathwaysVectorsEASIN") or []:
+    easin, own = v.get("PathwaysVectorsEASIN") or [], v.get("PathwaysVectorsAquaNIS") or []
+    # AquaNIS maps each of its pathways to one EASIN pathway, in the same order
+    # (same count in 130 of 130 records checked, #239). A record whose counts
+    # differ gets no AquaNIS pathway on its rows: it stays in the record only.
+    paired = len(own) == len(easin)
+    for i, p in enumerate(easin):
+        aquanis_pathway = _aquanis_pathway(own[i]) if paired and isinstance(own[i], dict) else None
         for sub in p.get("Subcategory") or [None]:
             out.append(_obs(rec, "pathway", {"category": p.get("Category"), "subcategory": sub,
-                                             "to_country": country_iso2(v.get("RecipientCountry"))}))
+                                             "to_country": to_country, "aquanis_pathway": aquanis_pathway}))
+    # Where this introduction came from: the source of this introduction, never a
+    # native range (the Dutch P. clarkii record names Kenya). No `to_*` place slots,
+    # so the maps never draw it as a place the species lives in.
+    for src in v.get("SourceRegion") or []:
+        if isinstance(src, dict):
+            region = " / ".join(str(src[k]).strip() for k in _SOURCE_REGION_PARTS if src.get(k))
+            out.append(_obs(rec, "source_region", {"from_country": country_iso2(src.get("Country")),
+                                                   "from_region": region}))
     for habitat in v.get("HabitatType") or []:
-        out.extend(_habitat(rec, "AquaNIS", "aquanis", habitat,
-                            to_country=country_iso2(v.get("RecipientCountry"))))
+        out.extend(_habitat(rec, "AquaNIS", "aquanis", habitat, to_country=to_country))
     return out
 
 
