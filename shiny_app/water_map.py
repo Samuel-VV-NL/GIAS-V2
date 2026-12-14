@@ -40,12 +40,16 @@ document.addEventListener('shown.bs.tab', function (ev) {
 """
 
 NAMED, UNIT = "#1F6FA8", "#9CC3DD"  # a water body named in a fact / a country's part of a sea
+# The map's three marks, one wording for the legend, the list and the help text (#236).
+NAMED_LABEL, UNIT_LABEL, FRESH_LABEL = ("Sea, bay or estuary a source names", "Country's part of a sea (database filing)",
+                                        "River or lake (Natural Earth)")
 # Scope areas big enough to cover the seas inside them: a faint fill, drawn first.
 BROAD = {"Ocean", "General Sea Area", "High Seas", "Large Marine Ecosystem", "Marine Ecoregion of the World (MEOW)",
          "Marine Province", "Marine Subregion"}
 GROUP_TITLES = (("sea", "Seas & oceans"), ("coast", "Estuaries, bays, gulfs, straits"), ("fresh", "Rivers & lakes"))
-HOW = {"mrgid": "ID from the database", "name": "name match", "alias": "name match (spelling table)",
-       "natural_earth": "Natural Earth"}
+# Where each shape comes from and how the name found it (#236: "name match" alone said neither).
+HOW = {"mrgid": "Marine Regions, by the database's ID", "name": "Marine Regions, by name",
+       "alias": "Marine Regions, by name (spelling table)", "natural_earth": "Natural Earth, by name"}
 
 # ── Data (run in a worker thread, inside the workspace) ─────────────────────
 
@@ -75,37 +79,56 @@ def _extent(geometry: dict) -> float:
     return (max(xs) - min(xs)) * (max(ys) - min(ys)) if points else 0.0
 
 
+def _hover(e: dict) -> str:
+    """Name and kind, who names it, and where the drawn shape comes from."""
+    m = e["match"]
+    shape = "Natural Earth" if m.get("how") == "natural_earth" else "Marine Regions"
+    return (f"<b>{e['name']}</b> · {m['place_type']}<br>{', '.join(e['sources'])} · {len(e['fact_ids'])} fact(s)"
+            f"<br>shape: {shape}" + (f"<br>{m['note']}" if m.get("note") else ""))
+
+
 def _figure(data: dict) -> go.Figure | None:
     traces = []
-    for registry, colour, label, opacity in ((False, NAMED, "Water body named in a fact", 0.8),
-                                             (True, UNIT, "Filed under a country's sea area", 0.75)):
+    # Ocean-wide areas first, in traces of their own: Plotly answers a hover with the first
+    # shape in a trace that holds the pointer, so the North Sea read as the Atlantic (#236).
+    for broad, registry, colour, label, opacity in ((True, False, NAMED, NAMED_LABEL, 0.12),
+                                                    (True, True, UNIT, UNIT_LABEL, 0.12),
+                                                    (False, False, NAMED, NAMED_LABEL, 0.8),
+                                                    (False, True, UNIT, UNIT_LABEL, 0.75)):
         rows = {}
         for e in data["entries"]:
             key = e["match"].get("shape_key")
-            if key and e["registry_unit"] == registry and not key.startswith("ne:"):
+            if (key and e["registry_unit"] == registry and not key.startswith("ne:")
+                    and (e["match"]["place_type"] in BROAD) == broad):
                 rows.setdefault(key, []).append(e)
         if not rows:
             continue
         keys = sorted(rows, key=lambda k: _extent(data["shapes"][k]), reverse=True)  # small seas on top
         features = [{"type": "Feature", "id": key, "geometry": data["shapes"][key], "properties": {}} for key in keys]
-        hover = ["<br>".join(f"<b>{e['name']}</b> · {e['match']['place_type']}<br>{', '.join(e['sources'])} · "
-                             f"{len(e['fact_ids'])} fact(s)" for e in rows[key]) for key in keys]
-        broad = [0 if rows[key][0]["match"]["place_type"] in BROAD else 1 for key in keys]
+        hover = ["<br>".join(_hover(e) for e in rows[key]) for key in keys]
         traces.append(go.Choropleth(
             geojson={"type": "FeatureCollection", "features": features}, locations=keys, featureidkey="id",
-            z=broad, zmin=0, zmax=1, colorscale=[[0, _rgba(colour, 0.12)], [1, _rgba(colour, opacity)]], showscale=False,
-            marker_line_color="#0B3954", marker_line_width=0.6, name=label, showlegend=True,
+            z=[0] * len(keys), colorscale=[[0, _rgba(colour, opacity)], [1, _rgba(colour, opacity)]], showscale=False,
+            marker_line_color="#0B3954", marker_line_width=0.6, name=label, legendgroup=label,
             text=hover, hovertemplate="%{text}<extra></extra>"))
-    for e in data["entries"]:  # rivers and lakes from Natural Earth
+    for label in (NAMED_LABEL, UNIT_LABEL):  # one legend entry each, from the full-colour trace when there is one
+        own = [t for t in traces if t.name == label]
+        for t in own:
+            t.showlegend = t is own[-1]
+    first = True
+    for e in data["entries"]:  # rivers (lines) and lakes (filled) from Natural Earth, one legend entry
         key = e["match"].get("shape_key")
         if key and key.startswith("ne:"):
             geometry = data["shapes"][key]
+            lake = geometry["type"].endswith("Polygon")
             lines = geometry["coordinates"] if geometry["type"].startswith("Multi") else [geometry["coordinates"]]
             for line in lines:
-                ring = line[0] if geometry["type"].endswith("Polygon") else line
+                ring = line[0] if lake else line
                 traces.append(go.Scattergeo(lon=[p[0] for p in ring], lat=[p[1] for p in ring], mode="lines",
-                                            line=dict(color=NAMED, width=2), name=e["name"], showlegend=False,
-                                            hovertemplate=f"<b>{e['name']}</b><extra></extra>"))
+                                            line=dict(color=NAMED, width=2), fill="toself" if lake else "none",
+                                            fillcolor=_rgba(NAMED, 0.6), name=FRESH_LABEL, legendgroup="fresh",
+                                            showlegend=first, hovertemplate=_hover(e) + "<extra></extra>"))
+                first = False
     if not traces:
         return None
     fig = go.Figure(traces)
@@ -151,7 +174,7 @@ def water_card(data: dict | None, busy: bool):
     placed = [e for e in entries if e["match"]["status"] == "placed"]
     sections = [_section(title, [e for e in placed if not e["registry_unit"] and e["match"]["group"] == group])
                 for group, title in GROUP_TITLES]
-    sections.append(_section("Filed under a country's sea area", [e for e in placed if e["registry_unit"]],
+    sections.append(_section(UNIT_LABEL, [e for e in placed if e["registry_unit"]],
                              "WRiMS / GBIF / AquaNIS units such as \"Dutch part of the North Sea\". For a marine species "
                              "this is a sea record; for a freshwater species it mostly stands for the country."))
     sections.append(_section("Waiting for Marine Regions", [e for e in entries if e["match"]["status"] == "pending"]))
@@ -169,15 +192,20 @@ def water_card(data: dict | None, busy: bool):
     map_part = (ui.div(ui.navset_underline(*[ui.nav_panel(view) for view in VIEWS]),
                        ui.HTML(fig.to_html(full_html=False, include_plotlyjs=False,
                                            config={"displayModeBar": False, "responsive": True, "scrollZoom": False})),
+                       ui.p("Coloured: the waters this species' records name, not a surveyed range. Faint: ocean-wide "
+                            "areas such as 'European waters'. Hover a shape for its sources.", class_="gias-muted small mb-0"),
                        data_water_views=json.dumps(VIEWS))
                 if fig else ui.p("Nothing to draw yet: no name has a shape.", class_="gias-muted"))
     return ui.card(
         ui.card_header(ui.span("Water systems"), ui.span(f" · {sum(1 for e in placed if e['match'].get('shape_key'))} of {len(entries)} on the map",
                                class_="gias-muted small"),
-                       shell.help_icon("Seas, estuaries, rivers and lakes named in this species' facts. Dark blue: a water "
-                                       "body a fact names. Light blue: a record filed under a country's part of a sea. "
-                                       "Very large areas (oceans, 'European waters') are drawn faint so the seas inside stay visible. "
-                                       "Shapes from Marine Regions, simplified; names without a shape are listed below.")),
+                       shell.help_icon("Seas, estuaries, rivers and lakes named in this species' facts (databases and "
+                                       "approved papers). Dark blue: a sea, bay or estuary a source names. Light blue: a "
+                                       "database record filed under a country's part of a sea; for a freshwater species "
+                                       "that mostly stands for the country. Faint: ocean-wide areas, so the seas inside "
+                                       "stay visible. Lines and filled blue: rivers and lakes. Sea shapes from Marine "
+                                       "Regions, rivers and lakes from Natural Earth, simplified. Names without a shape "
+                                       "are listed beside the map with the reason.")),
         ui.div(ui.div(map_part, class_="gias-water-map"), ui.div(*sections, class_="gias-water-side"), class_="gias-water"),
         ui.card_footer(ui.div(status, class_="small mb-1") if status else None,
                        ui.div(ATTRIBUTION, class_="gias-muted small"),
