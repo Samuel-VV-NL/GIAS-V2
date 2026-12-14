@@ -92,6 +92,23 @@ def report_labels(memory: dict) -> Dict[str, str]:
             or s["source_id"] for s in memory["sources"]}
 
 
+def topic_notes(memory: dict) -> Dict[str, dict]:
+    """What a topic holds besides facts filed under it (#259): Species Interactions
+    has none of its own when every interaction sits in a passage filed under another
+    topic, yet the papers name those interactions. {topic: {n, unit, papers}}."""
+    rows = interactions(memory)
+    if not rows:
+        return {}
+    return {"species_interactions": {"n": len(rows), "unit": "interaction" + ("s" if len(rows) != 1 else ""),
+                                     "papers": len({r["source"] for r in rows})}}
+
+
+def topic_note_text(note: dict) -> str:
+    """"37 interactions from 1 paper, in passages filed under other topics" (#259)."""
+    return (f"{note['n']} {note['unit']} from {note['papers']} paper{'s' if note['papers'] != 1 else ''}, "
+            "in passages filed under other topics")
+
+
 def topic_counts(memory: dict) -> Dict[str, Tuple[int, int]]:
     """{topic: (facts, sources)}: the numbers the search list and research page show."""
     n_facts, sources = Counter(), defaultdict(set)

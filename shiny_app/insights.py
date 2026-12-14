@@ -235,17 +235,23 @@ def introductions_ui(rows: list):
                    for r in rows])
 
 
-def interactions_ui(rows: list):
-    """Other organisms the papers name with the species, and how (#195)."""
+def interactions_ui(rows: list, first: int | None = None):
+    """Other organisms the papers name with the species, and how (#195). With
+    `first`, that many rows show and the rest sit behind "Show all N" (#259)."""
     if not rows:
         return ui.p("No interactions with other organisms in the merged papers yet. They come from passages that "
                     "name another organism and its role (prey, predator, competitor, parasite, pathogen, host, …).",
                     class_="gias-muted")
-    return _table(("Organism", "How", "Paper", "Filed under"),
-                  [(ui.tags.td(r["organism"], title="\n\n".join(r["quotes"])), _ROLE_TEXT.get(r["role"], r["role"]),
-                    r["source"] + (f", p. {', '.join(map(str, r['pages']))}" if r["pages"] else ""),
-                    ", ".join(topic_label(t) for t in r["topics"]))
-                   for r in rows])
+    def table(part):
+        return _table(("Organism", "How", "Paper", "Filed under"),
+                      [(ui.tags.td(r["organism"], title="\n\n".join(r["quotes"])), _ROLE_TEXT.get(r["role"], r["role"]),
+                        r["source"] + (f", p. {', '.join(map(str, r['pages']))}" if r["pages"] else ""),
+                        ", ".join(topic_label(t) for t in r["topics"]))
+                       for r in part])
+    if not first or len(rows) <= first:
+        return table(rows)
+    return ui.div(table(rows[:first]),
+                  ui.tags.details(ui.tags.summary(f"Show all {len(rows)}"), table(rows[first:]), class_="gias-chart-table"))
 
 
 # What the other organism is to the species, in a table cell (roles: passage_tagger.ORGANISM_ROLES).
@@ -392,7 +398,7 @@ def insights_ui(data: dict):
                     "Every other organism a merged paper names with this species, and its role: marked in the passage "
                     "by AI, checked by code (the name is in the passage, the role is from a fixed list, and it is not "
                     "this species). Point at an organism to read its passage.")),
-                interactions_ui(data["interactions"]), class_="mt-3"),
+                interactions_ui(data["interactions"], first=10), class_="mt-3"),
         ui.layout_columns(
             ui.card(ui.card_header("Pathways"), figure_ui(fig["spread"], None),
                     figure_ui(fig["pathways"], pathways_ui(data["pathways"]))),

@@ -442,6 +442,9 @@ def _kb_memory_data(species_name: str, universal_id: str) -> dict:
         "fields": {t: f for t, f in fields.items() if f},
         "tagged": {t: f for t in topics if (f := views.facts_by_field(memory, t, tagged=True))},
         "counts": views.topic_counts(memory),
+        # Species Interactions counts its interactions too (#259); the tile opens them.
+        "notes": views.topic_notes(memory),
+        "interactions": views.interactions(memory),
         "sources": sorted({s["db"] for s in memory["sources"] if s["source_type"] == "database"}),
         "tax_data": get_taxonomic_data(species_name, fields["taxonomic_identity"]),
         # Which name was searched and why, decided by code from GBIF (#112); None for older searches.
@@ -762,7 +765,9 @@ def server(input, output, session):
     async def _inspect_topic():
         key = input.inspect_topic()
         data = await kb_data()
-        ui.modal_show(knowledge_base.topic_modal(key, data["fields"].get(key, {}), data["tagged"].get(key, {})))
+        lead = (insights.interactions_ui(data["interactions"]) if key == "species_interactions" and data["interactions"]
+                else None)  # the tile opens the interactions table (#259)
+        ui.modal_show(knowledge_base.topic_modal(key, data["fields"].get(key, {}), data["tagged"].get(key, {}), lead))
 
     # (status, error, figure paths) of the selected species' map. Deduped like
     # `selection`, so search progress does not re-send the figures.
@@ -1032,7 +1037,7 @@ def server(input, output, session):
         state = research_view()
         if not state.get("anchor_topics"):
             state = {**state, "anchor_topics": [k for k in StandardTopicRegistry.get_all_topic_keys() if k != "taxonomic_identity"]}
-        return research.topics_ui(state, counts, list(ticked))
+        return research.topics_ui(state, counts, list(ticked), (await kb_data())["notes"])
 
     @render.ui
     def research_sources_ui():
@@ -1548,7 +1553,9 @@ def server(input, output, session):
         for key in knowledge_base.topic_keys(fields, research_view().get("custom_topics", [])):
             points, sources = data["counts"].get(key, (0, 0))
             research_n = sum(1 for vals in fields.get(key, {}).values() for e in vals if e["is_research_data"])
-            counts = f"{points} facts · {sources} src" + (f" · {research_n} deep research" if research_n else "") if points else "no data yet"
+            note = data["notes"].get(key)
+            counts = (f"{points} facts · {sources} src" + (f" · {research_n} deep research" if research_n else "") if points
+                      else views.topic_note_text(note) if note else "no data yet")  # #259
             choices[key] = ui.TagList(
                 ui.strong(research_service.topic_label(key)),
                 ui.span(f" ▴ +{deltas[key]}", class_="tag-new ms-1") if deltas.get(key) else None,
@@ -1708,7 +1715,8 @@ def server(input, output, session):
                 ui.span(f"including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,
             ),
             ui.div(*[knowledge_base.topic_card(key, data["counts"].get(key, (0, 0)),
-                                               sum(map(len, data["tagged"].get(key, {}).values())))
+                                               sum(map(len, data["tagged"].get(key, {}).values())),
+                                               data["notes"].get(key))
                      for key in knowledge_base.topic_keys(fields, custom)],
                    class_="gias-topic-wrap"),
             ui.div(knowledge_base.sources_ui(ext, ui.output_ui("kb_cabi_card")), class_="mt-4"),

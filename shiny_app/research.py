@@ -20,6 +20,7 @@ from typing import Any
 from shiny import ui
 
 from core.fact_memory.evidence_package import short_label
+from core.fact_memory.views import topic_note_text
 from core.registries.topic_registry import StandardTopicRegistry
 from shiny_app import research_service
 from shiny_app.jobs import ACTIVE
@@ -87,17 +88,20 @@ def _badge(label: str, colour: str):
     return ui.span(label, class_=f"badge rounded-pill text-bg-{colour} fw-normal")
 
 
-def topics_ui(research_state: dict, counts: dict, selected: list[str]):
+def topics_ui(research_state: dict, counts: dict, selected: list[str], notes: dict | None = None):
     """1 · Topics: a checkbox per topic still to research, with its
     knowledge-base counts; researched topics are listed but not tickable
     (Reset re-runs them). `selected` keeps the user's ticks
-    when the list is redrawn."""
+    when the list is redrawn. `notes`: what a topic holds besides its own facts
+    (Species Interactions: its interactions, #259)."""
     researched = set(research_state.get("researched_topics", []))
     keys = list(research_state.get("anchor_topics", [])) + list(research_state.get("custom_topics", []))
     choices, done = {}, []
     for key in keys:
         points, sources = counts.get(key, (0, 0))
-        label = f"{points} facts · {sources} sources" if points else "no data yet"
+        note = (notes or {}).get(key)
+        label = (f"{points} facts · {sources} sources" if points
+                 else topic_note_text(note) if note else "no data yet")
         if key in researched:
             done.append(ui.div(ui.strong(topic_label(key)), ui.div("✓ researched — use Find more sources below", class_="gias-muted small"),
                                class_="gias-topic-done"))
