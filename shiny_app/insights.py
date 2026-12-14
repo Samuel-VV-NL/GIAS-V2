@@ -46,7 +46,7 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
     memory = load_memory(get_session_cache_base(create=False), universal_id)
     data = {
         "synonyms": views.synonym_grid(memory),
-        "interactions": views.interactions(memory),
+        "interactions": views.interactions_view(memory),  # partner rows + statements naming none (#268)
         "introductions": views.introductions(memory),  # the Introduction & Spread topic window (#261)
         "impacts": views.impacts(memory),
         "pathways": views.pathways(memory),
@@ -234,30 +234,83 @@ def introductions_ui(rows: list):
                    for r in rows])
 
 
-def interactions_ui(rows: list, first: int | None = None):
-    """Other organisms the papers name with the species, and how (#195). With
-    `first`, that many rows show and the rest sit behind "Show all N" (#259)."""
-    if not rows:
+def _partner(name: str, kind):
+    """A species or genus name in italics; a group or a disease as written."""
+    return ui.tags.i(name) if kind in ("species", "genus") else name
+
+
+def _opens(fact_ids, *cells, hover: str = ""):
+    """A row that opens its passages on a click (the map's fact window): ids ride only in the click (#240)."""
+    return ui.tags.tr(*[c if isinstance(c, ui.Tag) and c.name == "td" else ui.tags.td(c) for c in cells],
+                      title=hover, style="cursor: pointer", onclick=shell.set_input_js(FACT_INPUT, fact_ids))
+
+
+def interaction_lines_ui(lines: list):
+    """Sam's view D (#268): one line per kind of interaction, its partners and how many
+    passages name them; a click opens those passages. An empty key kind is said."""
+    items = []
+    for line in lines:
+        label = ui.strong(line["label"], class_="gias-interaction-label")
+        if not line["partners"]:
+            items.append(ui.tags.li(label, ui.span("none named in the merged papers", class_="gias-muted")))
+            continue
+        names = []
+        for i, p in enumerate(line["partners"]):
+            names += [", " if i else "", _partner(p["name"], p["kind"]), f" ({p['how']})" if p.get("how") else ""]
+        count = (f"{line['passages']} passage{'s' if line['passages'] != 1 else ''}, "
+                 f"{line['papers']} paper{'s' if line['papers'] != 1 else ''}")
+        items.append(ui.tags.li(label, ui.span(*names, " ", ui.span(f"· {count}", class_="gias-muted small")),
+                                title="Click to read the passages", style="cursor: pointer",
+                                onclick=shell.set_input_js(FACT_INPUT, line["fact_ids"])))
+    return ui.tags.ul(*items, class_="gias-interaction-lines")
+
+
+def _partner_table(rows: list):
+    """View A (#268): every partner, grouped by kind as the lines are; a row opens its passages."""
+    groups = list(views.INTERACTION_LINES) + [("Said not to happen", None)]
+    body = []
+    for label, roles in groups:
+        chosen = [r for r in rows if (r["negated"] if roles is None else r["role"] in roles and not r["negated"])]
+        if not chosen:
+            continue
+        body.append(ui.tags.tr(ui.tags.td(label, colspan="4", class_="gias-group-row")))
+        for r in chosen:
+            written = [n for n in r["names"] if n != r["organism"]]
+            hover = "\n\n".join(r["quotes"]) + (f"\n\nWritten as: {', '.join(r['names'])}" if written else "")
+            paper = r["source"] + (f", p. {', '.join(map(str, r['pages']))}" if r["pages"] else "")
+            body.append(_opens(r["fact_ids"], ui.tags.td(_partner(r["organism"], r["kind"])), r["kind"] or "",
+                               views.ROLE_TEXT.get(r["role"], r["role"]), paper, hover=hover))
+    head = ui.tags.thead(ui.tags.tr(*[ui.tags.th(h) for h in ("Partner", "What it is", "How", "Paper, page")]))
+    return ui.div(ui.tags.table(head, ui.tags.tbody(*body), class_="table table-sm"), class_="table-responsive")
+
+
+def interactions_ui(view: dict, first: int | None = None):
+    """Other organisms the papers name with the species, and how (#195, #268): the
+    management lines on top, every partner grouped by kind under them, then the
+    passages filed under Species Interactions that name no partner, folded. With
+    `first`, that many partner rows show and the rest sit behind "Show all N" (#259)."""
+    rows, statements = view["partners"], view["statements"]
+    if not rows and not statements:
         return ui.p("No interactions with other organisms in the merged papers yet. They come from passages that "
                     "name another organism and its role (prey, predator, competitor, parasite, pathogen, host, …).",
                     class_="gias-muted")
-    def table(part):
-        return _table(("Organism", "How", "Paper", "Filed under"),
-                      [(ui.tags.td(r["organism"], title="\n\n".join(r["quotes"])), _ROLE_TEXT.get(r["role"], r["role"]),
-                        r["source"] + (f", p. {', '.join(map(str, r['pages']))}" if r["pages"] else ""),
-                        ", ".join(topic_label(t) for t in r["topics"]))
-                       for r in part])
-    if not first or len(rows) <= first:
-        return table(rows)
-    return ui.div(table(rows[:first]),
-                  ui.tags.details(ui.tags.summary(f"Show all {len(rows)}"), table(rows[first:]), class_="gias-chart-table"))
-
-
-# What the other organism is to the species, in a table cell (roles: passage_tagger.ORGANISM_ROLES).
-_ROLE_TEXT = {"prey": "eaten by the species", "predator": "eats the species", "competitor": "competes with it",
-              "parasite": "parasite of the species", "pathogen": "pathogen: infects it, or the species carries it",
-              "host": "host: the species or what it carries lives on it", "hybridises": "hybridises with it",
-              "mutualist": "both benefit", "other": "other interaction"}
+    order = {role: i for i, (_, roles) in enumerate(views.INTERACTION_LINES) for role in roles}
+    rows = sorted(rows, key=lambda r: (r["negated"], order.get(r["role"], 99), r["organism"].lower()))
+    parts = [interaction_lines_ui(views.interaction_lines(rows))] if rows else []
+    if rows and first and len(rows) > first:
+        parts += [_partner_table(rows[:first]),
+                  ui.tags.details(ui.tags.summary(f"Show all {len(rows)}"), _partner_table(rows[first:]),
+                                  class_="gias-chart-table")]
+    elif rows:
+        parts.append(_partner_table(rows))
+    if statements:
+        listed = [_opens(st["fact_ids"], str(st["value"]), st["source"] + (f", p. {st['page']}" if st["page"] else ""),
+                         hover=st["quote"] or "") for st in statements]
+        parts.append(ui.tags.details(
+            ui.tags.summary(f"Passages on interactions that name no partner ({len(statements)})"),
+            ui.div(ui.tags.table(ui.tags.tbody(*listed), class_="table table-sm"), class_="table-responsive"),
+            class_="gias-chart-table mt-2"))
+    return ui.div(*parts)
 
 
 def impacts_ui(rows: list):
@@ -335,7 +388,7 @@ def topic_views_ui(key: str, data: dict):
                     measured("impacts")],
         "habitat_ecology": [section("Water types", water_matrix_ui(data["water_types"])), measured("habitat_ecology")],
         "species_interactions": [section("Interactions with other organisms", interactions_ui(data["interactions"]))]
-                                if data["interactions"] else [],
+                                if data["interactions"]["partners"] or data["interactions"]["statements"] else [],
         "distribution_and_status": [ui.p("The map above shows this topic by country, with its timeline, arrival chart "
                                          "and country tables.", class_="gias-muted")],
         "management_biosecurity": [measured("management_biosecurity")],
@@ -413,9 +466,10 @@ def insights_ui(data: dict):
         # facts per topic and source are the "What GIAS holds" matrix above the Insights (#264).
         ui.card(ui.card_header(shell.with_help(
                     "Interactions with other organisms",
-                    "Every other organism a merged paper names with this species, and its role: marked in the passage "
-                    "by AI, checked by code (the name is in the passage, the role is from a fixed list, and it is not "
-                    "this species). Point at an organism to read its passage.")),
+                    "What the species does to other organisms, and they to it, as the merged papers say: one line "
+                    "per kind, then every partner. Marked in the passage by AI, checked by code (the name is in the "
+                    "passage, the role is from a fixed list, it is not this species); names that are one organism "
+                    "are merged. Point at a partner to read its passage; click a line or a row to open the passages.")),
                 interactions_ui(data["interactions"], first=10), class_="mt-3"),
         ui.layout_columns(
             ui.card(ui.card_header("Pathways"), figure_ui(fig["spread"], None),

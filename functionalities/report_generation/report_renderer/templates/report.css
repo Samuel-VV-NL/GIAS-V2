@@ -184,6 +184,7 @@ a.src{ text-decoration:none; }                      /* chip is a link → no und
 /* Species Interactions lines (#268): partner names read as text, not as one bold value */
 .interaction-lines td:first-child{ width:30%; }
 .interaction-lines td:last-child{ font-weight:400; }
+.interaction-lines .n{ font-family:var(--mono); font-size:8pt; color:var(--slate); }
 
 /* ============================================================
    5 · RESEARCH EVIDENCE   (extracted_data, is_research_data)

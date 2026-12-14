@@ -276,7 +276,7 @@
       {% if sec.interaction_lines %}
       <h3 class="blk">What it does to other species, and they to it</h3>
       <table class="kv interaction-lines">
-        {% for l in sec.interaction_lines %}<tr><td>{{ l.label }}</td><td>{% if l.partners %}{% for p in l.partners %}{% if p.kind in ('species', 'genus') %}<i>{{ p.name }}</i>{% else %}{{ p.name }}{% endif %}{% if p.how %} ({{ p.how }}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %} <span class="omitted">· {{ l.passages }} passage{{ 's' if l.passages != 1 }}, {{ l.papers }} paper{{ 's' if l.papers != 1 }}</span>{% else %}<span class="omitted">none named in the merged papers</span>{% endif %}</td></tr>{% endfor %}
+        {% for l in sec.interaction_lines %}<tr><td>{{ l.label }}</td><td>{% if l.partners %}{% for p in l.partners %}{% if p.kind in ('species', 'genus') %}<span class="sci">{{ p.name }}</span>{% else %}{{ p.name }}{% endif %}{% if p.how %} ({{ p.how }}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %} <span class="n">· {{ l.passages }} passage{{ 's' if l.passages != 1 }}, {{ l.papers }} paper{{ 's' if l.papers != 1 }}</span>{% else %}<span class="n">none named in the merged papers</span>{% endif %}</td></tr>{% endfor %}
       </table>
       {% endif %}
 

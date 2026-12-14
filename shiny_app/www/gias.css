@@ -517,6 +517,12 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-chart .vega-embed{ width:100%; display:block; }
 .gias-chart .vega-embed summary{ display:none; } /* no actions menu */
 .gias-chart-table{ margin-top:.5rem; }
+/* Species Interactions (#268): one line per kind, label then partners; wraps in a narrow pane */
+.gias-interaction-lines{ list-style:none; padding:0; margin:0 0 .75rem; }
+.gias-interaction-lines li{ display:flex; flex-wrap:wrap; gap:.15rem .75rem; padding:.4rem 0; border-bottom:1px solid var(--line); }
+.gias-interaction-lines li > span{ flex:1 1 16rem; min-width:0; }
+.gias-interaction-label{ flex:0 0 14rem; max-width:100%; color:var(--ink-2); font-weight:600; }
+.gias-group-row{ font-weight:600; color:var(--ink-2); background:var(--paper); }
 .gias-chart-table > summary{ font-size:.85rem; color:var(--slate); cursor:pointer; }
 
 /* Paper text with highlights (#102): the colours match the evidence package's pages (#173). */

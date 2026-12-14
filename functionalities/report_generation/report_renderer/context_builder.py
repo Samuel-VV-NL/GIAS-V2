@@ -98,7 +98,7 @@ def build_report_context(
     figures = _figures(memory, assets_dir)
     chapter_links = _chapter_links(memory, cites)
     _link_database_replies(references, memory)
-    interactions = _interactions(memory)
+    interactions = _interactions(memory, cites)
 
     # --- sections (Layer-1 order) ----------------------------------------
     sections = []
@@ -291,10 +291,11 @@ def _figures(memory: Optional[dict], assets_dir: Path) -> Dict[str, Dict[str, An
         return {}
 
 
-def _interactions(memory: Optional[dict]) -> Optional[Dict[str, Any]]:
+def _interactions(memory: Optional[dict], cites: Optional[Dict[str, Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
     """Species Interactions in the report (#268, Sam's view D + A): one line per kind of
-    interaction, then every partner grouped by kind, each with its paper and pages.
-    From the passage tagger's rows, whatever topic their passages are filed under."""
+    interaction, then every partner grouped by kind, each with its paper as the reference
+    list cites it ("Loureiro et al., 2015") and its pages. From the passage tagger's rows,
+    whatever topic their passages are filed under."""
     from core.fact_memory import views
     rows = views.interactions(memory) if memory else []
     if not rows:
@@ -305,11 +306,12 @@ def _interactions(memory: Optional[dict]) -> Optional[Dict[str, Any]]:
         "lines": views.interaction_lines(rows),
         "table": {
             "caption": "Every partner the papers name",
-            "columns": ["Partner", "What it is", "How", "Page", "Paper"],
+            "columns": ["Partner", "What it is", "How", "Paper, page"],
             "rows": [[r["organism"] + (" (said not to)" if r["negated"] else ""), r["kind"] or "",
-                      views.ROLE_TEXT.get(r["role"], r["role"]), ", ".join(map(str, r["pages"])), r["source"]]
+                      views.ROLE_TEXT.get(r["role"], r["role"]),
+                      ((cites or {}).get(r["source"], {}).get("short") or r["source"])
+                      + (f", p. {', '.join(map(str, r['pages']))}" if r["pages"] else "")]
                      for r in rows],
-            "source_col": 4,
             "total": len(rows),
         },
     }
