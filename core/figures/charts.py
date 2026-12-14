@@ -81,12 +81,13 @@ def _scale(names: List[str]) -> alt.Scale:
 
 # --- Arrival -----------------------------------------------------------------
 
-def arrival(rows: List[dict], eu_named: Optional[set] = None, year_marker: bool = False) -> Figure:
+def arrival(rows: List[dict], eu_named: Optional[set] = None, timeline: bool = False) -> Figure:
     """Dated introductions per country (views.introductions), one mark per record and database.
     `eu_named`: the EU Member States a source names (views.member_states); the takeaway
     then says how many of them have a dated introduction (#251, catalogue: coverage on the figure).
-    `year_marker`: a line at the map's year slider (#141): the page sets the `year` param
-    (0: none); the dashboard only, the report's chart has no slider."""
+    `timeline`: the map card's variant (#141): a line at the year slider (the page sets the
+    `year` param, 0: none) and compact rows under the map (Sam: "much more compact"); the
+    report's chart has neither."""
     title = "Dated introductions by country"
     if fig := _too_little("arrival", title, len(rows), "dated introduction", "dated introductions"):
         return fig
@@ -111,12 +112,13 @@ def arrival(rows: List[dict], eu_named: Optional[set] = None, year_marker: bool 
         d["slot"] = lanes - len(row) + 2 * row.index(d["source"])
     colour = alt.Color("source:N", scale=_scale(sources), title=None)
     base = alt.Chart(alt.Data(values=data)).encode(
-        y=alt.Y("country:N", sort=order, title=None, axis=alt.Axis(grid=False)),
+        y=alt.Y("country:N", sort=order, title=None, axis=alt.Axis(grid=False, labelLimit=110 if timeline else 260)),
         yOffset=alt.YOffset("slot:O", scale=alt.Scale(domain=list(range(2 * lanes - 1)))))
     ranges = base.transform_filter("datum.end > datum.start").mark_rule(strokeWidth=2).encode(
         x="start:Q", x2="end:Q", color=colour)
-    dots = base.mark_point(size=110, filled=False, strokeWidth=2, opacity=1).encode(
-        x=alt.X("mid:Q", title="year of introduction", scale=alt.Scale(zero=False, nice=False, padding=16),
+    dots = base.mark_point(size=50 if timeline else 110, filled=False, strokeWidth=2, opacity=1).encode(
+        x=alt.X("mid:Q", title=None if timeline else "year of introduction",
+                scale=alt.Scale(zero=False, nice=False, padding=16),
                 axis=alt.Axis(format="d", tickMinStep=1, tickCount=8)),
         color=colour,
         # Filled dot: one year. Hollow dot on a line: the record gives a range; the dot is its middle.
@@ -124,11 +126,13 @@ def arrival(rows: List[dict], eu_named: Optional[set] = None, year_marker: bool 
         tooltip=[alt.Tooltip("place:N", title="Place"), alt.Tooltip("years:N", title="Year"),
                  alt.Tooltip("source:N", title="Source")])
     chart = ranges + dots
-    if year_marker:
+    if timeline:
         year = alt.param(name="year", value=0)
         chart += alt.Chart(alt.Data(values=[{}])).transform_calculate(mid="year").transform_filter(
             "datum.mid > 0").mark_rule(color=T.INK, strokeWidth=1.5, strokeDash=[4, 3]).encode(x="mid:Q").add_params(year)
-    chart = chart.properties(width="container", height=max(80, len(order) * max(30, 14 * lanes)))
+    row = max(18, 9 * lanes) if timeline else max(30, 14 * lanes)
+    chart = chart.properties(width="container", height=max(80, len(order) * row),
+                             **({"padding": {"left": 0, "top": 0, "bottom": 0, "right": 14}} if timeline else {}))  # last year label
     first = min(data, key=lambda d: d["start"])
     takeaway = (f"First dated introduction: {first['country']}, {first['years']} ({first['source']}). "
                 f"{len(order)} countries have a dated introduction, from {len(sources)} source"

@@ -601,17 +601,22 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-switch-note{ color:#7A5300; background:#FFF8E6; border-left:3px solid #E3B04B; padding:.25rem .5rem; border-radius:0 4px 4px 0; }
 .gias-waters-credit{ margin-top:.5rem; }
 /* The year slider (#141): above both lenses; the label never wraps under the slider. */
-.gias-year{ display:flex; flex-direction:column; gap:.15rem; min-width:0; margin:0 0 .5rem; }
-.gias-year .gias-year-range{ flex:1 1 12rem; min-width:6rem; }
-.gias-year .gias-year-label{ flex:0 1 auto; min-width:0; font-size:.85rem; color:var(--ink-2); white-space:nowrap;
-  overflow:hidden; text-overflow:ellipsis; }
-.gias-year .gias-year-row{ display:flex; align-items:center; gap:.5rem; min-width:0; }
-.gias-year .gias-year-note{ margin:0; font-size:.8rem; color:var(--ink-2); }
-/* On the timeline GBIF's records are hidden (no year to filter on): their legend lines too. */
-.gias-map-card.is-timeline .gias-legend-item:has(> .gias-swatch.is-dot){ display:none; }
-/* The arrival chart under the map, opened by the timeline (#141). */
-.gias-map-card .gias-arrival{ margin:.75rem 0 0; }
-.gias-map-card .gias-arrival > summary{ font-size:.85rem; color:var(--ink-2); cursor:pointer; }
+/* The year slider (#141) in the map card's header line (Sam: compact); wraps under the title when narrow. */
+.gias-map-card > .gias-map-header{ display:flex; flex-wrap:wrap; align-items:center; gap:.25rem 1rem; }
+.gias-map-header .gias-map-title{ flex:0 0 auto; }
+.gias-year{ display:flex; align-items:center; gap:.5rem; flex:1 1 16rem; min-width:0; }
+.gias-year .gias-year-play{ padding:0 .4rem; line-height:1.4; }
+.gias-year .gias-year-range{ flex:1 1 8rem; min-width:5rem; }
+.gias-year .gias-year-label{ flex:0 0 auto; font-size:.8rem; color:var(--ink-2); white-space:nowrap; font-weight:normal; }
+/* On the timeline GBIF's records are hidden (no year to filter on): their legend line says so instead. */
+.gias-map-card .gias-timeline-only{ display:none; }
+.gias-map-card.is-timeline .gias-timeline-only{ display:inline-flex; }
+.gias-map-card.is-timeline .gias-legend-item:has(> .gias-swatch.is-dot:not(.is-off)){ display:none; }
+.gias-swatch.is-dot.is-off{ background:transparent; border:1.5px dashed var(--ink-2); }
+/* The arrival chart directly under the map, opened by the timeline (#141). */
+.gias-map-card .gias-arrival{ margin:.5rem 0 0; }
+.gias-map-card .gias-arrival > summary{ font-size:.8rem; color:var(--ink-2); cursor:pointer; }
+.gias-map-card .gias-arrival .gias-takeaway{ font-size:.8rem; font-weight:normal; color:var(--ink-2); margin:.25rem 0; }
 .gias-map-card .gias-arrival .gias-chart{ min-width:0; }
 .gias-map-card .gias-arrival .gias-chart .mark-symbol path, .gias-map-card .gias-arrival .gias-chart .mark-rule line{ cursor:pointer; }
 /* The lens switch (#242): pills above both lenses. */

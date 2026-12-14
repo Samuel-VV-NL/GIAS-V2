@@ -220,9 +220,27 @@ HEAD = ui.head_content(
     });
   }
   window.giasPaintMap = paintMap;
+  // The arrival chart sits under the visible lens's map (#141): drawn in the Countries lens's map
+  // column, moved to the Waters lens's when that lens shows. The Waters output is nested in the
+  // card: before Shiny replaces it, the chart goes home, and its new map script calls this again.
+  window.giasPlaceArrival = function (card) {
+    (card ? [card] : document.querySelectorAll('.gias-map-card')).forEach(function (c) {
+      var a = c.querySelector('.gias-arrival');
+      var main = [].filter.call(c.querySelectorAll('.gias-map-main'), function (m) { return m.offsetWidth; })[0];
+      if (a && main && a.parentNode !== main) main.appendChild(a);
+    });
+  };
+  window.addEventListener('DOMContentLoaded', function () {
+    jQuery(document).on('shiny:value', function (ev) {
+      var a = ev.target.querySelector && ev.target.querySelector('.gias-arrival');
+      var home = a && !ev.target.querySelector('[data-arrival-home]') && a.closest('.gias-map-card').querySelector('[data-arrival-home]');
+      if (home) home.appendChild(a);
+    });
+  });
   window.giasApplyYear = function (card) {
     var st = yearState(card);
     if (!st) return;
+    window.giasPlaceArrival(card);
     st.box.querySelector('.gias-year-label').textContent = st.all ? 'All years' : 'First recorded by ' + st.year;
     card.classList.toggle('is-timeline', !st.all);  // the GBIF legend lines hide with the records (gias.css)
     card.querySelectorAll('.gias-map-plot[data-drawn], #gias-water-plot').forEach(function (el) {
@@ -468,6 +486,13 @@ def nav_button(view: str, label: str, icon_key: str, tip: str | None = None):
     button = ui.tags.button(icon(icon_key), ui.span(label), type="button", class_="btn btn-sm gias-btn-quiet",
                             onclick=set_input_js("nav_to", view))
     return ui.tooltip(button, tip, placement="bottom") if tip else button
+
+
+def timeline_gbif_item():
+    """The legend line that takes the GBIF line's place while a year is chosen (#141, both map
+    lenses): GBIF's records carry no year here, so the timeline hides them (gias.css)."""
+    return ui.span(ui.span(class_="gias-swatch is-dot is-off"), "GBIF records hidden: no year here",
+                   class_="gias-legend-item gias-timeline-only")
 
 
 def switched_off_note(off, where: str = "here"):

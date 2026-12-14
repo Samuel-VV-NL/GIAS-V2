@@ -108,7 +108,7 @@ def distribution_summary(universal_id: str) -> dict | None:
         "native": sorted(iso2 for iso2, rows in cs["statements"].items() if any(s["status"] == "NATIVE" for s in rows)),
         # The arrival chart under the map, linked to the slider; the data's one place in the app (Sam, #251).
         "arrival": figures.arrival(intro, eu_named={r["iso2"] for r in member_states(memory, SHORT_LABELS)["eu"]},
-                                   year_marker=True),
+                                   timeline=True),
         "introductions": intro,
         # Each fact chip's readable source (#237).
         "facts": fact_cites(memory, {f for rows in cs["statements"].values() for s in rows for f in s["fact_ids"]}
@@ -369,6 +369,7 @@ def map_ui(view, summary: dict | None, waters=None):
             style=shape)))
     legend = ui.div(*[ui.span(ui.span(class_=f"gias-swatch is-{e['kind']}", style=f"--swatch:{e['color']};"), e["label"],
                               class_="gias-legend-item") for e in meta.get("legend", [])],
+                    shell.timeline_gbif_item() if any(e["kind"] == "dot" for e in meta.get("legend", [])) else None,
                     class_="gias-map-legend" if meta else "gias-map-legend is-drawing")
     footer = ui.card_footer(ui.div(
         ui.span(f"EU presence · {len(summary['eu'])}", class_="gias-eyebrow-sm me-2"),
@@ -376,46 +377,46 @@ def map_ui(view, summary: dict | None, waters=None):
                   class_="gias-eu-chip") for iso2, colour in summary["eu"]],
         class_="d-flex flex-wrap align-items-center gap-1",
     )) if summary and summary["eu"] else None
+    years = (summary or {}).get("years") or []
+    # The arrival chart (#251) under the map, linked to the year slider; the data's one place in the
+    # app (Sam). Drawn in the Countries lens's map column, under its legend (no empty band beside
+    # the side panel); shell.py moves it to the Waters lens's map column when that lens is shown.
+    arrival = summary.get("arrival") if years else None
+    if arrival is not None:  # opened by the timeline (shell.py), or by hand
+        from shiny_app.insights import figure_ui, introductions_ui  # insights imports this module
+        arrival = ui.tags.details(ui.tags.summary("Arrival year per country"),
+                                  figure_ui(arrival, introductions_ui(summary["introductions"])), class_="gias-arrival")
     countries = ui.div(
         ui.div(ui.navset_underline(*panels), legend,
                shell.switched_off_note((summary or {}).get("switched_off"),
                                        "of this map (no GBIF records, no GBIF checklist statements)"),
-               class_="gias-map-main"),
+               arrival, class_="gias-map-main", data_arrival_home="1"),
         ui.div(ui.div(HOVER_IDLE, class_="gias-map-hover", data_idle=HOVER_IDLE, aria_hidden="true"),
                prefilled(ui.output_ui("map_country_panel"), country_panel(summary, None)),
                prefilled(ui.output_ui("map_country_gbif"), country_gbif_start(summary)), class_="gias-map-side"),
         class_="gias-map-grid",
     )
-    years = (summary or {}).get("years") or []
-    # The year slider (#141): one for both lenses; at "All years" the map is as without it. It only
-    # recolours what is drawn (shell.py), each country by the earliest year any source gives; the
-    # native range in every year; GBIF's records hidden on the timeline (no year to filter on, Sam).
+    # The year slider (#141): one for both lenses, in the card's header line (Sam: compact); at
+    # "All years" the map is as without it. It only recolours what is drawn (shell.py), each
+    # country by the earliest year any source gives; the native range in every year; GBIF's
+    # records hidden on the timeline (no year to filter on). Its explainer is behind the "?".
     slider = ui.div(
-        ui.div(
-            ui.tags.button("▶", type="button", class_="gias-year-play btn btn-sm gias-btn-quiet", aria_label="Play the years"),
-            ui.tags.input(type="range", class_="form-range gias-year-range", min=years[0], max=years[-1] + 1, step=1,
-                          value=years[-1] + 1, aria_label="First recorded year"),
-            ui.span("All years", class_="gias-year-label"),
-            class_="gias-year-row"),
-        ui.p("On the timeline the native range (where a source says native) shows in every year; "
-             "GBIF records are hidden: they carry no year here.", class_="gias-year-note"),
+        ui.tags.button("▶", type="button", class_="gias-year-play btn btn-sm gias-btn-quiet", aria_label="Play the years"),
+        ui.tags.input(type="range", class_="form-range gias-year-range", min=years[0], max=years[-1] + 1, step=1,
+                      value=years[-1] + 1, aria_label="First recorded year"),
+        ui.span("All years", class_="gias-year-label"),
         class_="gias-year", data_first_years=json.dumps({iso2: min(by.values()) for iso2, by in summary["first_years"].items()}),
         data_native=json.dumps(summary.get("native", [])),
     ) if years else None
-    arrival = summary.get("arrival") if years else None
-    if arrival is not None:  # under both lenses; opened by the timeline (shell.py), or by hand
-        from shiny_app.insights import figure_ui, introductions_ui  # insights imports this module
-        arrival = ui.tags.details(ui.tags.summary("Arrival year per country"),
-                                  figure_ui(arrival, introductions_ui(summary["introductions"])), class_="gias-arrival")
     lenses = (ui.navset_pill(ui.nav_panel("Countries", countries), ui.nav_panel("Waters", waters),
                              selected="Countries") if waters is not None else countries)
     return ui.card(
-        ui.card_header("Distribution & status ",
-                       shell.help_icon(_map_help(meta, summary, waters is not None), popover=True,
-                                       title="Reading the map", placement="bottom")),
-        slider,
+        ui.card_header(ui.span("Distribution & status ",
+                               shell.help_icon(_map_help(meta, summary, waters is not None), popover=True,
+                                               title="Reading the map", placement="bottom"),
+                               class_="gias-map-title"),
+                       slider, class_="gias-map-header"),
         lenses,
-        arrival,
         footer,
         full_screen=True, class_="gias-map-card",
     )

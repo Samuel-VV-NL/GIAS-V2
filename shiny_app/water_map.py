@@ -463,7 +463,8 @@ def _legend(rows: list, gbif: bool = False, countries: bool = False):
                            " Show country status underneath (faint, as on the Countries lens)",
                            class_="gias-legend-item gias-muted") if countries else None
     return ui.div(*[ui.span(ui.span(class_=f"gias-swatch {cls}", style=f"--swatch:{colour};"), text, class_="gias-legend-item")
-                    for cls, colour, text in items], toggle, class_="gias-map-legend")
+                    for cls, colour, text in items], shell.timeline_gbif_item() if gbif else None, toggle,
+                  class_="gias-map-legend")
 
 
 def _row(b: dict):
@@ -524,7 +525,8 @@ def waters_ui(data: dict | None, busy: bool):
     main = ui.div(ui.navset_underline(*[ui.nav_panel(view) for view in VIEWS]),
                   ui.HTML(fig.to_html(full_html=False, include_plotlyjs=False, div_id=PLOT_ID,
                                       config={"displayModeBar": False, "responsive": True, "scrollZoom": False})),
-                  ui.tags.script(f"window.giasWaterHover && giasWaterHover('{PLOT_ID}');"),
+                  # after a redraw of this output: its hover, and the arrival chart back under its map (#141)
+                  ui.tags.script(f"window.giasWaterHover && giasWaterHover('{PLOT_ID}'); window.giasPlaceArrival && giasPlaceArrival();"),
                   _legend(rows, gbif=bool(waters), countries=bool(data.get("country_status"))),
                   data_water_views=json.dumps(VIEWS), class_="gias-map-main")
     finding = data.get("gbif_water_pending") or data["pending"]
