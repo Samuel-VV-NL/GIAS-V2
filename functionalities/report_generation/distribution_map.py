@@ -32,6 +32,9 @@ from core.utils.country_codes import EU_COUNTRIES_ISO2, ISO2_TO_ISO3, ISO3_TO_IS
 
 # Shipped country outlines (feature.id == ISO-3), for a country's close-up box (#237).
 _GEOJSON_PATH = Path(__file__).resolve().parents[2] / "core" / "assets" / "world_countries.geojson"
+# Natural Earth 1:10m countries ({ISO-3: MultiPolygon}) and larger lakes, for the Inspector's
+# close-up only (#252): Plotly's own 1:50m map loses small coasts (Zeeland, the Wadden islands).
+_OUTLINES_PATH = Path(__file__).resolve().parents[2] / "core" / "assets" / "countries_10m.json"
 
 # ---------------------------------------------------------------------------
 # Status constants
@@ -421,6 +424,57 @@ def country_extent(iso2: str) -> Optional[tuple]:
     south = min(max(cy - height / 2, -90), 90 - height)
     zoom = max(0, min(10, math.floor(math.log2(360 / width))))  # about two GBIF tiles across
     return (west, west + width), (south, south + height), zoom
+
+
+@lru_cache(maxsize=1)
+def _fine_shapes() -> Dict[str, Any]:
+    with open(_OUTLINES_PATH, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def fine_close_up(fig, extent: tuple, iso2: str) -> None:
+    """Redraws a country's close-up (#252) from Natural Earth 1:10m instead of Plotly's own
+    map: grey land, the status fills and the larger lakes in the same shapes, so fills and
+    lines meet at the coast, then the country's own outline on top. Plotly's base layers are
+    turned off (no 1:50m download). Only the polygons whose box meets the close-up are sent."""
+    import plotly.graph_objects as go
+
+    (west, east), (south, north), _zoom = extent
+
+    def inside(polygon):
+        xs, ys = [p[0] for p in polygon[0]], [p[1] for p in polygon[0]]
+        return min(xs) <= east and max(xs) >= west and min(ys) <= north and max(ys) >= south
+
+    data, geo = _fine_shapes(), fig.layout.geo
+    shapes = {code: {"type": "MultiPolygon", "coordinates": parts} for code, geometry in data["countries"].items()
+              if (parts := [p for p in geometry["coordinates"] if inside(p)])}
+
+    def layer(codes, fill, **style):
+        codes = [c for c in codes if c in shapes]
+        return go.Choropleth(
+            geojson={"type": "FeatureCollection",
+                     "features": [{"type": "Feature", "id": c, "geometry": shapes[c]} for c in codes]},
+            locations=codes, locationmode="geojson-id", featureidkey="id", z=[0] * len(codes), showscale=False,
+            colorscale=[[0, fill], [1, fill]], hoverinfo="skip", **style)
+
+    for trace in fig.data:  # status fills, literature outline, the clicked-for "No data": same arrays, finer shapes
+        if trace.type == "choropleth" and trace.locationmode == "ISO-3":
+            trace.update(geojson={"type": "FeatureCollection", "features": [
+                {"type": "Feature", "id": c, "geometry": shapes[c]} for c in trace.locations if c in shapes]},
+                locationmode="geojson-id", featureidkey="id")
+    n = len(fig.data)
+    fig.add_trace(layer(shapes, geo.landcolor, marker_line_color="white", marker_line_width=0.6))  # land: moved under all
+    lakes = [p for p in data["lakes"] if inside(p)]
+    if lakes:  # over the fills, under the outlines
+        fig.add_trace(go.Choropleth(
+            geojson={"type": "FeatureCollection", "features": [
+                {"type": "Feature", "id": "lakes", "geometry": {"type": "MultiPolygon", "coordinates": lakes}}]},
+            locations=["lakes"], locationmode="geojson-id", featureidkey="id", z=[0], showscale=False,
+            colorscale=[[0, geo.lakecolor], [1, geo.lakecolor]], marker_line_width=0, hoverinfo="skip"))
+    fig.add_trace(layer([ISO2_TO_ISO3.get(iso2)], "rgba(0,0,0,0)", marker_line_color="#0b3b4f", marker_line_width=2.5))
+    fig.data = (fig.data[n],) + fig.data[:n] + fig.data[n + 1:]
+    fig.update_geos(showland=False, showocean=False, showlakes=False, showcoastlines=False, showcountries=False,
+                    bgcolor=geo.oceancolor)
 
 
 # ---------------------------------------------------------------------------

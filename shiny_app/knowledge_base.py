@@ -170,21 +170,18 @@ def country_gbif_quick(summary: dict | None, iso2: str):
 
 def country_inspector(universal_id: str, iso2: str):
     """The inspector's close-up of a country (#237, #252): the country's own outline on top
-    (Natural Earth 1:50m), GBIF's hexagon cells of every record (readable at any density;
+    (Natural Earth 1:10m, `fine_close_up`), GBIF's hexagon cells of every record (readable at any density;
     also those just across the border) and the datasets holding most. Makes GBIF
     requests (worker thread, inside the workspace), none while GBIF is switched off."""
     from concurrent.futures import ThreadPoolExecutor
     from contextvars import copy_context
 
-    import plotly.graph_objects as go
-
     from core.fact_memory import load_memory
     from core.fact_memory.views import country_statuses
     from core.services.gazetteer import country_name
-    from core.utils.country_codes import ISO2_TO_ISO3
     from core.utils.session_context import get_session_cache_base
     from functionalities.data_aggregation.api.gbif import get_occurrence_summary
-    from functionalities.report_generation.distribution_map import country_extent
+    from functionalities.report_generation.distribution_map import country_extent, fine_close_up
     from functionalities.report_generation.map_renderer import map_figures
     memory = load_memory(get_session_cache_base(create=False), universal_id)
     if "GBIF" in memory.get("switched_off", []):
@@ -200,11 +197,7 @@ def country_inspector(universal_id: str, iso2: str):
         here = asked.result()
     if not fig:
         return _gbif_box(f"{name} has no outline on the map.")
-    # Its neighbours often share its fill: the country's own outline, on the finer 1:50m outline (#252).
-    fig.update_geos(resolution=50)
-    fig.add_trace(go.Choropleth(locations=[ISO2_TO_ISO3[iso2]], locationmode="ISO-3", z=[0], showscale=False,
-                                colorscale=[[0, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0)"]], hoverinfo="skip",
-                                marker_line_color="#0b3b4f", marker_line_width=2.5))
+    fine_close_up(fig, extent, iso2)  # Natural Earth 1:10m, the country's own outline on top (#252)
     datasets = ", ".join(f"{d['title'] or 'a dataset'} ({d['records']:,})" for d in here.get("top_datasets", []))
     return ui.div(  # data-iso2: the inspector of another country must not show this one (shell.py)
         ui.div(class_="gias-map-plot gias-country-close-up", data_fig=fig.to_json(), data_uid=universal_id,
