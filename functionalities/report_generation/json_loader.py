@@ -44,7 +44,8 @@ class JSONLoaderComponent:
         from core.utils.session_context import get_session_cache_base
 
         try:
-            memory = load_memory(get_session_cache_base(create=False), universal_id)
+            # The report is one file for both packages: built as shared outputs may show it (#248).
+            memory = load_memory(get_session_cache_base(create=False), universal_id, for_sharing=True)
             topics = {e["topic"] for e in views.facts(memory)}
             categorized_fields = {t: views.facts_by_field(memory, t) for t in topics}
             # The GBIF points are a map layer, not facts; the report counts them in a tile.

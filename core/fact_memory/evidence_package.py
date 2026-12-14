@@ -48,6 +48,7 @@ import math
 import re
 import sqlite3
 import tempfile
+import textwrap
 import unicodedata
 import zipfile
 from collections import Counter, defaultdict
@@ -133,14 +134,20 @@ def paper_folders(memory: dict) -> Dict[str, str]:
     return out
 
 
-def source_files(memory: dict) -> Dict[str, str]:
+def source_files(memory: dict, own_use: bool = False) -> Dict[str, str]:
     """Each source's file in the package, from the package folder: a paper's page
     (papers/<folder>/index.html), a database's reply as received
-    (databases/<DB>/<name>.json)."""
+    (databases/<DB>/<name>.json), or its database page when the package leaves
+    the reply out (`reply_left_out`, #248)."""
     uid = memory["build_log"]["universal_id"]
     folders = paper_folders(memory)
-    return {src["source_id"]: (f"{_DATABASES}/{src['file'].split(f'{uid}/', 1)[1]}"
-                               if src["source_type"] == "database" else f"{folders[src['source_id']]}/index.html")
+
+    def database_file(src: dict) -> str:
+        rel = src["file"].split(f"{uid}/", 1)[1]
+        return (f"{_DATABASES}/{Path(rel).parent.name}/index.html" if reply_left_out(src.get("db"), own_use)
+                else f"{_DATABASES}/{rel}")
+    return {src["source_id"]: (database_file(src) if src["source_type"] == "database"
+                               else f"{folders[src['source_id']]}/index.html")
             for src in memory["sources"]}
 
 
@@ -604,14 +611,27 @@ def _paper_md(src: dict, passages: List[dict], text: Optional[str], feeds: str) 
     return "\n".join(lines)
 
 
+# A database reply GIAS may not pass on as received (#248, the terms in #215): why, or None.
+def reply_left_out(db: Optional[str], own_use: bool) -> Optional[str]:
+    if db == "IUCN":
+        return "IUCN's reply is left out of every package under IUCN's terms."
+    if db == "AquaNIS" and not own_use:
+        return ("AquaNIS's reply is left out of the package for sharing: AquaNIS states no licence "
+                "to pass its records on. Its facts stay, each citing AquaNIS.")
+    return None
+
+
 def _database_page(db: str, sources: List[dict], rows: Dict[str, List[dict]], files: Dict[str, str],
-                   species: str) -> str:
+                   species: str, left_out: Dict[str, str]) -> str:
     """databases/<DB>/index.html: every record the database gave, readable, grouped
     by the name it was found under and by field (#212). Each record is anchored by
-    its reply file and JSON pointer, so index.html links straight to it."""
+    its reply file and JSON pointer, so index.html links straight to it.
+    `left_out`: source_id -> why its reply is not in the package (#248)."""
     parts = []
     for s in sources:
-        file = Path(files[s["source_id"]]).name
+        file = Path(s["file"]).name  # the reply's name, also when the package leaves it out
+        reply = (html.escape(left_out[s["source_id"]]) if s["source_id"] in left_out else
+                 f'<a href="{html.escape(file)}">the reply as received ({html.escape(file)})</a>')
         groups: Dict[str, List[dict]] = defaultdict(list)
         for e in rows.get(s["source_id"], []):
             groups[e["field"] or ""].append(e)
@@ -627,8 +647,7 @@ def _database_page(db: str, sources: List[dict], rows: Dict[str, List[dict]], fi
         link = (f', <a href="{html.escape(s["url"])}" target="_blank" rel="noopener">open on {html.escape(db)}</a>'
                 if s.get("url") else "")
         parts.append(f'<section><h2 class="x-title">{html.escape(found)}</h2><p class="x-ref">Retrieved '
-                     f'{html.escape((s.get("retrieved_at") or "")[:10])}: <a href="{html.escape(file)}">the reply as '
-                     f'received ({html.escape(file)})</a>{link}</p>'
+                     f'{html.escape((s.get("retrieved_at") or "")[:10])}: {reply}{link}</p>'
                      f'{tables or "<p class=x-note>No facts from this reply.</p>"}</section>')
     return _page_shell(db, species, f'<p class="x-kind">Database</p><h1 class="x-title">{html.escape(db)}</h1>'
                        + "".join(parts))
@@ -1120,7 +1139,7 @@ Extract the whole folder first, then open index.html in it. It holds the report
 and links every statement to the passage or database record it came from.
 papers/, databases/ and data/ beside it can also be opened on their own.
 {use}
-"""
+{left_out}"""
 
 # Databases the user switched off (#238): their facts, files and counts are not in the package.
 _SWITCHED_OFF = """
@@ -1305,9 +1324,10 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
     sections the report includes. `full_text`: every paper's text and PDF go in
     (the user's own use); otherwise only uploads' (licence policy, #57)."""
     workspace = Path(workspace)
-    memory = load_memory(workspace, universal_id)
+    # The package for sharing holds what a source's terms let GIAS pass on (#248).
+    memory = load_memory(workspace, universal_id, for_sharing=not full_text)
     markdown = paper_markdown(workspace, universal_id)
-    files = source_files(memory)  # source_id -> its file, from the package folder
+    files = source_files(memory, full_text)  # source_id -> its file, from the package folder
     folders = paper_folders(memory)
     species = memory["build_log"].get("species_name") or universal_id
     texts = paper_views(memory, markdown, full_text)  # for each paper's paper.js (index.html's pane)
@@ -1337,18 +1357,22 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
 
         raw_dir = workspace / "raw_api_data" / universal_id
         by_db: Dict[str, List[dict]] = defaultdict(list)
+        left_out: Dict[str, str] = {}  # source_id -> why its reply is not here
         for src in memory["sources"]:
             if src["source_type"] != "database":
                 continue
             rel = src["file"].split(f"{universal_id}/", 1)[1]
             listing[src["source_id"]].append([f"{_DATABASES}/{Path(rel).parent.name}/index.html", "its records, each fact marked"])
-            if (raw_dir / rel).is_file():
+            why = reply_left_out(src.get("db"), full_text)
+            if why:
+                left_out[src["source_id"]] = why
+            elif (raw_dir / rel).is_file():
                 z.write(raw_dir / rel, f"{root}/{_DATABASES}/{rel}")
                 raw_bodies[src["source_id"]] = (f"{_DATABASES}/{rel}", (raw_dir / rel).read_text(encoding="utf-8"))
                 listing[src["source_id"]].append([f"{_DATABASES}/{rel}", "the reply, as the database sent it"])
             by_db[Path(rel).parent.name].append(src)
         for db, sources in sorted(by_db.items()):
-            put(f"{_DATABASES}/{db}/index.html", _database_page(db, sources, rows, files, species))
+            put(f"{_DATABASES}/{db}/index.html", _database_page(db, sources, rows, files, species, left_out))
 
         notes, feeds = _obsidian_notes(memory, files, report_topics, has_report)
         for src in memory["sources"]:
@@ -1374,8 +1398,11 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
         # What index.html shows: every fact, source and topic, which papers have a
         # text to load, and each source's files (index.html reads it with <script src>, #209).
         put(f"{_DATA}/index.js", f"window.GIAS_DATA = {_js({**export_index(memory), 'texts': sorted(texts), 'files': listing, 'own_use': full_text})};\n")
+        # Every part left out is said, never dropped silently (#238, #248).
         off = memory.get("switched_off") or []
-        put("README.txt", _README.format(species=species, use=_FOR_OWN_USE if full_text else _FOR_SHARING)
+        said = [*memory["left_out"], *sorted(set(left_out.values()))]
+        put("README.txt", _README.format(species=species, use=_FOR_OWN_USE if full_text else _FOR_SHARING,
+                                         left_out="".join(f"\n{textwrap.fill(line, 79)}\n" for line in said))
             + (_SWITCHED_OFF.format(dbs=" and ".join(off)) if off else ""))
         put(f"{_DATA}/README.txt", _DATA_README)
         fact_rows = _export_facts(memory)
@@ -1386,7 +1413,9 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
                                                   for o in memory["observations"]))
         put(f"{_DATA}/observations.csv", _csv(memory["observations"], _OBS_COLUMNS))
         # In the package a source's file is where it sits in the zip, not in the workspace.
-        sources = [{**s, "file": files.get(s["source_id"])} for s in memory["sources"]]
+        sources = [{**s, "file": files.get(s["source_id"]),
+                    **({"left_out": left_out[s["source_id"]]} if s["source_id"] in left_out else {})}
+                   for s in memory["sources"]]
         put(f"{_DATA}/sources.json", json.dumps(sources, indent=2, ensure_ascii=False))
         put(f"{_DATA}/evidence.sqlite", _sqlite_bytes(memory, fact_rows, sources, raw_bodies))
         put(f"{_DATA}/build_log.json", json.dumps(memory["build_log"], indent=2, ensure_ascii=False))

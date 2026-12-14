@@ -78,7 +78,7 @@ def render_distribution_map_png(
             SHORT_LABELS,
         )
 
-        cs = country_statuses(load_memory(get_session_cache_base(create=False), universal_id))
+        cs = country_statuses(load_memory(get_session_cache_base(create=False), universal_id, for_sharing=True))
         statuses = cs["statuses"]
         if not statuses:
             print(f"INFO map_renderer: No country data found for '{universal_id}' — skipping map")

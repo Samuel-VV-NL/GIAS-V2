@@ -15,6 +15,10 @@ here, on read, so every screen, count, the report and the evidence package
 obey the switch without code of their own. Nothing is deleted: the build keeps
 every source, and switching back on shows it again. The AI judges read with
 `all_sources=True` so their files stay complete.
+
+`load_memory(..., for_sharing=True)` reads it as shared outputs may show it
+(#248): the report and the "for sharing" package leave out what a source's
+terms do not let GIAS pass on, and say so (`left_out`).
 """
 
 import hashlib
@@ -286,12 +290,38 @@ def _without(memory: dict, off: List[str]) -> dict:
             "build_log": log, "switched_off": off}
 
 
-def load_memory(workspace: Path, universal_id: str, rebuild: bool = False, all_sources: bool = False) -> dict:
+# IUCN's terms (v3.1, June 2024, #215): only the Red List category is free to
+# pass on; every other IUCN value is licensed to the key holder alone. Shared
+# outputs keep the category and the identifiers that cite it.
+IUCN_LEFT_OUT = "IUCN data other than the Red List category is left out of shared outputs under IUCN's terms."
+
+
+def shareable(memory: dict) -> dict:
+    """The memory as a shared output may show it (#248): IUCN rows other than the
+    Red List category, and the observations built on them, are left out, and the
+    category row keeps only the category. `left_out` says what is gone, for the
+    package README and the report's sources note; [] when nothing was."""
+    evidence, gone = [], set()
+    for e in memory["evidence"]:
+        if e.get("db") != "IUCN" or e["field"] in ("metadata", "species_name"):  # ids, link, version
+            evidence.append(e)
+        elif e["field"] == "conservation_status" and isinstance(e.get("value"), dict):
+            evidence.append({**e, "value": {"iucn_category": e["value"].get("iucn_category")}})
+        else:
+            gone.add(e["fact_id"])
+    return {**memory, "evidence": evidence,
+            "observations": [o for o in memory["observations"] if not gone & set(o["fact_ids"])],
+            "left_out": [IUCN_LEFT_OUT] if gone else []}
+
+
+def load_memory(workspace: Path, universal_id: str, rebuild: bool = False, all_sources: bool = False,
+                for_sharing: bool = False) -> dict:
     """The memory of one species: evidence, observations, sources, run log, resolution.
 
     Rebuilds first when the inputs changed since the last build (or `rebuild=True`).
     Leaves out the databases switched off in the workspace unless `all_sources`
     (`switched_off` lists them; [] when none).
+    `for_sharing`: as shared outputs may show it (`shareable`, #248).
     """
     workspace = Path(workspace)
     out = memory_dir(workspace, universal_id)
@@ -319,6 +349,8 @@ def load_memory(workspace: Path, universal_id: str, rebuild: bool = False, all_s
         "runlog": latest_runlog(workspace, universal_id),
         "resolution": resolution,
         "switched_off": [],
+        "left_out": [],
     }
     off = [] if all_sources else databases_off(workspace)
-    return _without(memory, off) if off else memory
+    memory = _without(memory, off) if off else memory
+    return shareable(memory) if for_sharing else memory

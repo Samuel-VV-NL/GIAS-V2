@@ -423,6 +423,7 @@
         {% endfor %}
       </div>
       {% endif %}
+      {% for note in report.left_out %}<p class="omitted">{{ note }}</p>{% endfor %}
       {#- Tools & imagery — outside the cols-2 block, always full-width -#}
       <div class="tools-provenance">
         <b>Tools &amp; imagery</b><br>

@@ -207,6 +207,12 @@ def get_species_citation(species_name: str) -> Dict[str, Any]:
 
     return data.get("citation", {})
 
+def get_red_list_version() -> Optional[str]:
+    """The current Red List version ("2026-2"): IUCN's citation must name it (#248)."""
+    data = _make_iucn_request("information/red_list_version")
+    return (data or {}).get("red_list_version")
+
+
 def get_species_historical_assessments(species_name: str) -> List[Dict[str, Any]]:
     """Fetches historical assessment data to show status changes over time."""
     genus_name, species_name_part = _parse_genus_species(species_name)
@@ -338,6 +344,7 @@ def get_comprehensive_iucn_data(species_name: str) -> Dict[str, Any]:
             else:
                 fut = executor.submit(copy_context().run, fn, arg)
             future_to_key[fut] = key
+        future_to_key[executor.submit(copy_context().run, get_red_list_version)] = 'red_list_version'
         for future in as_completed(future_to_key):
             k = future_to_key[future]
             try:
@@ -396,7 +403,8 @@ def get_comprehensive_iucn_data(species_name: str) -> Dict[str, Any]:
         'metadata': {
             'iucn_taxon_id': assessment_data.get('taxonid'),
             'iucn_url': f"https://www.iucnredlist.org/search?searchType=species&query={species_name.replace(' ', '+')}" if species_name else None,
-            'published_year': assessment_data.get('assessment_date')
+            'published_year': assessment_data.get('assessment_date'),
+            'red_list_version': ind_results.get('red_list_version') or None,
         }
     }
 

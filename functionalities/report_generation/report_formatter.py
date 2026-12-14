@@ -71,10 +71,11 @@ _DB_FULL_NAMES = {
 # metadata blocks (metadata.value: gbif_key/aphia_id) and WRiMS
 # external_references (tsn/gisd/ncbi/bold).
 def _memory(universal_id: str) -> dict:
-    """The species' fact memory in the current workspace."""
+    """The species' fact memory in the current workspace, as a shared output may
+    show it: the report is built once and goes into both packages (#248)."""
     from core.fact_memory import load_memory
     from core.utils.session_context import get_session_cache_base
-    return load_memory(get_session_cache_base(create=False), universal_id)
+    return load_memory(get_session_cache_base(create=False), universal_id, for_sharing=True)
 
 
 _EXTERNAL_ID_LABELS = {
@@ -760,11 +761,16 @@ class ReportDataBuilder:
             db_order = db_sources
             research_order = research_sources
 
+        # IUCN's citation must name the Red List version (terms §6, #248), stored with its record.
+        red_list_version = next((e["value"].get("red_list_version") for e in _memory(universal_id)["evidence"]
+                                 if e.get("db") == "IUCN" and e["field"] == "metadata"
+                                 and isinstance(e["value"], dict) and e["value"].get("red_list_version")),
+                                None) if 'IUCN' in db_order else None
         refs: List[Dict[str, str]] = []
         for source_name in db_order:
             full_name = _DB_FULL_NAMES.get(source_name, source_name)
             url = db_url_map.get(source_name)
-            ref = self._to_ref(self._format_apa_database_entry(source_name, full_name, url))
+            ref = self._to_ref(self._format_apa_database_entry(source_name, full_name, url, red_list_version))
             ref['key'] = source_name  # join handle: matches a fact's sources[*]
             # all per-variant links (synonyms) for this database, for the bibliography
             ref['variant_links'] = db_links_map.get(source_name, [])
@@ -906,13 +912,24 @@ class ReportDataBuilder:
         return author_str
 
     def _format_apa_database_entry(
-        self, source_name: str, full_name: str, url: Optional[str]
+        self, source_name: str, full_name: str, url: Optional[str], red_list_version: Optional[str] = None
     ) -> str:
         year = datetime.now().year
         if source_name == 'AquaNIS':
             # AquaNIS's own "how to cite" text (aquanisresearch.com, #239); the species page stays the link.
             line = (f"AquaNIS, {year}. {full_name}. World Wide Web electronic publication. "
                     f"https://aquanisresearch.com. Accessed {datetime.now():%Y-%m-%d}.")
+        elif source_name == 'IUCN':
+            # IUCN's own citation, with the Red List version (api.iucnredlist.org, #248). A search
+            # made before GIAS stored the version says so rather than guess one.
+            version = (f"Version {red_list_version}" if red_list_version
+                       else "Version not recorded for this search")
+            line = (f"IUCN {str(red_list_version or year).split('-')[0]}. {full_name}. "
+                    f"{version} <www.iucnredlist.org>.")
+        elif source_name == 'EASIN':
+            # EASIN's own "how to cite" text (easin.jrc.ec.europa.eu/easin/About/HowtoCite, #248).
+            line = ("European Commission - Joint Research Centre - European Alien Species Information Network "
+                    "(EASIN) https://easin.jrc.ec.europa.eu/.")
         else:
             line = f"{source_name}. ({year}). *{full_name}* [Database]."
         if url:

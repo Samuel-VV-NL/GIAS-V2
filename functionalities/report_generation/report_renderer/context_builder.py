@@ -196,6 +196,8 @@ def build_report_context(
         "distribution_unmapped": distribution_unmapped,
         "appendix": {"records": distribution_records or [], "countries": appendix_countries},
         "references": references,
+        # What a source's terms keep out of this report, said in Appendix C (#248).
+        "left_out": (memory or {}).get("left_out", []),
         "source_citations": cites,
         "evidence_overview": _evidence_overview(memory, builder),
         "figures": figures,
