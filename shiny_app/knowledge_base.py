@@ -69,7 +69,7 @@ def distribution_summary(universal_id: str) -> dict | None:
     module the report's map renderer uses too."""
     from core.fact_memory import load_memory
     from core.fact_memory.evidence_package import fact_cites
-    from core.fact_memory.views import country_statuses, report_labels, status_details
+    from core.fact_memory.views import country_statuses, first_years, introductions, report_labels, status_details
     from core.utils.session_context import get_session_cache_base
     from functionalities.report_generation.distribution_map import (
         COLOR_MAP,
@@ -86,6 +86,7 @@ def distribution_summary(universal_id: str) -> dict | None:
     details = status_details(cs["per_country"], SHORT_LABELS)
     order = {"INTRODUCED": 0, "CONFLICT": 1, "UNCERTAIN": 2, "NATIVE": 3}
     eu = sorted(((iso2, s) for iso2, s in statuses.items() if iso2 in EU_COUNTRIES_ISO2), key=lambda x: (order.get(x[1], 9), x[0]))
+    intro = introductions(memory)
     return {
         "uid": universal_id,
         "eu": [(iso2, COLOR_MAP.get(status, "#999")) for iso2, status in eu],
@@ -98,6 +99,10 @@ def distribution_summary(universal_id: str) -> dict | None:
         "records": {r["place"]: r for r in cs["conflicts"]},
         "labels": report_labels(memory),  # a paper's title for its statements
         "gbif_records": cs["gbif_records"],  # GBIF's counts, for the panel's GBIF part (#237)
+        # The year slider (#141): each source's first introduction year per country (AquaNIS,
+        # EASIN, approved papers; not GBIF), and the years any introduction gives (waters too).
+        "first_years": first_years(intro),
+        "years": sorted({r["year"] for r in intro if isinstance(r["year"], int)}),
         # Each fact chip's readable source (#237).
         "facts": fact_cites(memory, {f for rows in cs["statements"].values() for s in rows for f in s["fact_ids"]}
                             | {f for r in cs["conflicts"] for side in r["sides"] for f in side["fact_ids"]}),
@@ -381,12 +386,23 @@ def map_ui(view, summary: dict | None, waters=None):
                prefilled(ui.output_ui("map_country_gbif"), country_gbif_start(summary)), class_="gias-map-side"),
         class_="gias-map-grid",
     )
+    years = (summary or {}).get("years") or []
+    # The year slider (#141): one for both lenses; at "All years" the map is as without it. It only
+    # recolours what is drawn (shell.py), each country by the earliest year any source gives.
+    slider = ui.div(
+        ui.tags.button("▶", type="button", class_="gias-year-play btn btn-sm gias-btn-quiet", aria_label="Play the years"),
+        ui.tags.input(type="range", class_="form-range gias-year-range", min=years[0], max=years[-1] + 1, step=1,
+                      value=years[-1] + 1, aria_label="First recorded year"),
+        ui.span("All years", class_="gias-year-label"),
+        class_="gias-year", data_first_years=json.dumps({iso2: min(by.values()) for iso2, by in summary["first_years"].items()}),
+    ) if years else None
     lenses = (ui.navset_pill(ui.nav_panel("Countries", countries), ui.nav_panel("Waters", waters),
                              selected="Countries") if waters is not None else countries)
     return ui.card(
         ui.card_header("Distribution & status ",
                        shell.help_icon(_map_help(meta, summary, waters is not None), popover=True,
                                        title="Reading the map", placement="bottom")),
+        slider,
         lenses,
         footer,
         full_screen=True, class_="gias-map-card",
@@ -412,6 +428,11 @@ def _map_help(meta: dict, summary: dict | None, waters: bool = False):
              "names where a statement comes from (a paper and its page, or a database) and opens the passage or "
              "record. Below that, GBIF's records in the country; its close-up also shows records just across the border."),
         *(help_paragraphs() if waters else ()),
+        ui.p(ui.strong("Years. "), "Move the slider to a year: countries and waters first recorded by then keep their "
+             "colour, those first recorded later fade, and those no source gives a year for turn pale. The years are "
+             "introduction years from AquaNIS, EASIN and papers you approved, each source's own (the panel beside the "
+             "map says which source gives which year); GBIF's record dates are not used yet. ▶ plays the years.")
+        if (summary or {}).get("years") else None,
         ui.p(summary["caption"], class_="gias-muted small mb-0") if summary else None,
     )
 
@@ -440,11 +461,20 @@ def country_panel(summary: dict | None, choice: dict | None):
         body = [ui.div(_flag(iso2), " ", ui.strong(name), class_="gias-country-name"),
                 ui.span(LEGEND_LABELS[status], class_="gias-status-chip", style=f"--status:{COLOR_MAP[status]};"),
                 _conflict_box(record, summary["facts"]) if record and record["verdict"] == "conflict" else None,
+                _first_recorded(summary.get("first_years", {}).get(iso2)),
                 ui.div("What each source says", class_="gias-eyebrow-sm mt-3"),
                 *_source_statements(statements, summary["labels"], iso2, summary["facts"])]
     # The output wrapper has no box of its own (display: contents), so the panel is this div.
     return ui.div(ui.div("Country details", class_="gias-eyebrow-sm"), *body,
                   class_="gias-country-panel", aria_live="polite")
+
+
+def _first_recorded(by_source: dict | None):
+    """'First recorded: AquaNIS 1973 · EASIN 1974': each source's own year (#141, #142)."""
+    if not by_source:
+        return None
+    years = " · ".join(f"{source} {year}" for source, year in sorted(by_source.items(), key=lambda x: (x[1], x[0])))
+    return ui.div(ui.span("First recorded: ", class_="gias-muted"), years, class_="small mt-2")
 
 
 def _status_chip(status: str):

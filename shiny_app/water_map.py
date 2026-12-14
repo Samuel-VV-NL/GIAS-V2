@@ -117,6 +117,7 @@ window.giasWaterHover = function (id, tries) {
   var lens = gd.closest('.gias-waters'), box = lens && lens.querySelector('.gias-water-hover');
   if (!box || gd.dataset.hoverBound) return;
   gd.dataset.hoverBound = '1';
+  gd.on('plotly_afterplot', function () { if (window.giasPaintMap) window.giasPaintMap(gd); });  // the year slider (#141)
   window.giasWaterBase(gd);
   var named = JSON.parse(lens.dataset.gbifWaters || '[]');  // GBIF's named waters, once: a dot carries its index
   gd.on('plotly_hover', function (ev) {
@@ -332,9 +333,11 @@ def _says(b: dict) -> str:
 def _facts(b: dict) -> list:
     """The lines a manager reads about one water body: status, earliest year, where from, sources."""
     lines = [_says(b) or "no status given by the sources"]
-    if b["years"]:
-        first = min(y for _, y in b["years"])
-        lines.append(f"earliest record: {first} ({', '.join(sorted({s for s, y in b['years'] if y == first}))})")
+    if b["years"]:  # each source's own first year, never combined (#141, #142)
+        firsts = {}
+        for source, year in b["years"]:
+            firsts[source] = min(year, firsts.get(source, year))
+        lines.append("first recorded: " + " · ".join(f"{s} {y}" for s, y in sorted(firsts.items(), key=lambda x: (x[1], x[0]))))
     if b["places"]:
         lines.append("records from: " + ", ".join(sorted(b["places"])))
     lines.append("sources: " + ", ".join(sorted(b["sources"])))
@@ -344,6 +347,12 @@ def _facts(b: dict) -> list:
 def _hover(b: dict) -> list:
     """What the box beside the map shows for a hovered water body: [name, kind, line, ...]."""
     return [b["name"], b["kind"], *_facts(b)]
+
+
+def first_year(b: dict) -> int | None:
+    """The earliest year any source gives for this water body (#141): when it first shows on
+    the year slider. Which source gives which year is in its text."""
+    return min((y for _, y in b["years"]), default=None)
 
 
 def _colour(b: dict) -> tuple:
@@ -402,7 +411,8 @@ def _figure(data: dict, rows: list) -> go.Figure:
             locations=[b["key"]], featureidkey="id", z=[0], colorscale=[[0, _rgba(colour, alpha)], [1, _rgba(colour, alpha)]],
             showscale=False, marker_line_color="#0B3954", marker_line_width=0.4 if broad else 0.6, showlegend=False,
             # "none": the hover event fires for the box beside the map, but no label covers the map
-            hoverinfo="skip" if broad else "none", customdata=None if broad else [_hover(b)]))
+            hoverinfo="skip" if broad else "none", customdata=None if broad else [_hover(b)],
+            meta={"record": True, "first": first_year(b)}))  # the year slider fades it by its first year (#141)
     for b in rows:  # rivers (lines) and lakes (filled) from Natural Earth
         if not b["key"].startswith("ne:"):
             continue
@@ -413,7 +423,7 @@ def _figure(data: dict, rows: list) -> go.Figure:
             traces.append(go.Scattergeo(lon=[p[0] for p in ring], lat=[p[1] for p in ring], mode="lines",
                                         line=dict(color=colour, width=2.5), fill="toself" if lake else "none",
                                         fillcolor=_rgba(colour, 0.6), showlegend=False, hoverinfo="none",
-                                        customdata=[_hover(b)] * len(ring)))
+                                        customdata=[_hover(b)] * len(ring), meta={"record": True, "first": first_year(b)}))
     waters = gbif_waters(data)
     if waters:  # GBIF records naming their water: one dot per place, the water's name in the box (#242)
         points = [(lon, lat, g) for g in waters for lon, lat in sorted(g["points"])]

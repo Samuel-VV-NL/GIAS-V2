@@ -97,6 +97,8 @@ HEAD = ui.head_content(
       Plotly.newPlot(el, fig.data, fig.layout,
                      {displayModeBar: false, responsive: true, scrollZoom: false, doubleClick: false})
         .then(function () {
+          window.giasApplyYear(el.closest('.gias-map-card'));  // a map drawn later shows the chosen year (#141)
+          el.on('plotly_afterplot', function () { paintMap(el); });  // a redraw resets the shapes' style
           // Not plotly_click: it reports the country Plotly last hovered, and Plotly
           // throttles hovers, so a quick click could open the country before (#235).
           // Capture phase: Plotly stops a real click from bubbling up to this element.
@@ -170,6 +172,71 @@ HEAD = ui.head_content(
   });
   new MutationObserver(drawMaps).observe(document.documentElement, {childList: true, subtree: true});
   document.addEventListener('shown.bs.tab', drawMaps);
+  // The year slider (#141): fades what was first recorded after the chosen year, in both lenses,
+  // without a new figure: each drawn shape's own opacity is set (Plotly paints a choropleth's
+  // marker.opacity as one value, and a style-only restyle does not repaint geo shapes), and set
+  // again after any redraw (plotly_afterplot). Hidden maps catch up when shown (shown.bs.tab).
+  function opacityFor(first, st, shown, faded, noYear) {
+    if (st.all) return shown;
+    if (first === undefined || first === null) return noYear;
+    return first <= st.year ? shown : faded;
+  }
+  function yearState(card) {
+    var box = card && card.querySelector('.gias-year');
+    if (!box) return null;
+    var range = box.querySelector('.gias-year-range'), year = +range.value;
+    return {all: year >= +range.max, year: year, firsts: JSON.parse(box.dataset.firstYears || '{}'), box: box};
+  }
+  function paintMap(el) {
+    var st = yearState(el.closest('.gias-map-card'));
+    if (!st) return;
+    el.querySelectorAll('.choroplethlocation').forEach(function (p) {  // as countryAt: the point, its trace
+      var d = p.__data__, group = d && p.parentNode.__data__, trace = group && group[0] && group[0].trace;
+      if (!trace) return;
+      if (trace.meta && trace.meta.record) {  // a water body (Waters lens): its first year rides on the trace
+        p.style.opacity = opacityFor(trace.meta.first, st, 1, 0.12, 0.35);
+        return;
+      }
+      var row = trace.name && trace.customdata && trace.customdata[d.i];  // no name: the clear "No data" layer
+      if (!row) return;
+      var shown = trace.marker && typeof trace.marker.opacity === 'number' ? trace.marker.opacity : 0.6;
+      p.style.opacity = opacityFor(st.firsts[row[0]], st, shown, 0.06, 0.2);
+    });
+    el.querySelectorAll('g.trace.scattergeo').forEach(function (g) {  // recorded rivers and lakes: the whole line
+      var trace = g.__data__ && g.__data__[0] && g.__data__[0].trace;
+      if (trace && trace.meta && trace.meta.record) g.style.opacity = opacityFor(trace.meta.first, st, 1, 0.12, 0.35);
+    });
+  }
+  window.giasPaintMap = paintMap;
+  window.giasApplyYear = function (card) {
+    var st = yearState(card);
+    if (!st) return;
+    st.box.querySelector('.gias-year-label').textContent = st.all ? 'All years' : 'First recorded by ' + st.year;
+    card.querySelectorAll('.gias-map-plot[data-drawn], #gias-water-plot').forEach(function (el) {
+      if (!el.classList.contains('gias-country-close-up') && el.offsetWidth) paintMap(el);
+    });
+  };
+  document.addEventListener('input', function (ev) {
+    if (ev.target.classList && ev.target.classList.contains('gias-year-range')) window.giasApplyYear(ev.target.closest('.gias-map-card'));
+  });
+  document.addEventListener('shown.bs.tab', function (ev) {  // a lens or area shown: its maps catch up with the year
+    var card = ev.target.closest && ev.target.closest('.gias-map-card');
+    if (card) setTimeout(function () { window.giasApplyYear(card); }, 0);
+  });
+  var playing = null;
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target.closest && ev.target.closest('.gias-year-play');
+    if (!btn) return;
+    var range = btn.closest('.gias-year').querySelector('.gias-year-range');
+    if (playing) { clearInterval(playing); playing = null; btn.textContent = '▶'; return; }
+    if (+range.value >= +range.max) range.value = range.min;
+    btn.textContent = '❚❚';
+    playing = setInterval(function () {
+      range.value = +range.value + 1;
+      range.dispatchEvent(new Event('input', {bubbles: true}));
+      if (+range.value >= +range.max) { clearInterval(playing); playing = null; btn.textContent = '▶'; }
+    }, 450);
+  });
   // A country's inspector (#252): its close-up is computed and drawn only when it is opened,
   // for that country (`map_inspect`); Shiny is told it is shown, so the output resumes.
   // 'toggle' does not bubble: listened for in the capture phase.

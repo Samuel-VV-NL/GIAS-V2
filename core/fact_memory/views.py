@@ -390,6 +390,18 @@ def introductions(memory: dict) -> List[dict]:
     return sorted(rows, key=lambda r: (r["year"], r["country"] or ""))
 
 
+def first_years(rows: List[dict]) -> Dict[str, Dict[str, int]]:
+    """{iso2: {source: first year}} from `introductions` rows (#141): each source's own
+    earliest introduction year in a country, never combined across sources (#142)."""
+    out: Dict[str, Dict[str, int]] = defaultdict(dict)
+    for r in rows:
+        if r["country"] and isinstance(r["year"], int):
+            source = base_source(r["source"]).split(" (")[0]  # "AquaNIS (Procambarus clarkii)": the database
+            have = out[r["country"]].get(source)
+            out[r["country"]][source] = r["year"] if have is None else min(have, r["year"])
+    return dict(out)
+
+
 def interactions(memory: dict) -> List[dict]:
     """Other organisms named in approved paper passages, each with its role to the
     species (#195): one row per organism, role and paper, by organism, with every
