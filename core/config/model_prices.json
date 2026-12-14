@@ -7,7 +7,7 @@
         "effective_from": "2026-12-03",
         "input_per_1m": null,
         "output_per_1m": null,
-        "source": "Not listed on https://docs.mistral.ai/inference/pricing on 2026-12-03 (alias = Medium 3.5). Fill in from the Mistral console."
+        "source": "No list price published. Not on https://docs.mistral.ai/inference/pricing (checked 2026-12-03 and 2026-12-14) nor on https://mistral.ai/pricing (2026-12-14). https://docs.mistral.ai/models (2026-12-14): the alias is Mistral Medium 3.5 (26.04, mistral-medium-3-5), deprecated 2026-10-31, retirement 2027-04-30, replacement Mistral Large 4. Fill in from the Mistral console's billing page, or move the roles to a listed model (#245)."
       }
     ],
     "mistral-small-latest": [
@@ -15,21 +15,21 @@
         "effective_from": "2026-12-03",
         "input_per_1m": 0.15,
         "output_per_1m": 0.6,
-        "source": "https://docs.mistral.ai/inference/pricing, 2026-12-03, row 'Mistral Small 4'. The page does not tie the -latest alias to Small 4: check."
+        "source": "https://docs.mistral.ai/inference/pricing, row 'Mistral Small 4' ($0.15 in, $0.6 out per 1M), checked 2026-12-03 and 2026-12-14. Alias confirmed 2026-12-14 on https://docs.mistral.ai/models/mistral-small-4-0-26-03: mistral-small-latest = mistral-small-2603 (Small 4)."
       }
     ],
     "mistral-embed": [
       {
         "effective_from": "2026-12-03",
         "input_per_1m": 0.1,
-        "source": "https://docs.mistral.ai/inference/pricing, 2026-12-03, row 'Mistral Embed'."
+        "source": "https://docs.mistral.ai/inference/pricing, row 'Mistral Embed' ($0.1 in per 1M), checked 2026-12-03 and 2026-12-14. Alias confirmed 2026-12-14 on https://docs.mistral.ai/models/mistral-embed-23-12: mistral-embed = mistral-embed-2312."
       }
     ],
     "mistral-ocr-latest": [
       {
         "effective_from": "2026-12-03",
         "per_1k_pages": 4,
-        "source": "https://docs.mistral.ai/inference/pricing, 2026-12-03, row 'OCR 4.1' (standard, not batch). The page does not tie the -latest alias to OCR 4.1: check."
+        "source": "https://docs.mistral.ai/inference/pricing, row 'OCR 4.1' ($4 per 1000 pages, standard, not batch), checked 2026-12-03 and 2026-12-14. Alias confirmed 2026-12-14 on https://docs.mistral.ai/models/ocr-4-1: mistral-ocr-latest = mistral-ocr-4-1."
       }
     ]
   }
