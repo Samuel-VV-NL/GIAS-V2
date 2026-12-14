@@ -58,11 +58,17 @@
   {%- endif -%}
   {%- endmacro %}
 
-  {#- inline citation in the reader's reference style; each part opens its fact -#}
+  {#- inline citation in the reader's reference style; each part opens its fact.
+      A paper's part names its pages ("p. 4", "pp. 4, 7"); with several pages each
+      opens its own passage in the interactive file (#240). -#}
   {% macro cite(c) -%}
   {%- if c and report.include.provenance -%}
     {%- if c.sup %}<sup>{% else %} {{ c.open }}{% endif -%}
-    {%- for p in c.parts %}{% if not loop.first %}{{ c.sep }}{% endif %}<a class="cite" href="{{ p.href if interactive else '#' ~ p.ref }}">{{ p.text }}</a>{% endfor -%}
+    {%- for p in c.parts %}{% if not loop.first %}{{ c.sep }}{% endif %}<a class="cite" href="{{ p.href if interactive else '#' ~ p.ref }}">{{ p.text }}</a>
+      {%- if p.pages %}, {{ 'pp.' if p.pages|length > 1 else 'p.' }} {% for g in p.pages %}{% if not loop.first %}, {% endif %}
+        {%- if interactive and p.pages|length > 1 %}<a class="cite cite--page" href="{{ g.href }}">{{ g.page }}</a>{% else %}{{ g.page }}{% endif %}
+      {%- endfor %}{% endif %}
+    {%- endfor -%}
     {%- if c.sup %}</sup>{% else %}{{ c.close }}{% endif -%}
   {%- endif -%}
   {%- endmacro %}

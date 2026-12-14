@@ -323,9 +323,9 @@ def _link_database_replies(references: List[Dict[str, Any]], memory: Optional[di
 
 
 def _fact_resolver(memory: Optional[dict]) -> Callable[[str], Optional[Dict[str, Any]]]:
-    """fact id -> {source, paper, href}: the source's name as the reference list
-    keys it, and where the fact opens in index.html (#fact/<id>: the passage in its
-    paper, or the database record)."""
+    """fact id -> {source, paper, page, href}: the source's name as the reference
+    list keys it, the paper page the passage is on, and where the fact opens in
+    index.html (#fact/<id>: the passage in its paper, or the database record)."""
     if memory is None:
         return lambda fid: None
     from core.fact_memory import views
@@ -337,42 +337,61 @@ def _fact_resolver(memory: Optional[dict]) -> Callable[[str], Optional[Dict[str,
         if not e:
             return None
         sid, paper = e["source_id"], e["source_type"] == "literature"
-        return {"source": labels.get(sid, sid), "paper": paper, "href": f"#fact/{fid}"}
+        return {"source": labels.get(sid, sid), "paper": paper, "page": e.get("page") if paper else None,
+                "href": f"#fact/{fid}"}
 
     return resolve
 
 
+def _page_order(page: str):
+    return (0, int(page), "") if page.isdigit() else (1, 0, page)
+
+
 def _by_source(fact_ids: List[str], resolve) -> List[Dict[str, Any]]:
     """One entry per source the facts come from, in order, linking to that
-    source's first fact."""
+    source's first fact. A paper's entry lists the pages its facts are on, each
+    linking to the first of them on that page (#240: readers see "pp. 4, 7", never
+    a fact id)."""
     out: Dict[str, Dict[str, Any]] = {}
     for fid in fact_ids:
         r = resolve(fid)
-        if r and r["source"] not in INTERNAL_SOURCE_LABELS:
-            out.setdefault(r["source"], r)
-    return list(out.values())
+        if not r or r["source"] in INTERNAL_SOURCE_LABELS:
+            continue
+        entry = out.setdefault(r["source"], {**r, "pages": {}})
+        if r.get("page") is not None:
+            entry["pages"].setdefault(str(r["page"]), r["href"])
+    return [{**e, "pages": [{"page": p, "href": e["pages"][p]} for p in sorted(e["pages"], key=_page_order)]}
+            for e in out.values()]
 
 
 def _cite(refs: List[Dict[str, Any]], cites: Dict[str, Dict[str, Any]], style: str) -> Optional[Dict[str, Any]]:
     """An inline citation in the reader's reference style, each part opening its fact:
     numbered "[1,3]", Vancouver superscript, APA "(GBIF, 2026; Becker et al., 2023)",
-    Harvard "(GBIF 2026; Becker et al. 2023)". None when no source has a reference."""
+    Harvard "(GBIF 2026; Becker et al. 2023)". A paper's part adds its pages
+    ("Becker et al., 2023, pp. 4, 7"; numbered parts then split by "; "). None when
+    no source has a reference."""
     numbered = style in ("numbered", "vancouver_superscript")
-    parts, seen = [], set()
+    parts: Dict[int, Dict[str, Any]] = {}
     for r in refs:
         c = cites.get(r["source"])
-        if not c or c["n"] in seen:
+        if not c:
             continue
-        seen.add(c["n"])
+        pages = r.get("pages") or []
+        if c["n"] in parts:  # a paper found twice: one reference, its pages together
+            have = parts[c["n"]]["pages"]
+            have += [p for p in pages if p["page"] not in {h["page"] for h in have}]
+            have.sort(key=lambda p: _page_order(p["page"]))
+            continue
         # href: the fact (the interactive file); ref: its reference entry (the PDF, #202)
-        parts.append({"n": c["n"], "text": str(c["n"]) if numbered else c["author_date"], "href": r["href"],
-                      "ref": c["anchor"]})
+        parts[c["n"]] = {"n": c["n"], "text": str(c["n"]) if numbered else c["author_date"], "href": r["href"],
+                         "ref": c["anchor"], "pages": list(pages)}
     if not parts:
         return None
-    if numbered:
-        parts.sort(key=lambda p: p["n"])
-    return {"parts": parts, "sup": style == "vancouver_superscript",
-            "open": "[" if numbered else "(", "close": "]" if numbered else ")", "sep": "," if numbered else "; "}
+    ordered = sorted(parts.values(), key=lambda p: p["n"]) if numbered else list(parts.values())
+    paged = any(p["pages"] for p in ordered)
+    return {"parts": ordered, "sup": style == "vancouver_superscript",
+            "open": "[" if numbered else "(", "close": "]" if numbered else ")",
+            "sep": ("; " if paged else ",") if numbered else "; "}
 
 
 # Long lists (#200): the report shows the first rows and the count; the full list

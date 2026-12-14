@@ -201,7 +201,8 @@ class NarrativeGeneratorComponent:
             return None, "cites no fact"
         unknown = [a for a in aliases if a not in by_alias]
         if unknown:
-            return None, f"cites {unknown[0]}, which is not a fact of this chapter"
+            # the alias stays internal: readers see the reason, not "f9" (#240)
+            return None, "cites a fact that is not in this chapter"
         entries = [by_alias[a] for a in dict.fromkeys(aliases)]
         cited_text = json.dumps([e['fact'] for e in entries], ensure_ascii=False, default=str)
         sources = {s for e in entries for s in e.get('sources', [])}

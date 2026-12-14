@@ -77,14 +77,15 @@
 
   function factView(id) {
     const f = DATA.facts[id];
-    if (!f) return [h("h2", { class: "x-title" }, "Fact not found"), h("p", { class: "x-note" }, `This file holds no fact ${id}.`)];
+    if (!f) return [h("h2", { class: "x-title" }, "Fact not found"), h("p", { class: "x-note" }, "This file holds no fact for this link.")];
     const src = DATA.sources[f.source] || { name: f.source, type: "", citation: "", url: "" };
     const paper = src.type === "literature";
     // the paper's PDF, when this package holds it (#213: the licence rule decides)
     const pdf = paper && ((DATA.files || {})[f.source] || []).some(([p]) => p === `${src.folder}paper.pdf`) ? `${src.folder}paper.pdf` : null;
     return [
-      // stays at the top while the paper scrolls under it
-      h("div", { class: "x-head" },
+      // stays at the top while the paper scrolls under it; the fact id is an
+      // attribute only: readers see the source and page, never the id (#240)
+      h("div", { class: "x-head", "data-fact": id },
         h("p", { class: "x-kind" }, paper ? `${src.upload ? "Paper you uploaded" : "Paper"}${f.page ? `, page ${f.page}` : ""}`
                                           : `Database record${src.retrieved ? `, retrieved ${src.retrieved}` : ""}`),
         h("h2", { class: "x-title" }, src.name),
@@ -93,7 +94,7 @@
           h("a", { href: f.at }, paper ? "Open the paper's page" : "Open the database page"), " ",
           pdf ? [h("a", { href: pdf }, "Open the PDF"), " "] : null,
           src.url ? h("a", { href: src.url, target: "_blank", rel: "noopener" }, paper ? "Open at the publisher" : `Open on ${src.name.split(" ")[0]}`) : null),
-        h("p", { class: "x-status" }, h("code", {}, id), " ", statusText(f, src))),
+        h("p", { class: "x-status" }, statusText(f, src))),
       h("p", { class: "x-field" }, `${topicLabel(f.topic)}: ${f.field || "value"}`),
       paper ? paperEvidence(f) : recordEvidence(f),
       h("p", { class: "x-more" },
@@ -218,7 +219,7 @@
         h("ul", { class: "x-facts" }, items.map(([id, f]) => {
           const src = DATA.sources[f.source] || { name: f.source };
           const text = f.value.length > 220 ? `${f.value.slice(0, 219)}…` : f.value;
-          return h("li", {}, h("a", { href: `#fact/${id}` }, text || id), " ",
+          return h("li", {}, h("a", { href: `#fact/${id}` }, text || "(empty value)"), " ",
                    h("span", { class: "x-src" }, `${src.name}${f.page ? `, p. ${f.page}` : ""}`),
                    f.counted ? null : [" ", h("span", { class: "x-why" }, `— ${whyNot(f, src)}`)]);
         })),
@@ -308,7 +309,7 @@
     const rows = entries.map(([id, f, src]) => {
       const key = statusKey(f, src);
       return h("tr", { "data-topic": f.topic, "data-source": f.source, "data-status": key },
-        h("td", { class: "x-t__fact" }, h("a", { href: `#fact/${id}` }, (f.value.length > 220 ? `${f.value.slice(0, 219)}…` : f.value) || id)),
+        h("td", { class: "x-t__fact" }, h("a", { href: `#fact/${id}` }, (f.value.length > 220 ? `${f.value.slice(0, 219)}…` : f.value) || "(empty value)")),
         h("td", {}, topicLabel(f.topic), f.field ? h("span", { class: "x-src" }, ` · ${f.field}`) : null),
         h("td", {}, src.name, f.page ? h("span", { class: "x-src" }, `, p. ${f.page}`) : null),
         h("td", { class: key === "counted" ? "x-t__in" : "x-why" }, key === "counted" ? "Counted" : whyNot(f, src)));

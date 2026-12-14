@@ -396,8 +396,8 @@ def _mark_open(covering: List[dict], tints: Optional[Dict[str, str]]) -> str:
     ids = " ".join(s["fact_id"] for s in covering)
     lead = min(covering, key=lambda s: _STATUS_RANK.get(s["status"], 2))
     cls = {"kept": "", "unticked": ' class="unticked"'}.get(lead["status"], ' class="removed"')
-    if tints is None:
-        return f'<mark{cls} title="{html.escape(ids)}" data-facts="{html.escape(ids)}">'
+    if tints is None:  # fact ids as data only, never a tooltip (#240)
+        return f'<mark{cls} data-facts="{html.escape(ids)}">'
     topics = _ordered_topics(covering, tints)
     colours = [tints.get(t, _OTHER_TINT) for t in topics]
     stripes = ("" if len(colours) == 1 else ";background:repeating-linear-gradient(135deg,"
@@ -583,7 +583,7 @@ def _paper_page(src: dict, passages: List[dict], text_html: Optional[str], has_p
                  f'style="--hl:{tint}">{html.escape(_passage_text(p))}</mark> '
                  f'<span class="x-src">page {html.escape(str(p.get("page") or "?"))}</span></blockquote>')
     items = "".join(f'<li><a href="../../index.html#fact/{html.escape(p["fact_id"])}">'
-                    f'{html.escape((p.get("field") or "").replace("_", " ") or p["fact_id"])}</a> '
+                    f'{html.escape((p.get("field") or "").replace("_", " ") or "passage")}</a> '
                     f'<span class="x-src">{html.escape(_topic_label(p["topic"]))}, {html.escape(p["status"])}</span></li>'
                     for p in passages)
     if items:
@@ -698,9 +698,11 @@ def _obsidian_notes(memory: dict, links: Dict[str, str], report_topics: Optional
                 continue
             lines += [f"## {_wikilink(target[s['source_id']], names[s['source_id']])} · {_count(len(group), 'fact')}"]
             for e in group:
-                ref = (_wikilink(f"{target[e['source_id']]}#^{e['fact_id']}", e["fact_id"])
-                       if e["source_type"] == "literature" else e["fact_id"])
-                lines.append(f"- {ref} {e['field'] or ''}: {_short(_value_text(e['value']), 200)}")
+                # a paper fact links its passage by page; the fact id stays the link target (#240)
+                ref = (_wikilink(f"{target[e['source_id']]}#^{e['fact_id']}",
+                                 f"p. {e['page']}" if e.get("page") else "passage") + " "
+                       if e["source_type"] == "literature" else "")
+                lines.append(f"- {ref}{e['field'] or ''}: {_short(_value_text(e['value']), 200)}")
             lines.append("")
         notes[f"{topic_note[r['topic']]}.md"] = "\n".join(lines)
     feeds = {}
