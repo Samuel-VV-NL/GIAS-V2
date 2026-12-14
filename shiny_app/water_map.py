@@ -14,6 +14,7 @@ with the page head (shell.HEAD).
 """
 
 import asyncio
+import json
 from functools import partial
 
 import plotly.graph_objects as go
@@ -21,8 +22,22 @@ from shiny import module, reactive, render, req, ui
 
 from core.services.water_places import ATTRIBUTION, NATURAL_EARTH_CREDIT, water_places
 from core.utils.session_context import get_session_cache_base, run_in_workspace
+from functionalities.report_generation.distribution_map import EXTENTS
 from shiny_app import shell
 from shiny_app.jobs import ACTIVE
+
+# The country map's two views, Europe first (#236): GIAS is Europe-centric, and on a
+# view fitted to every shape an ocean record shrinks the rivers and lakes to nothing.
+VIEWS = {name: {"geo.lonaxis.range": list(EXTENTS[name.lower()][0]),
+                "geo.lataxis.range": list(EXTENTS[name.lower()][1])} for name in ("Europe", "World")}
+# A tab moves the one drawn map to its view (no second copy of the shapes in the page).
+VIEW_SCRIPT = """
+document.addEventListener('shown.bs.tab', function (ev) {
+  var box = ev.target.closest('[data-water-views]');
+  var plot = box && box.querySelector('.js-plotly-plot');
+  if (plot && window.Plotly) Plotly.relayout(plot, JSON.parse(box.dataset.waterViews)[ev.target.dataset.value]);
+});
+"""
 
 NAMED, UNIT = "#1F6FA8", "#9CC3DD"  # a water body named in a fact / a country's part of a sea
 # Scope areas big enough to cover the seas inside them: a faint fill, drawn first.
@@ -96,7 +111,8 @@ def _figure(data: dict) -> go.Figure | None:
     fig = go.Figure(traces)
     fig.update_geos(showframe=False, showland=True, landcolor="#E9EEF0", showocean=True, oceancolor="#F7FBFC",
                     showcountries=True, countrycolor="#FFFFFF", showcoastlines=True, coastlinecolor="#9FB3BF",
-                    projection_type="natural earth", fitbounds="locations")
+                    projection_type="natural earth", lonaxis_range=VIEWS["Europe"]["geo.lonaxis.range"],
+                    lataxis_range=VIEWS["Europe"]["geo.lataxis.range"])
     fig.update_layout(height=340, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)",
                       legend=dict(orientation="h", y=-0.02, x=0, font=dict(size=11)), hoverlabel=dict(bgcolor="white"))
     return fig
@@ -150,8 +166,10 @@ def water_card(data: dict | None, busy: bool):
     elif data["pending"]:
         status = (f"Marine Regions did not answer for {data['pending']} name(s); they stay under "
                   "\"Waiting for Marine Regions\" and are tried again after a knowledge-base update.")
-    map_part = (ui.HTML(fig.to_html(full_html=False, include_plotlyjs=False,
-                                    config={"displayModeBar": False, "responsive": True, "scrollZoom": False}))
+    map_part = (ui.div(ui.navset_underline(*[ui.nav_panel(view) for view in VIEWS]),
+                       ui.HTML(fig.to_html(full_html=False, include_plotlyjs=False,
+                                           config={"displayModeBar": False, "responsive": True, "scrollZoom": False})),
+                       data_water_views=json.dumps(VIEWS))
                 if fig else ui.p("Nothing to draw yet: no name has a shape.", class_="gias-muted"))
     return ui.card(
         ui.card_header(ui.span("Water systems"), ui.span(f" · {sum(1 for e in placed if e['match'].get('shape_key'))} of {len(entries)} on the map",
@@ -173,7 +191,7 @@ def water_card(data: dict | None, busy: bool):
 
 @module.ui
 def water_map_ui():
-    return ui.output_ui("card", class_="mt-4")
+    return ui.TagList(ui.output_ui("card", class_="mt-4"), ui.tags.script(VIEW_SCRIPT))
 
 
 @module.server
