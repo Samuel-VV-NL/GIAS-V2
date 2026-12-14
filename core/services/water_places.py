@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 API = "https://www.marineregions.org/rest"
 ATTRIBUTION = "Sea areas: Flanders Marine Institute (VLIZ), MarineRegions.org, CC-BY 4.0"
-NATURAL_EARTH_CREDIT = "Rivers and lakes: Made with Natural Earth"
+NATURAL_EARTH_CREDIT = "Seas, rivers and lakes: Made with Natural Earth"
 NATURAL_EARTH = Path(__file__).resolve().parents[1] / "assets" / "natural_earth_waters.json"
 
 # Marine Regions place types GIAS draws as water, grouped for the list. A type
@@ -72,7 +72,8 @@ _ROUND = 3
 
 
 def lookups_on() -> bool:
-    """False when GIAS_MARINE_REGIONS=off: the server makes no gazetteer calls."""
+    """False when GIAS_MARINE_REGIONS=off: the server makes no lookups for the water map,
+    neither Marine Regions nor GBIF's water-body records (offline installs, test runs)."""
     return os.environ.get("GIAS_MARINE_REGIONS", "on").strip().lower() != "off"
 
 
@@ -370,6 +371,55 @@ class MarineRegions:
                 return {"geometry": None, "bytes_full": 0}
             return {"geometry": _merged_shape(r.json().get("mr:hasGeometry")), "bytes_full": len(r.content)}
         return self._cached("shapes", str(int(mrgid)), f"{API}/getGazetteerGeometries.jsonld/{int(mrgid)}/", parse)
+
+
+# ── GBIF records that name their own water body (#242) ─────────────────────
+
+GBIF_SEARCH = "https://api.gbif.org/v1/occurrence/search"
+GBIF_KEEP = ("key", "waterBody", "decimalLatitude", "decimalLongitude", "year", "datasetName", "countryCode")
+_GBIF_NAMES_PER_CALL = 40  # the search ORs repeated waterBody values; 40 names keep the URL short
+
+
+def gbif_water_records(taxon_key: int, cache_dir: Path, fetch: bool = True) -> Optional[dict]:
+    """Every GBIF record of the species whose Darwin Core `waterBody` names the water it
+    was found in, from GBIF's public occurrence search (no account): {records, names,
+    total}. `total` counts the records naming a water, `records` those with coordinates.
+    The search has no "field is filled" filter, so: the names from one facet call, then
+    the records name by name in batches. Cached per workspace (`gbif_water/`); None when
+    not cached and not fetched (fetch=False, lookups off, or GBIF did not answer)."""
+    path = Path(cache_dir) / f"{int(taxon_key)}.json"
+    if path.is_file():
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    if not (fetch and lookups_on()):
+        return None
+    from core.utils.http_client import http_get
+    try:
+        facet = http_get(GBIF_SEARCH, params={"taxonKey": int(taxon_key), "limit": 0, "facet": "waterBody",
+                                              "facetLimit": 10000, "facetMincount": 1}, timeout=60)
+        facet.raise_for_status()
+        counts = (facet.json().get("facets") or [{}])[0].get("counts", [])
+        names, records = [c["name"] for c in counts], []
+        for i in range(0, len(names), _GBIF_NAMES_PER_CALL):
+            batch, offset = names[i:i + _GBIF_NAMES_PER_CALL], 0
+            while True:
+                r = http_get(GBIF_SEARCH, params=[("taxonKey", int(taxon_key)), ("hasCoordinate", "true"), ("limit", 300),
+                                                  ("offset", offset)] + [("waterBody", n) for n in batch], timeout=60)
+                r.raise_for_status()
+                page = r.json()
+                records += [{k: o.get(k) for k in GBIF_KEEP} for o in page.get("results", [])]
+                offset += 300
+                if page.get("endOfRecords", True) or offset >= page.get("count", 0):
+                    break
+    except Exception as exc:  # GBIF unreachable or an odd answer: not cached, tried again next time
+        logger.warning("GBIF water-body records for %s failed: %s", taxon_key, exc)
+        return None
+    value = {"records": records, "names": len(names), "total": sum(c["count"] for c in counts)}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value), encoding="utf-8")
+    tmp.replace(path)
+    return value
 
 
 # ── All of it for one species ───────────────────────────────────────────────
