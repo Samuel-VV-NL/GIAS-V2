@@ -22,6 +22,7 @@ former markdown formatter; only the markdown assembly was removed.
 """
 
 import re
+from collections import Counter
 from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
 
@@ -186,13 +187,15 @@ class ReportDataBuilder:
     # KPI TILES
     # =====================================================================
     def build_kpis(
-        self, cleaned_data: Dict[str, Any], source_count: int
+        self, cleaned_data: Dict[str, Any], source_count: int,
+        pathway_rows: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Dict[str, str]]:
-        """Return up to 4 headline {value, label} tiles, omitting absent ones.
+        """Return the headline {value, label} tiles, omitting absent ones.
 
         Counts come from record-list fields in the pre-extractor snapshot
-        (introduction/pathway/source-region records); a tile is dropped when its
-        field is missing rather than shown as zero.
+        (introduction/source-region records); a tile is dropped when its
+        field is missing rather than shown as zero. `pathway_rows` are the
+        fact memory's pathway rows (`views.pathways`, the Insights table's).
         """
         dist = cleaned_data.get('distribution_and_status', {})
         paths = cleaned_data.get('introduction_pathways', {})
@@ -202,10 +205,12 @@ class ReportDataBuilder:
         intro = len(dist.get('introduction_records') or paths.get('introduction_records') or [])
         regions = self._record_count(paths.get('source_regions'))
         occurrences = self._record_count(dist.get('occurrence_sample'))
-        pathways = sum(
-            self._record_count(paths.get(f))
-            for f in ('pathways_aquanis', 'pathways_easin', 'cbd_pathways')
-        )
+        # Pathway records per source, one tile each, never added across sources:
+        # AquaNIS and EASIN may describe the same introduction (#142, #244).
+        pathways: Counter = Counter()
+        if paths:
+            for row in pathway_rows or []:
+                pathways[row["source"]] += row["records"]
 
         tiles: List[Dict[str, str]] = []
         if intro:
@@ -214,8 +219,8 @@ class ReportDataBuilder:
             tiles.append({"value": str(regions), "label": "source regions of introduction"})
         if occurrences:
             tiles.append({"value": str(occurrences), "label": "occurrence records (GBIF)"})
-        if pathways:
-            tiles.append({"value": str(pathways), "label": "pathway records"})
+        for source, n in sorted(pathways.items(), key=lambda kv: (-kv[1], kv[0])):
+            tiles.append({"value": str(n), "label": f"pathway records ({source})"})
         if source_count:
             tiles.append({"value": str(source_count), "label": "sources reconciled"})
         return tiles

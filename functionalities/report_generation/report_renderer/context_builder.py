@@ -166,7 +166,9 @@ def build_report_context(
               for i, sec in enumerate(sections, start=1) if sec["summary"]]
 
     visible_sources = [s for s in all_sources if s not in INTERNAL_SOURCE_LABELS]
-    kpis = builder.build_kpis(cleaned_data, len(visible_sources))
+    from core.fact_memory import views
+    kpis = builder.build_kpis(cleaned_data, len(visible_sources),
+                              pathway_rows=views.pathways(memory) if memory else [])
 
     return {
         "species": species,
