@@ -29,6 +29,7 @@ from core.fact_memory import views
 from core.fact_memory.evidence_package import node_facts as _node_facts, provenance_graph_html
 from core.utils.session_context import get_session_cache_base
 from functionalities.report_generation.distribution_map import SHORT_LABELS
+from shiny_app.knowledge_base import FACT_INPUT
 from shiny_app import shell
 from shiny_app.research_service import topic_label
 
@@ -54,6 +55,7 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "impacts": views.impacts(memory),
         "pathways": views.pathways(memory),
         "water_types": views.water_types(memory),  # #251
+        "measurements": views.measurements(memory),  # #204
         "provenance": views.provenance(memory),
         # The same graph as the report package's overview (index.html, #211); a click opens a dot's facts (#197).
         "graph": provenance_graph_html(memory, report_topics=report_topics, click_input=GRAPH_INPUT),
@@ -296,6 +298,44 @@ def pathways_ui(rows: list):
                     r["records"]) for r in sorted(rows, key=lambda r: views.PATHWAY_KINDS.index(r["kind"]))])
 
 
+def _measure_rows(rows: list, with_kind: bool = False):
+    """Rows that open their passage on a click (the map's fact window, #237): the
+    fact ids ride only in the click, never as text (#240); the passage shows on hover."""
+    out = []
+    for r in rows:
+        paper = r["source"] + (f", p. {r['page']}" if r["page"] else "")
+        hover = r["quote"] + (f"\n\nAlso named: {', '.join(n for n in r['names'] if n != r['quantity'])}"
+                              if len(r["names"]) > 1 else "")
+        cells = [ui.tags.td(r["value"]), ui.tags.td(r["quantity"] or "—"),
+                 *([ui.tags.td(r["kind"])] if with_kind else []), ui.tags.td(paper)]
+        out.append(ui.tags.tr(*cells, title=hover, style="cursor: pointer",
+                              onclick=shell.set_input_js(FACT_INPUT, r["fact_ids"])))
+    return out
+
+
+def measurements_ui(m: dict):
+    """Numbers measured in the merged papers (#204): results by topic, then the
+    other values (study set-up, measured conditions) folded, kept, not dropped."""
+    if not m["results"] and not m["other"]:
+        return ui.p("No measured values in the merged papers yet.", class_="gias-muted")
+    def table(rows, with_kind=False):
+        head = ("Value", "What was measured", *(("Kind",) if with_kind else ()), "Paper")
+        return ui.div(ui.tags.table(ui.tags.thead(ui.tags.tr(*[ui.tags.th(h) for h in head])),
+                                    ui.tags.tbody(*_measure_rows(rows, with_kind)), class_="table table-sm"),
+                      class_="table-responsive")
+    parts = []
+    for topic in dict.fromkeys(r["topic"] for r in m["results"]):
+        parts += [ui.div(topic_label(topic) if topic else "Other", class_="gias-eyebrow-sm mt-2 mb-1"),
+                  table([r for r in m["results"] if r["topic"] == topic])]
+    if not m["results"]:
+        parts.append(ui.p("No measured results in the merged papers yet.", class_="gias-muted"))
+    if m["other"]:
+        parts.append(ui.tags.details(
+            ui.tags.summary(f"Other values in the papers ({len(m['other'])}): study set-up and measured conditions"),
+            table(m["other"], with_kind=True), class_="gias-chart-table mt-2"))
+    return ui.div(*parts)
+
+
 def water_types_ui(rows: list):
     """Water body x salinity per source (#251), as the chart draws it."""
     if not rows:
@@ -389,6 +429,12 @@ def insights_ui(data: dict):
                     "salt it is, one dot per source: never added together. AquaNIS counts one record per "
                     "introduction that names the water type.")),
                 figure_ui(fig["water_types"], water_types_ui(data["water_types"])), class_="mt-3"),
+        ui.card(ui.card_header(shell.with_help(
+                    "Measured values from papers",
+                    "Numbers the merged papers measured, as the paper writes them: control results, spread, "
+                    "densities. Point at a row to read its passage; click it to open the passage. Study set-up "
+                    "values and measured conditions (temperature, depth, ...) are listed apart.")),
+                measurements_ui(data["measurements"]), class_="mt-3"),
         ui.card(ui.card_header(shell.with_help(
                     "How the report connects",
                     "The report sits in the middle. Each topic it covers points into it, and every paper and "

@@ -478,6 +478,44 @@ def water_types(memory: dict) -> List[dict]:
             for k, n in sorted(counts.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]), kv[0][2]))]
 
 
+# What a paper's number is, by its role (vocab/tolerance.json, #143): no role is a
+# result (a control rate, a density, a share of boats); `context` is the study's
+# set-up; `other_species` is about another species; any other role is a measured
+# condition (a limit or range), for the conditions chart (#203).
+_MEASURE_KIND = {None: "result", "context": "study set-up", "other_species": "about another species"}
+
+
+def measurements(memory: dict) -> dict:
+    """Numbers measured in the approved paper passages (#204), as the paper writes
+    them: {"results": [row], "other": [row]}. A result is a `measure` row with no
+    role; the other values (study set-up, another species, measured conditions)
+    are kept apart, not dropped. The same value on the same page of one paper
+    (filed under two topics, or named two ways) is one row with both facts, by its
+    shortest name; `names` keeps every name. row: {topic, quantity, names, value,
+    kind, source, page, quote, fact_ids}; `value` is the text as written."""
+    labels, who_of = source_labels(memory), row_source(memory)
+    by_fact = {e["fact_id"]: e for e in memory["evidence"]}
+    rows: Dict[tuple, dict] = {}
+    for o in memory["observations"]:
+        if o["kind"] != "measure" or not who_of(o):
+            continue
+        s, e = o["slots"], by_fact.get(o.get("derived_from"), {})
+        kind = _MEASURE_KIND.get(s.get("metric"), "measured condition")
+        value = s.get("text") or f"{s.get('value')} {s.get('unit') or ''}".strip()
+        row = rows.setdefault((kind, value, o["source_id"], e.get("page")), {
+            "topic": e.get("topic"), "quantity": "", "names": [], "value": value, "kind": kind,
+            "source": labels.get(o["source_id"], o["source_id"]), "page": e.get("page"),
+            "quote": e.get("quote") or "", "fact_ids": []})
+        name = s.get("quantity") or ""
+        if name and name not in row["names"]:
+            row["names"].append(name)
+            row["quantity"] = min(row["names"], key=len)
+        row["fact_ids"] += [f for f in o["fact_ids"] if f not in row["fact_ids"]]
+    ordered = sorted(rows.values(), key=lambda r: (r["topic"] or "", r["quantity"].lower(), r["source"]))
+    return {"results": [r for r in ordered if r["kind"] == "result"],
+            "other": [r for r in ordered if r["kind"] != "result"]}
+
+
 def provenance(memory: dict) -> dict:
     """Section x source table with fact counts, plus the warnings it answers (#59).
 
