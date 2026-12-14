@@ -44,6 +44,18 @@ _COUNTRY_ALIASES = {
     "Martinique": "MQ", "Mayotte": "YT", "Faroe Islands": "FO", "Gibraltar": "GI",
     "Isle of Man": "IM", "French Polynesia": "PF", "Samoa": "WS", "Tonga": "TO",
 }
+# Names for display only (#255): codes the map list and the aliases above lack. Not
+# matched in text: "Jersey" would catch "New Jersey", "Dominica" the Dominican Republic.
+_DISPLAY_ONLY_NAMES = {
+    "AG": "Antigua and Barbuda", "AI": "Anguilla", "AS": "American Samoa", "AW": "Aruba", "CK": "Cook Islands",
+    "CW": "Curaçao", "DM": "Dominica", "FM": "Micronesia", "GD": "Grenada", "GG": "Guernsey", "JE": "Jersey",
+    "KI": "Kiribati", "KM": "Comoros", "KN": "Saint Kitts and Nevis", "KY": "Cayman Islands", "LC": "Saint Lucia",
+    "MF": "Saint Martin", "MH": "Marshall Islands", "MP": "Northern Mariana Islands", "MS": "Montserrat",
+    "NR": "Nauru", "NU": "Niue", "PM": "Saint Pierre and Miquelon", "PW": "Palau", "SH": "Saint Helena",
+    "ST": "São Tomé and Príncipe", "SX": "Sint Maarten", "TC": "Turks and Caicos Islands", "TK": "Tokelau",
+    "TV": "Tuvalu", "VA": "Vatican City", "VC": "Saint Vincent and the Grenadines",
+    "VG": "British Virgin Islands", "VI": "U.S. Virgin Islands", "WF": "Wallis and Futuna",
+}
 _REGIONS = (
     "Africa", "Europe", "Asia", "North America", "South America", "Central America",
     "Middle America", "Latin America", "Oceania", "Antarctica", "Caribbean",
@@ -105,6 +117,8 @@ def country_names() -> Dict[str, str]:
 def _iso2_names() -> Dict[str, str]:
     names = {}
     for name, iso2 in country_names().items():  # map names first, short aliases after
+        names.setdefault(iso2, name)
+    for iso2, name in _DISPLAY_ONLY_NAMES.items():  # then the display-only names (#255)
         names.setdefault(iso2, name)
     return names
 

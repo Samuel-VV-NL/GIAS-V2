@@ -22,15 +22,21 @@ EMPTY = "#EEF3F5"  # an unfilled cell: lighter than any data colour
 
 # One colour per source, as on the source chips (.src.is-<db>).
 SOURCE_COLOURS = {
-    "AquaNIS": "#0E5589",  # --ocean-700
-    "EASIN": "#7E86C8",    # --lav
-    "GBIF": "#136BAE",     # --ocean
-    "WRiMS": "#2E9DB5",    # --cyan-600
-    "IUCN": "#2E9E8B",     # --kelp
-    "CABI": "#DDA033",     # --gold
+    # One clearly different colour per source, the same in charts, app chips and
+    # report chips (#255; gias.css and report.css `.src.is-*` use these hexes, a unit
+    # test checks they match). Checked with the dataviz palette validator: AquaNIS,
+    # EASIN and Papers (the charts that show sources by colour alone) pass every
+    # pair; all six pass side by side. Red stays for harm only.
+    "AquaNIS": "#2a78d6",  # blue
+    "EASIN": "#eb6834",    # orange
+    "Papers": "#7a3fa0",   # purple
+    "GBIF": "#1baf7a",     # teal
+    "WRiMS": "#eda100",    # yellow
+    "IUCN": "#008300",     # green
+    "CABI": "#6A828F",     # slate: links only, never in a chart
 }
 # Databases vs papers, as in the Insights bars (.gias-bar-db / .gias-bar-lit).
-ORIGIN_COLOURS = {"Databases": "#136BAE", "Papers": "#DDA033"}
+ORIGIN_COLOURS = {"Databases": "#136BAE", "Papers": SOURCE_COLOURS["Papers"]}
 # Red only for harm (figure catalogue rule); green for benefit.
 HARM, BENEFIT = CORAL, KELP
 

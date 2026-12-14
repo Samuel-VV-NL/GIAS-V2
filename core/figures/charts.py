@@ -149,7 +149,8 @@ def pathways(rows: List[dict], by: str = "category") -> Figure:
         y=alt.Y("category:N", sort=order, title=None, axis=alt.Axis(grid=False)))
     link = base.mark_rule(color=T.LINE, strokeWidth=3).encode(x="min(records):Q", x2="max(records):Q")
     dots = base.mark_circle(size=150, opacity=1).encode(
-        x=alt.X("records:Q", title="records in each database (not added together)",
+        # Two lines: one line was cut off in a half-width card (#255).
+        x=alt.X("records:Q", title=["records in each database", "(not added together)"],
                 scale=alt.Scale(domainMin=0), axis=alt.Axis(tickMinStep=1, format="d")),
         color=alt.Color("source:N", scale=_scale(sources), title=None),
         tooltip=[alt.Tooltip("category:N", title="Kind" if kind else "Pathway"),

@@ -20,6 +20,7 @@ from shiny import ui
 from core.dashboard.species_data import get_all_database_links_with_species
 from core.dashboard.overview_metrics import compute_overview_metrics
 from core.registries.topic_registry import StandardTopicRegistry
+from core.figures.theme import source_colour
 from core.fact_memory.views import removal_reason_text
 from core.utils.field_structure import humanize_field_name
 from core.utils.conflict_detection import (
@@ -41,8 +42,6 @@ FACT_INPUT = "kb_fact"  # a source chip in the map's country panel sends its fac
 # One instruction for both actions (#242: the blind test read two at once as two different rules).
 HOVER_IDLE = "Point at a country to see its status here; click it to see what each source says."
 RANKS = ["genus", "family", "order", "class", "phylum", "kingdom"]
-_DB_COLORS = {"GBIF": "#4A90A4", "WRiMS": "#006BA6", "IUCN": "#22c55e", "EASIN": "#9333ea",
-              "AquaNIS": "#0891b2", "CABI": "#5c8a00"}
 
 ABOUT = """This is your **knowledge base** — everything GIAS has collected about this species, organised by topic.
 
@@ -652,16 +651,16 @@ def sources_ui(ext: dict, cabi):
         by_db.setdefault(link["database"], []).append(link)
     rows = []
     for db in metrics.get("sources_with_data", []):
-        colour = _DB_COLORS.get(db, "#6b7280")
+        colour = source_colour(db)  # the charts' and chips' colour (#255); text stays ink for contrast
         buttons = []
         for link in by_db.get(db, []):
             buttons.append(ui.tags.a(ui.em(link["species_name"]), href=link["url"], target="_blank", rel="noopener",
-                                     class_="gias-db-link", style=f"border-color:{colour};color:{colour};"))
+                                     class_="gias-db-link", style=f"border-color:{colour};"))
             if link.get("introduced_url"):
                 buttons.append(ui.tags.a("introduced ", shell.icon("external", 12), href=link["introduced_url"], target="_blank", rel="noopener",
-                                         class_="gias-db-link", style=f"background:{colour};border-color:{colour};color:#fff;",
+                                         class_="gias-db-link", style=f"border-color:{colour};",
                                          title="WRiMS introduced-register page"))
-        rows.append(ui.div(ui.strong(f"{db}:", class_="gias-db-name", style=f"color:{colour};"),
+        rows.append(ui.div(ui.strong(ui.span("\u25cf", style=f"color:{colour};"), f" {db}:", class_="gias-db-name"),
                            *(buttons or [ui.span("data found · no direct link", class_="gias-muted fst-italic")]),
                            class_="d-flex flex-wrap align-items-center gap-1 mb-1"))
     for db in metrics.get("sources_no_data", []):

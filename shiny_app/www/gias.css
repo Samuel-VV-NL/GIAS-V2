@@ -128,13 +128,14 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
   display:inline-flex; align-items:center; gap:5px; white-space:nowrap;
 }
 .src::before{ content:""; width:5px; height:5px; border-radius:50%; background:var(--ocean); flex-shrink:0; }
-.src.is-iucn::before{ background:var(--kelp) }
-.src.is-gbif::before{ background:var(--ocean) }
-.src.is-easin::before{ background:#7E86C8 }
-.src.is-cabi::before{ background:var(--gold) }
-.src.is-wrims::before{ background:var(--cyan-600) }
-.src.is-paper::before{ background:var(--coral) }
-.src.is-aquanis::before{ background:#9B8FBF }
+/* Source colours: core/figures/theme.py SOURCE_COLOURS, the same in charts and the report (#255) */
+.src.is-aquanis::before{ background:#2a78d6 }
+.src.is-easin::before{ background:#eb6834 }
+.src.is-paper::before{ background:#7a3fa0 }
+.src.is-gbif::before{ background:#1baf7a }
+.src.is-wrims::before{ background:#eda100 }
+.src.is-iucn::before{ background:#008300 }
+.src.is-cabi::before{ background:#6A828F }
 
 /* Scroll boxes (identity columns) */
 .gias-scroll{

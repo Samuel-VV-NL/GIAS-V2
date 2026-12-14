@@ -153,10 +153,11 @@ h3.blk::before{ content:""; width:6px; height:6px; border-radius:2px; background
 .src::before{ content:""; width:5px; height:5px; border-radius:50%; background:var(--ocean); }
 a.src{ text-decoration:none; }                      /* chip is a link → no underline */
 .src__ref{ font-weight:700; margin-left:5px; color:var(--ocean); }  /* citation marker [N] / (year) */
-.src.is-iucn::before{ background:var(--kelp); } .src.is-gbif::before{ background:var(--ocean); }
-.src.is-easin::before{ background:var(--lav); } .src.is-cabi::before{ background:var(--gold); }
-.src.is-wrims::before{ background:var(--cyan-600); } .src.is-aquanis::before{ background:var(--ocean-700); }
-.src.is-paper::before,.src.is-research::before{ background:var(--coral); }
+/* Source colours: core/figures/theme.py SOURCE_COLOURS, the same in charts and the app (#255) */
+.src.is-aquanis::before{ background:#2a78d6; } .src.is-easin::before{ background:#eb6834; }
+.src.is-paper::before,.src.is-research::before{ background:#7a3fa0; }
+.src.is-gbif::before{ background:#1baf7a; } .src.is-wrims::before{ background:#eda100; }
+.src.is-iucn::before{ background:#008300; } .src.is-cabi::before{ background:#6A828F; }
 /* source chips inside a table cell: wrap without breaking table-cell layout
    (flex on the <td> itself collapses the row — keep it on an inner wrapper) */
 .src-cell{ display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
