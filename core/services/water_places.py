@@ -12,6 +12,9 @@ matched to a shape, gazetteer first (the same idea as the places of #54).
   GBIF "Belgium | North Sea", AquaNIS "Italy / Adriatic Sea") is a registry
   unit: kept as written and drawn in its own lighter style. For a marine species
   it is a sea record; for a freshwater one it mostly stands for the country.
+  Each entry also keeps what its sources say about the species there (`says`:
+  source, slot, word for origin / establishment / invasiveness), the years of
+  introduction records (`years`: source, year) and the ISO-2 `countries` (#236).
 - `place(entries, gazetteer)`: Marine Regions first. A row's MRGID decides by its
   place type (a nation or a town is not water); else the exact name, preferring
   IHO sea, sea, estuary, gulf, bay (database spellings go through
@@ -99,15 +102,21 @@ def entries(memory: dict) -> List[dict]:
         name = place if registry else water
         e = out.setdefault(name, {"name": name, "water": water, "registry_unit": registry,
                                   "water_type": s.get("water_type"), "mrgids": set(), "sources": set(),
-                                  "fact_ids": set(), "rows": 0})
+                                  "fact_ids": set(), "rows": 0, "says": set(), "years": set(), "countries": set()})
         e["rows"] += 1
         e["sources"].add(source)
         e["fact_ids"].update(o.get("fact_ids") or [])
         if s.get("mrgid"):
             e["mrgids"].add(int(s["mrgid"]))
         e["water_type"] = e["water_type"] or s.get("water_type")
+        # What the source says about the species there, in its own words (#236: the card is for managers).
+        e["says"].update((source, k, s[k]) for k in ("origin", "establishment", "invasiveness") if s.get(k))
+        e["years"].update((source, y) for y in (s.get("year_from"), s.get("year_to")) if isinstance(y, int))
+        if s.get("country") or s.get("to_country"):
+            e["countries"].add(s.get("country") or s.get("to_country"))
     for e in out.values():
         e["mrgids"], e["sources"], e["fact_ids"] = sorted(e["mrgids"]), sorted(e["sources"]), sorted(e["fact_ids"])
+        e["says"], e["years"], e["countries"] = sorted(e["says"]), sorted(e["years"]), sorted(e["countries"])
     return sorted(out.values(), key=lambda e: e["name"].lower())
 
 

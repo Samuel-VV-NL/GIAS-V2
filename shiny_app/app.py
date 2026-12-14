@@ -772,8 +772,9 @@ def server(input, output, session):
                 pass  # another tab started it, or the workspace is at its cap; retried on the next change
         _set_changed(map_view, (job.status if job else None, job.error if job else "", files))
 
-    water_map.water_map_server("water", selection=selection, workspace_id=workspace_id,
-                               workspace_version=workspace_version, kb_revision=kb_revision, runner=RUNNER)
+    water_card_now = water_map.water_map_server("water", selection=selection, workspace_id=workspace_id,
+                                                workspace_version=workspace_version, kb_revision=kb_revision,
+                                                runner=RUNNER)
 
     @render.ui
     async def distribution_map():
@@ -1644,6 +1645,7 @@ def server(input, output, session):
         with reactive.isolate():  # the map has its own output: its job never redraws this view
             shown_map["view"] = map_view()
         first_map = knowledge_base.map_ui(shown_map["view"], ext["distribution"])
+        first_water = await water_card_now()
         return ui.div(
             shell.page_header(
                 "Knowledge base",
@@ -1660,7 +1662,7 @@ def server(input, output, session):
             knowledge_base.prefilled(ui.output_ui("distribution_map", class_="mt-4"), first_map),
             knowledge_base.prefilled(ui.output_ui("kb_distribution_details"),
                                      knowledge_base.distribution_details_ui(ext["distribution"])),
-            water_map.water_map_ui("water"),  # #221: water systems, beside the country map
+            water_map.water_map_ui("water", first_water),  # #221: water systems, beside the country map
             shell.section_title(
                 "Topic details",
                 ui.span(f"including {len(custom)} custom research topic(s)", class_="gias-muted small") if custom else None,
