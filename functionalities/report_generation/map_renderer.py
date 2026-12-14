@@ -70,11 +70,11 @@ def render_distribution_map_png(
     try:
         from core.fact_memory import load_memory
         from core.fact_memory.views import country_statuses
+        from core.services.gazetteer import country_name
         from core.utils.session_context import get_session_cache_base
         from functionalities.report_generation.distribution_map import (
             MAP_HEIGHT,
             MAP_WIDTH,
-            _iso2_to_name,
             SHORT_LABELS,
         )
 
@@ -88,13 +88,13 @@ def render_distribution_map_png(
         # source as a citation link beside its status.
         conflicts = [
             {
-                "country": _iso2_to_name(iso2),
+                "country": country_name(iso2),
                 "pairs": [
                     {"source": label, "status": SHORT_LABELS.get(status, status)}
                     for label, status in sorted(cs["per_country"][iso2].items())
                 ],
             }
-            for iso2 in sorted(statuses, key=_iso2_to_name)
+            for iso2 in sorted(statuses, key=country_name)
             if statuses[iso2] == "CONFLICT"
         ]
 

@@ -99,6 +99,20 @@ def country_names() -> Dict[str, str]:
     return names
 
 
+@lru_cache(maxsize=1)
+def _iso2_names() -> Dict[str, str]:
+    names = {}
+    for name, iso2 in country_names().items():  # map names first, short aliases after
+        names.setdefault(iso2, name)
+    return names
+
+
+def country_name(iso2: str) -> str:
+    """Display name for an ISO-2 code as the map list writes it ("United States of
+    America", not a title-cased "Of"), else the code itself (#228)."""
+    return _iso2_names().get(iso2, iso2)
+
+
 def _alternation(names) -> "re.Pattern":
     # Letter lookarounds instead of \b, so "U.S." also matches before a space.
     alts = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))

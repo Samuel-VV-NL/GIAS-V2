@@ -71,8 +71,8 @@ def distribution_summary(universal_id: str) -> dict | None:
         EU_COUNTRIES_ISO2,
         SHORT_LABELS,
         _build_map_caption,
-        _iso2_to_name,
     )
+    from core.services.gazetteer import country_name
     memory = load_memory(get_session_cache_base(create=False), universal_id)
     cs = country_statuses(memory)
     statuses = cs["statuses"]
@@ -85,8 +85,8 @@ def distribution_summary(universal_id: str) -> dict | None:
         "uid": universal_id,
         "eu": [(iso2, COLOR_MAP.get(status, "#999")) for iso2, status in eu],
         "caption": _build_map_caption(statuses, cs["is_part_native"], len(cs["unmapped"])),
-        "conflicts": [(iso2, _iso2_to_name(iso2), details.get(iso2, "")) for iso2 in sorted(
-            (i for i, s in statuses.items() if s == "CONFLICT"), key=_iso2_to_name)],
+        "conflicts": [(iso2, country_name(iso2), details.get(iso2, "")) for iso2 in sorted(
+            (i for i, s in statuses.items() if s == "CONFLICT"), key=country_name)],
         "unmapped": [(u["locality"], SHORT_LABELS.get(u["status"], u["status"]), u["source"]) for u in cs["unmapped"]],
         "statuses": statuses,
         "statements": cs["statements"],
@@ -274,13 +274,14 @@ def country_panel(summary: dict | None, choice: dict | None):
     sides where sources disagree (the conflict record, #25), then every source's
     statements with their places and fact ids. choice = {uid, iso2} from the map
     or the conflict table; a click from another species' map is ignored."""
-    from functionalities.report_generation.distribution_map import COLOR_MAP, LEGEND_LABELS, _iso2_to_name
+    from core.services.gazetteer import country_name
+    from functionalities.report_generation.distribution_map import COLOR_MAP, LEGEND_LABELS
     if not summary:
         return None
     iso2 = choice.get("iso2") if choice and choice.get("uid") == summary["uid"] else None
     statements = summary["statements"].get(iso2) if iso2 else None
     if iso2 and not statements:  # grey land: no source GIAS collected names it
-        body = [ui.div(_flag(iso2), " ", ui.strong(_iso2_to_name(iso2)), class_="gias-country-name"),
+        body = [ui.div(_flag(iso2), " ", ui.strong(country_name(iso2)), class_="gias-country-name"),
                 ui.p("No source GIAS collected names this country for this species. That does not mean the "
                      "species is absent: it may be there unrecorded.", class_="gias-muted small mb-0")]
     elif not statements:
@@ -289,7 +290,7 @@ def country_panel(summary: dict | None, choice: dict | None):
                 ui.p(f"Sources disagree in {n} {'country' if n == 1 else 'countries'}, drawn in brown.",
                      class_="gias-muted small mb-0") if n else None]
     else:
-        name, status, record = _iso2_to_name(iso2), summary["statuses"][iso2], summary["records"].get(iso2)
+        name, status, record = country_name(iso2), summary["statuses"][iso2], summary["records"].get(iso2)
         body = [ui.div(_flag(iso2), " ", ui.strong(name), class_="gias-country-name"),
                 ui.span(LEGEND_LABELS[status], class_="gias-status-chip", style=f"--status:{COLOR_MAP[status]};"),
                 _conflict_box(record) if record and record["verdict"] == "conflict" else None,

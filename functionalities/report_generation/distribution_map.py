@@ -20,17 +20,11 @@ only. The map is plate carrée so that image lines up with the countries.
 """
 
 import base64
-import json
 import re
-from functools import lru_cache
-from pathlib import Path
 
 import pandas as pd
 from typing import Dict, Any, Optional
 from core.utils.country_codes import ISO2_TO_ISO3, ISO3_TO_ISO2
-
-# Shipped ISO-3 world-country polygons (used for country-name → ISO-3 resolution)
-_GEOJSON_PATH = Path(__file__).resolve().parents[2] / "core" / "assets" / "world_countries.geojson"
 
 # ---------------------------------------------------------------------------
 # Status constants
@@ -384,27 +378,6 @@ def _build_choropleth(df, color_map, legend_labels, gbif_layer=None, literature_
 
 
 # ---------------------------------------------------------------------------
-# Country name → ISO-3 index (feeds an extractor's name resolution)
-# ---------------------------------------------------------------------------
-
-@lru_cache(maxsize=1)
-def _load_world_geojson() -> Dict[str, Any]:
-    """Load the shipped ISO-3 world-country polygons (feature.id == ISO-3)."""
-    with open(_GEOJSON_PATH, 'r', encoding='utf-8') as f:
-        return json.load(f)
-
-
-@lru_cache(maxsize=1)
-def _country_name_to_iso3_index() -> Dict[str, str]:
-    """Build a {lower-cased country name → ISO-3} index from the shipped GeoJSON."""
-    return {
-        feature['properties']['name'].lower().strip(): feature['id']
-        for feature in _load_world_geojson().get('features', [])
-        if feature.get('id') and feature.get('properties', {}).get('name')
-    }
-
-
-# ---------------------------------------------------------------------------
 # Caption
 # ---------------------------------------------------------------------------
 
@@ -440,16 +413,6 @@ def _build_map_caption(
         caption += " · EASIN classifies this species as partially native to the European region"
 
     return caption
-
-
-def _iso2_to_name(iso2: str) -> str:
-    """Best-effort ISO-2 → display country name via the shipped GeoJSON index."""
-    iso3 = iso2_to_iso3(iso2)
-    if iso3:
-        for name, code in _country_name_to_iso3_index().items():
-            if code == iso3:
-                return name.title()
-    return iso2
 
 
 # ---------------------------------------------------------------------------

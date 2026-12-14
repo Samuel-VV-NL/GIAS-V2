@@ -96,8 +96,8 @@ def figure_ui(fig, table):
 
 
 def _country_name(iso2: str) -> str:
-    from functionalities.report_generation.distribution_map import _iso2_to_name
-    return _iso2_to_name(iso2) or iso2
+    from core.services.gazetteer import country_name
+    return country_name(iso2)
 
 
 def _stat(label: str, value, tip: str):

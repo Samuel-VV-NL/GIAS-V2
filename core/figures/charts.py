@@ -18,14 +18,13 @@ Data rules (figure catalogue v0.2, #142):
 """
 
 from dataclasses import dataclass
-from functools import lru_cache
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 import altair as alt
 
 from core.figures import theme as T
 from core.registries.topic_registry import StandardTopicRegistry
-from core.services.gazetteer import country_names
+from core.services.gazetteer import country_name
 
 # Fewest rows a figure needs before a chart says more than its table (catalogue: F6 3 events, 2 pathway rows).
 MIN_ROWS = {"arrival": 3, "pathways": 2, "impacts": 2, "source_overview": 1, "synonyms": 1}
@@ -61,16 +60,8 @@ def _too_little(fig_id: str, title: str, n: int, one: str, many: str) -> Optiona
     return None
 
 
-@lru_cache(maxsize=1)
-def _iso2_names() -> Dict[str, str]:
-    names = {}
-    for name, iso2 in country_names().items():  # map names first, short aliases after
-        names.setdefault(iso2, name)
-    return names
-
-
 def country(iso2: Optional[str]) -> str:
-    return _iso2_names().get(iso2 or "", iso2 or "unknown")
+    return country_name(iso2) if iso2 else "unknown"
 
 
 def topic(key: str) -> str:
