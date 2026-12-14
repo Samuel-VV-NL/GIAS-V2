@@ -352,6 +352,29 @@ def nav_button(view: str, label: str, icon_key: str, tip: str | None = None):
     return ui.tooltip(button, tip, placement="bottom") if tip else button
 
 
+def switched_off_note(off, where: str = "here"):
+    """The line every view shows while databases are switched off (#238); None when none are."""
+    if not off:
+        return None
+    return ui.p(f"{' and '.join(off)} switched off: left out {where}. Nothing is deleted; switch it back on "
+                "at the top of the Knowledge base.", class_="gias-switch-note small mb-1")
+
+
+def source_switch_ui(off):
+    """The workspace's GBIF switch (#238), default on. One per workspace: the
+    Knowledge base, maps, Insights, the report and its package all follow it."""
+    on = "GBIF" not in off
+    return ui.div(
+        ui.input_switch("use_gbif", "Use GBIF data", value=on),
+        ui.span("GBIF's records and checklist statements count in this workspace's knowledge base, maps, "
+                "Insights, report and package." if on else
+                "GBIF switched off for this workspace: its records, checklist statements and counts are left out "
+                "of the knowledge base, maps, Insights, report and package. Nothing is deleted. The search still "
+                "matched the species name with GBIF's taxonomy.", class_="gias-muted small"),
+        class_="gias-source-switch" + ("" if on else " is-off"),
+    )
+
+
 def page_header(title, lead: str | None = None, actions=()):
     """Every page starts the same way: title and one short lead on the left,
     page-level buttons (help, navigation) on the right."""

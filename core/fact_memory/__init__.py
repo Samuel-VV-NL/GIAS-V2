@@ -23,6 +23,6 @@ Storage is JSONL per species inside the workspace folder
 every other cache file and readable by graph tools, notebooks and models.
 """
 
-from core.fact_memory.store import build_memory, load_memory, memory_dir
+from core.fact_memory.store import build_memory, databases_off, load_memory, memory_dir, set_database_off
 
-__all__ = ["build_memory", "load_memory", "memory_dir"]
+__all__ = ["build_memory", "databases_off", "load_memory", "memory_dir", "set_database_off"]

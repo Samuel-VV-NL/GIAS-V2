@@ -9,6 +9,12 @@ markdown and the build code version), so a search, a merge or a deleted
 source never has to remember to update it. Builds and reads of one species
 in one workspace hold a lock, so a reader in this process never sees half a
 build.
+
+Databases switched off in a workspace (#238: GBIF, by the user) are left out
+here, on read, so every screen, count, the report and the evidence package
+obey the switch without code of their own. Nothing is deleted: the build keeps
+every source, and switching back on shows it again. The AI judges read with
+`all_sources=True` so their files stay complete.
 """
 
 import hashlib
@@ -241,10 +247,51 @@ def _build(workspace: Path, universal_id: str, markdown: dict, decisions: dict) 
     return log
 
 
-def load_memory(workspace: Path, universal_id: str, rebuild: bool = False) -> dict:
+SWITCH_FILE = "source_switch.json"
+SWITCHABLE = ("GBIF",)
+
+
+def databases_off(workspace: Path) -> List[str]:
+    """The databases the user switched off in this workspace (#238); [] by default."""
+    path = Path(workspace) / SWITCH_FILE
+    if not path.is_file():
+        return []
+    with open(path, encoding="utf-8") as f:
+        return sorted(set(json.load(f).get("off", [])) & set(SWITCHABLE))
+
+
+def set_database_off(workspace: Path, db: str, off: bool) -> List[str]:
+    """Switch one database off (or on again) for this workspace; returns the new list."""
+    if db not in SWITCHABLE:
+        raise ValueError(f"{db} cannot be switched off")
+    now = (set(databases_off(workspace)) | {db}) if off else (set(databases_off(workspace)) - {db})
+    write_json_atomic(Path(workspace) / SWITCH_FILE, {"off": sorted(now)})
+    return sorted(now)
+
+
+def _without(memory: dict, off: List[str]) -> dict:
+    """The memory as the user sees it: rows of switched-off databases left out.
+    Every row of a database source carries its `db`, and observations and the
+    run log point to theirs, so nothing of it stays behind. `switched_off`
+    names what is left out, for the notes each screen shows."""
+    gone = {s["source_id"] for s in memory["sources"] if s.get("db") in off}
+    log = dict(memory["build_log"] or {})
+    if log:
+        log["switched_off"] = off  # the counts above still cover every source
+    return {**memory,
+            "evidence": [e for e in memory["evidence"] if e.get("db") not in off],
+            "observations": [o for o in memory["observations"] if o.get("source_id") not in gone],
+            "sources": [s for s in memory["sources"] if s.get("db") not in off],
+            "runlog": [r for r in memory["runlog"] if r.get("db") not in off],
+            "build_log": log, "switched_off": off}
+
+
+def load_memory(workspace: Path, universal_id: str, rebuild: bool = False, all_sources: bool = False) -> dict:
     """The memory of one species: evidence, observations, sources, run log, resolution.
 
     Rebuilds first when the inputs changed since the last build (or `rebuild=True`).
+    Leaves out the databases switched off in the workspace unless `all_sources`
+    (`switched_off` lists them; [] when none).
     """
     workspace = Path(workspace)
     out = memory_dir(workspace, universal_id)
@@ -264,11 +311,14 @@ def load_memory(workspace: Path, universal_id: str, rebuild: bool = False) -> di
     if _resolution_path(workspace, universal_id).is_file():
         with open(_resolution_path(workspace, universal_id), encoding="utf-8") as f:
             resolution = json.load(f)
-    return {
+    memory = {
         "evidence": evidence,
         "observations": observations,
         "sources": sources,
         "build_log": log,
         "runlog": latest_runlog(workspace, universal_id),
         "resolution": resolution,
+        "switched_off": [],
     }
+    off = [] if all_sources else databases_off(workspace)
+    return _without(memory, off) if off else memory

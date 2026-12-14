@@ -166,6 +166,13 @@
       <a class="toc__row" href="#sec-sources"><span class="toc__no">C</span>Sources &amp; provenance</a>{% endif %}
     </nav>
 
+    {# ---------- SWITCHED-OFF DATABASES (#238) ---------- #}
+    {% if report.switched_off %}
+    <div class="ai-method-note keep">
+      <b>{{ report.switched_off | join(' and ') }} switched off</b> — The user left {{ report.switched_off | join(' and ') }} out of this workspace: its records, checklist statements, counts and map layer are not in this report or its package. Nothing was deleted. The species name was still matched with GBIF's taxonomy when it was searched.
+    </div>
+    {% endif %}
+
     {# ---------- AI METHODOLOGY NOTE ---------- #}
     {% if report.sections | selectattr('is_ai_generated') | list %}
     <div class="ai-method-note keep">
@@ -401,6 +408,7 @@
     <div class="section appendix-page" id="sec-sources" data-screen-label="Sources">
       <div class="sec"><div class="sec-row"><span class="sec-no">C</span>
         <div><h2>Sources &amp; provenance</h2></div></div><div class="sec-rule"></div></div>
+      {% if report.switched_off %}<p class="sec-sub">{{ report.switched_off | join(' and ') }} switched off: not listed here and not used in this report.</p>{% endif %}
       {% if report.references %}
       {% if not interactive %}<p class="sec-sub">The interactive report (.html) built with this PDF lists every source under the same number, with each fact it gave and the passage or record it came from.</p>{% endif %}
       <div class="cols-2" style="font-size:9pt;line-height:1.5;color:var(--ink-2)">

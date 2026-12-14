@@ -599,3 +599,10 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-water-legend .gias-swatch{ margin-top:.2rem; }
 .gias-swatch.is-fill.gias-water-pale{ opacity:.25; }
 .gias-water-name{ display:flex; align-items:center; gap:.4rem; flex-wrap:wrap; min-width:0; }
+/* GBIF switch (#238): one per workspace; the note says where it leaves GBIF out. */
+.gias-source-switch{ display:flex; flex-wrap:wrap; align-items:baseline; gap:.25rem 1rem; margin:.75rem 0 0;
+  padding:.5rem .75rem; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
+.gias-source-switch .form-group{ margin:0; flex-shrink:0; }
+.gias-source-switch > span{ flex:1 1 18rem; min-width:0; }
+.gias-source-switch.is-off{ border-color:#E3B04B; background:#FFF8E6; }
+.gias-switch-note{ color:#7A5300; background:#FFF8E6; border-left:3px solid #E3B04B; padding:.25rem .5rem; border-radius:0 4px 4px 0; }

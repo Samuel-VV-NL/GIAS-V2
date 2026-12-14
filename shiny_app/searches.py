@@ -109,7 +109,8 @@ def list_searches(folder: Path, current_uid: str | None, research_state: dict, r
         if not is_search(folder, uid):
             continue  # still running, or the database search failed
         resolution = _read(path)
-        facts = views.key_numbers(load_memory(folder, uid))["facts"]
+        memory = load_memory(folder, uid)
+        facts = views.key_numbers(memory)["facts"]
         research = research_state if uid == current_uid else _read(folder / "research_archive" / f"{uid}.json")
         merged = sum(1 for s in (research.get("all_sources") or {}).values() if s.get("merged"))
         rows.append({
@@ -118,6 +119,7 @@ def list_searches(folder: Path, current_uid: str | None, research_state: dict, r
             "query": resolution.get("original_input", ""),
             "searched_at": _searched_at(uid),
             "facts": facts,
+            "switched_off": memory["switched_off"],  # #238: the count leaves them out
             "merged": merged,
             "report": uid in reports,
             "current": uid == current_uid,
@@ -133,7 +135,8 @@ def searches_ui(rows: list[dict], silhouettes: dict[str, str | None]):
         when = row["searched_at"][:16].replace("T", " ") if row["searched_at"] else ""
         query = row["query"] if row["query"] and row["query"].lower() != row["species"].lower() else ""
         badges = [
-            ui.span(f"{row['facts']} facts", class_="badge rounded-pill text-bg-light border fw-normal"),
+            ui.span(f"{row['facts']} facts" + "".join(f" · {db} off" for db in row.get("switched_off", [])),
+                    class_="badge rounded-pill text-bg-light border fw-normal"),
             ui.span(f"{row['merged']} paper{'s' if row['merged'] != 1 else ''} merged", class_="badge rounded-pill text-bg-light border fw-normal")
             if row["merged"] else None,
             ui.span("report ✓", class_="badge rounded-pill text-bg-success fw-normal") if row["report"] else None,

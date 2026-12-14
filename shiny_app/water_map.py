@@ -101,12 +101,14 @@ EXPLAIN = ("A water body is drawn when a database record or a paper you approved
 def load(universal_id: str, fetch: bool) -> dict:
     from core.fact_memory import load_memory
     base = get_session_cache_base(create=False)
-    data = water_places(load_memory(base, universal_id), base, fetch=fetch)
+    memory = load_memory(base, universal_id)
+    data = water_places(memory, base, fetch=fetch)
     for e in data["entries"]:  # why a name is not drawn: for the log, not the card (#236)
         m = e["match"]
         if not m.get("shape_key"):
             logger.info("water map %s: '%s' not drawn: %s", universal_id, e["name"],
                         m.get("reason") or ("shape not fetched yet" if m.get("shape") == "pending" else "no area shape"))
+    data["switched_off"] = memory["switched_off"]  # #238
     return data
 
 
@@ -265,8 +267,9 @@ def water_card(data: dict | None, busy: bool):
     if data is None:
         return ui.card(ui.card_header("Water systems"), ui.p("Reading the water names in the facts…", class_="gias-muted"))
     entries = data["entries"]
+    off = shell.switched_off_note(data.get("switched_off"), "of these waters")
     if not entries:
-        return ui.card(ui.card_header("Water systems"),
+        return ui.card(ui.card_header("Water systems"), off,
                        ui.p("No sea, river or lake is named in this species' facts yet.", class_="gias-muted mb-0"))
     rows = bodies(data)
     sections = [_section(title, [b for b in rows if b["group"] == group]) for group, title in GROUP_TITLES]
@@ -291,7 +294,7 @@ def water_card(data: dict | None, busy: bool):
                ui.div(ui.div(HOVER_IDLE, class_="gias-water-hover", data_idle=HOVER_IDLE, aria_hidden="true") if fig else None,
                       ui.div(*sections, class_="gias-water-list-wrap"), class_="gias-water-side"),
                notes, class_="gias-water"),
-        ui.card_footer(ui.div("Finding outlines for more names…", class_="small mb-1") if busy else None,
+        ui.card_footer(off, ui.div("Finding outlines for more names…", class_="small mb-1") if busy else None,
                        ui.div(ATTRIBUTION, class_="gias-muted small"),
                        ui.div(NATURAL_EARTH_CREDIT, class_="gias-muted small")
                        if any(b["key"].startswith("ne:") for b in rows) else None),

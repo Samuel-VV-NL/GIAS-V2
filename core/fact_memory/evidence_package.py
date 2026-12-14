@@ -1122,6 +1122,13 @@ papers/, databases/ and data/ beside it can also be opened on their own.
 {use}
 """
 
+# Databases the user switched off (#238): their facts, files and counts are not in the package.
+_SWITCHED_OFF = """
+{dbs} switched off: the user left {dbs} out of this workspace, so its facts,
+replies and counts are not in this package. Nothing was deleted in GIAS.
+data/build_log.json still counts every source the fact memory was built from.
+"""
+
 # Which download this is (#213): said in the README and on index.html's overview.
 _FOR_SHARING = """
 Made for sharing: a paper GIAS found online comes as its citation and the
@@ -1367,7 +1374,9 @@ def build_package(workspace: Path, universal_id: str, out_path: Path, report_pdf
         # What index.html shows: every fact, source and topic, which papers have a
         # text to load, and each source's files (index.html reads it with <script src>, #209).
         put(f"{_DATA}/index.js", f"window.GIAS_DATA = {_js({**export_index(memory), 'texts': sorted(texts), 'files': listing, 'own_use': full_text})};\n")
-        put("README.txt", _README.format(species=species, use=_FOR_OWN_USE if full_text else _FOR_SHARING))
+        off = memory.get("switched_off") or []
+        put("README.txt", _README.format(species=species, use=_FOR_OWN_USE if full_text else _FOR_SHARING)
+            + (_SWITCHED_OFF.format(dbs=" and ".join(off)) if off else ""))
         put(f"{_DATA}/README.txt", _DATA_README)
         fact_rows = _export_facts(memory)
         put(f"{_DATA}/facts.jsonl", "".join(json.dumps(e, ensure_ascii=False, default=str) + "\n"

@@ -54,6 +54,7 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "provenance": views.provenance(memory),
         # The same graph as the report package's overview (index.html, #211); a click opens a dot's facts (#197).
         "graph": provenance_graph_html(memory, report_topics=report_topics, click_input=GRAPH_INPUT),
+        "switched_off": memory["switched_off"],  # #238
     }
     # Charts from the same rows (#142); each keeps its table as fallback and for reading.
     data["figures"] = {
@@ -309,6 +310,7 @@ def insights_ui(data: dict):
     return ui.div(
         sec("Insights", shell.help_icon(
             "Built by code from the fact memory: every number traces to a database record or a paper passage.")),
+        shell.switched_off_note(data.get("switched_off"), "of every number, chart and the graph below"),
         numbers_ui(data["numbers"]),
         ui.layout_columns(
             ui.card(ui.card_header("Where the facts come from"), figure_ui(fig["overview"], overview_ui(data["overview"]))),

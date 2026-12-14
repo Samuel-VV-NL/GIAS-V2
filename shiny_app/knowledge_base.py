@@ -100,6 +100,7 @@ def distribution_summary(universal_id: str) -> dict | None:
         # Each fact chip's readable source (#237).
         "facts": fact_cites(memory, {f for rows in cs["statements"].values() for s in rows for f in s["fact_ids"]}
                             | {f for r in cs["conflicts"] for side in r["sides"] for f in side["fact_ids"]}),
+        "switched_off": memory["switched_off"],  # #238
     }
 
 
@@ -199,7 +200,8 @@ def write_map_figures(universal_id: str, folder: Path) -> dict:
     return written
 
 
-def extras(species_name: str, universal_id: str, fields: dict, sources: list, synonyms: list) -> dict:
+def extras(species_name: str, universal_id: str, fields: dict, sources: list, synonyms: list,
+           switched_off: tuple = ()) -> dict:
     """Everything beyond the topic facts, from local files: identity
     variants and conflicts, distribution summary, source metrics and links."""
     identity = fields.get("taxonomic_identity") or {}
@@ -214,6 +216,7 @@ def extras(species_name: str, universal_id: str, fields: dict, sources: list, sy
         "distribution": distribution_summary(universal_id),
         "metrics": compute_overview_metrics(fields, synonyms, sources),
         "links": get_all_database_links_with_species(universal_id),
+        "switched_off": list(switched_off),  # #238: listed as switched off, not as "no data"
     }
 
 
@@ -347,7 +350,10 @@ def map_ui(view, summary: dict | None):
         ui.card_header("Distribution & status ",
                        shell.help_icon(_map_help(meta, summary), popover=True, title="Reading the map", placement="bottom")),
         ui.div(
-            ui.div(ui.navset_underline(*panels), legend, class_="gias-map-main"),
+            ui.div(ui.navset_underline(*panels), legend,
+                   shell.switched_off_note((summary or {}).get("switched_off"),
+                                           "of this map (no GBIF records, no GBIF checklist statements)"),
+                   class_="gias-map-main"),
             ui.div(ui.div(HOVER_IDLE, class_="gias-map-hover", data_idle=HOVER_IDLE, aria_hidden="true"),
                    prefilled(ui.output_ui("map_country_panel"), country_panel(summary, None)),
                    prefilled(ui.output_ui("map_country_gbif"), country_gbif_start(summary)), class_="gias-map-side"),
@@ -595,7 +601,8 @@ def sources_ui(ext: dict, cabi):
                            *(buttons or [ui.span("data found · no direct link", class_="gias-muted fst-italic")]),
                            class_="d-flex flex-wrap align-items-center gap-1 mb-1"))
     for db in metrics.get("sources_no_data", []):
-        rows.append(ui.div(ui.strong(f"{db}:", class_="gias-db-name gias-muted"), ui.span("no data", class_="gias-muted fst-italic"), class_="mb-1"))
+        state = "switched off (left out here; nothing deleted)" if db in ext.get("switched_off", []) else "no data"
+        rows.append(ui.div(ui.strong(f"{db}:", class_="gias-db-name gias-muted"), ui.span(state, class_="gias-muted fst-italic"), class_="mb-1"))
     return ui.card(
         ui.card_header(ui.span("Sources · searched ", ui.strong(str(n)), f" name {'variant' if n == 1 else 'variants'} ",
                                shell.help_icon(", ".join(metrics.get("synonym_list", [])) or "No variants"))),

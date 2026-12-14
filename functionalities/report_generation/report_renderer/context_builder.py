@@ -201,6 +201,8 @@ def build_report_context(
         "figures": figures,
         # index.html only (#209, #211): the overview's provenance graph
         "export": export,
+        # Databases the user switched off (#238): left out of every part, said so up front.
+        "switched_off": (memory or {}).get("switched_off", []),
     }
 
 

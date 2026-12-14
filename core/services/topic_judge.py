@@ -140,7 +140,7 @@ def judge_unplaced_facts(workspace: Path, uid: str, generator=None) -> int:
     """
     from core.fact_memory import load_memory
     try:
-        memory = load_memory(workspace, uid)
+        memory = load_memory(workspace, uid, all_sources=True)  # judge every source (#238)
         known = load_judgements(workspace, uid)
         todo: Dict[str, dict] = {}
         for rec in memory["evidence"]:

@@ -115,7 +115,7 @@ def judge_unsettled_places(workspace: Path, uid: str, generator=None) -> int:
     """
     from core.fact_memory import load_memory
     try:
-        memory = load_memory(workspace, uid)
+        memory = load_memory(workspace, uid, all_sources=True)  # judge every source (#238)
         known = load_judgements(workspace, uid)
         quotes = {e["fact_id"]: e.get("quote") for e in memory["evidence"]}
         places = sorted({(judgement_key(o), o["slots"]["place"], quotes.get(o.get("derived_from")))

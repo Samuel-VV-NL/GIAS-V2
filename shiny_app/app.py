@@ -25,6 +25,7 @@ import itertools
 import logging
 import re
 import socket
+import uuid
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -51,7 +52,7 @@ from core.utils.session_context import (
 )
 from functionalities.data_aggregation.pipeline import DATABASE_NAMES
 from functionalities.report_generation.report_renderer.phylopic import fetch_silhouette
-from core.fact_memory import load_memory, views
+from core.fact_memory import databases_off, load_memory, set_database_off, views
 from core.services.topic_judge import judge_unplaced_facts
 from core.fact_memory.evidence_package import build_package, own_use_adds
 from core.monitoring import compute
@@ -373,6 +374,7 @@ app_ui = ui.page_sidebar(
                              shell.help_button("report")),
                 ),
                 ui.output_ui("report_merge_banner"),
+                ui.output_ui("report_switch_note"),  # #238
                 ui.layout_sidebar(
                     ui.sidebar(
                         ui.div("1 · Topics in report", class_="gias-step-title"),
@@ -447,6 +449,7 @@ def _kb_memory_data(species_name: str, universal_id: str) -> dict:
         # EASIN's EU IAS Regulation flag, as the database sent it.
         "eu_concern": any(e["field"] == "is_eu_concern" and e["value"] is True and e["status"] == "kept"
                           for e in memory["evidence"]),
+        "switched_off": memory["switched_off"],  # databases the user switched off (#238)
     }
 
 
@@ -735,6 +738,19 @@ def server(input, output, session):
             asyncio.to_thread(run_in_workspace, ws, get_species_image_url, species_name, universal_id),
         )
         return {**data, "image_url": image_url}
+
+    @reactive.effect
+    @reactive.event(input.use_gbif, ignore_init=True)
+    async def _switch_gbif():
+        """The workspace's GBIF switch (#238): store it, then a new knowledge-base
+        revision reloads every view and redraws the maps without GBIF (or with it)."""
+        on = input.use_gbif()
+        ws = workspace_id()
+        base = await asyncio.to_thread(run_in_workspace, ws, get_session_cache_base)
+        if ("GBIF" not in databases_off(base)) == on:
+            return  # the redrawn switch reporting the value it was drawn with
+        await asyncio.to_thread(set_database_off, base, "GBIF", not on)
+        STATE.update(ws, kb_revision=uuid.uuid4().hex[:8])
 
     @reactive.calc
     async def fact_counts():
@@ -1441,6 +1457,14 @@ def server(input, output, session):
         ui.update_action_button("search", disabled=running or not (input.species() or "").strip())
 
     @render.ui
+    async def report_switch_note():
+        """What a report built now leaves out (#238); the report says it again inside."""
+        kb_revision()  # the switch bumps it
+        ws = workspace_id()
+        off = await asyncio.to_thread(run_in_workspace, ws, lambda: databases_off(get_session_cache_base(create=False)))
+        return shell.switched_off_note(off, "of a report built now and its package; the report says so inside")
+
+    @render.ui
     def report_merge_banner():
         deltas = research_view().get("report_merge_deltas") or {}
         if not deltas.get("total"):
@@ -1615,7 +1639,7 @@ def server(input, output, session):
         ws = workspace_id()
         synonyms = STATE.get(ws).get("synonyms_searched", [])
         return await asyncio.to_thread(run_in_workspace, ws, knowledge_base.extras, species_name, universal_id,
-                                       data["fields"], data["sources"], synonyms)
+                                       data["fields"], data["sources"], synonyms, tuple(data["switched_off"]))
 
     @reactive.calc
     async def kb_cabi():
@@ -1652,6 +1676,7 @@ def server(input, output, session):
                 "Everything collected about this species, by topic. Every fact keeps its source.",
                 actions=(shell.help_button("knowledge_base"),),
             ),
+            shell.source_switch_ui(data["switched_off"]),
             knowledge_base.identity_ui(species_name, data["tax_data"], data["image_url"], fields, ext),
             ui.div(
                 f"⚠ Synonym lookup was incomplete — {', '.join(s.split(':')[0] for s in failed)} could not be reached. "
