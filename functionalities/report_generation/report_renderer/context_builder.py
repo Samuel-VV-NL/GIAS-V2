@@ -98,6 +98,7 @@ def build_report_context(
     figures = _figures(memory, assets_dir)
     chapter_links = _chapter_links(memory, cites)
     _link_database_replies(references, memory)
+    interactions = _interactions(memory)
 
     # --- sections (Layer-1 order) ----------------------------------------
     sections = []
@@ -124,6 +125,10 @@ def build_report_context(
         countries = _shorten(blocks, figures)
         if countries:
             appendix_countries = countries
+        if cat == "species_interactions" and interactions:
+            # The tagger's rows (#268): the chapter shows even when no passage is filed under it.
+            blocks["interaction_lines"] = interactions["lines"]
+            blocks["tables"].append(interactions["table"])
         # Paper passages the summary does not cite: counted, and one click away in the package.
         uncited = [e for entries in fields.values() if isinstance(entries, list)
                    for e in entries if isinstance(e, dict)
@@ -284,6 +289,30 @@ def _figures(memory: Optional[dict], assets_dir: Path) -> Dict[str, Dict[str, An
     except Exception as e:
         logger.warning("Report figures failed: %s", e)
         return {}
+
+
+def _interactions(memory: Optional[dict]) -> Optional[Dict[str, Any]]:
+    """Species Interactions in the report (#268, Sam's view D + A): one line per kind of
+    interaction, then every partner grouped by kind, each with its paper and pages.
+    From the passage tagger's rows, whatever topic their passages are filed under."""
+    from core.fact_memory import views
+    rows = views.interactions(memory) if memory else []
+    if not rows:
+        return None
+    order = {role: i for i, (_, roles) in enumerate(views.INTERACTION_LINES) for role in roles}
+    rows = sorted(rows, key=lambda r: (r["negated"], order.get(r["role"], 99), r["organism"].lower()))
+    return {
+        "lines": views.interaction_lines(rows),
+        "table": {
+            "caption": "Every partner the papers name",
+            "columns": ["Partner", "What it is", "How", "Page", "Paper"],
+            "rows": [[r["organism"] + (" (said not to)" if r["negated"] else ""), r["kind"] or "",
+                      views.ROLE_TEXT.get(r["role"], r["role"]), ", ".join(map(str, r["pages"])), r["source"]]
+                     for r in rows],
+            "source_col": 4,
+            "total": len(rows),
+        },
+    }
 
 
 def _chapter_links(memory: Optional[dict], cites: Dict[str, Dict[str, Any]]) -> Callable[[str], Dict[str, Any]]:

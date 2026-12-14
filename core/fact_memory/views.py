@@ -516,6 +516,48 @@ def interactions_view(memory: dict) -> dict:
     return {"partners": interactions(memory), "statements": interaction_statements(memory)}
 
 
+# What the other organism is to the species, in plain words (roles: passage_tagger.ORGANISM_ROLES).
+ROLE_TEXT = {"prey": "eaten by the species", "predator": "eats the species", "competitor": "competes with it",
+             "parasite": "parasite of the species", "pathogen": "pathogen: infects it, or the species carries it",
+             "host": "host: the species or what it carries lives on it", "hybridises": "hybridises with it",
+             "mutualist": "both benefit", "other": "other interaction"}
+# One management line per kind of interaction (#268, Sam's view D). The first four are
+# said even when empty ("none named in the merged papers"); the others only when present.
+INTERACTION_LINES = (("Eats", ("prey",)), ("Is eaten by", ("predator",)), ("Competes with", ("competitor",)),
+                     ("Parasites and diseases it has or carries", ("parasite", "pathogen")),
+                     ("Hosts of it or of what it carries", ("host",)), ("Hybridises with", ("hybridises",)),
+                     ("Both benefit", ("mutualist",)), ("Other interactions", ("other",)))
+_ALWAYS_SAID = 4
+
+
+def interaction_lines(rows: List[dict]) -> List[dict]:
+    """`interactions` rows as one line per kind (#268): its partners (name, kind; one
+    name per partner however many papers name it), how many passages and papers
+    name them, and the fact ids a click opens. A denied interaction goes on its own
+    last line, "Said not to happen" (with how), never on its kind's line."""
+    def line(label: str, chosen: List[dict], with_how: bool = False) -> dict:
+        partners, seen = [], set()
+        for r in chosen:
+            key = (r["organism"].lower(), r["role"] if with_how else None)
+            if key not in seen:
+                seen.add(key)
+                partners.append({"name": r["organism"], "kind": r["kind"],
+                                 **({"how": ROLE_TEXT.get(r["role"], r["role"])} if with_how else {})})
+        ids = sorted({f for r in chosen for f in r["fact_ids"]})
+        return {"label": label, "partners": partners, "passages": len(ids),
+                "papers": len({r["source"] for r in chosen}), "fact_ids": ids}
+
+    out = []
+    for i, (label, roles) in enumerate(INTERACTION_LINES):
+        chosen = [r for r in rows if r["role"] in roles and not r["negated"]]
+        if chosen or i < _ALWAYS_SAID:
+            out.append(line(label, chosen))
+    denied = [r for r in rows if r["negated"]]
+    if denied:
+        out.append(line("Said not to happen", denied, with_how=True))
+    return out
+
+
 def impacts(memory: dict) -> List[dict]:
     """EASIN impact by sector: negative and positive level as sent. GBIF's impact
     texts name no sector; they stay facts of the Impacts chapter, not rows here (#249)."""

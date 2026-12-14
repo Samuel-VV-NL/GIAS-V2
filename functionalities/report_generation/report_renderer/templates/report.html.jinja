@@ -272,6 +272,13 @@
       {% endif %}
       {% endif %}
       {% for f in sec.figures %}{{ chart(f) }}{% endfor %}
+      {#- Species Interactions (#268): one line per kind, an empty key kind said out loud -#}
+      {% if sec.interaction_lines %}
+      <h3 class="blk">What it does to other species, and they to it</h3>
+      <table class="kv interaction-lines">
+        {% for l in sec.interaction_lines %}<tr><td>{{ l.label }}</td><td>{% if l.partners %}{% for p in l.partners %}{% if p.kind in ('species', 'genus') %}<i>{{ p.name }}</i>{% else %}{{ p.name }}{% endif %}{% if p.how %} ({{ p.how }}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %} <span class="omitted">· {{ l.passages }} passage{{ 's' if l.passages != 1 }}, {{ l.papers }} paper{{ 's' if l.papers != 1 }}</span>{% else %}<span class="omitted">none named in the merged papers</span>{% endif %}</td></tr>{% endfor %}
+      </table>
+      {% endif %}
 
 
       {# Layer 2 deduped database values the summary does not state, each with its sources #}

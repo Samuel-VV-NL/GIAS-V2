@@ -181,6 +181,9 @@ a.src{ text-decoration:none; }                      /* chip is a link → no und
 .kv td{ padding:6px 9px; border-bottom:1px solid var(--line-soft); vertical-align:top; overflow-wrap:break-word; hyphens:auto; }
 .kv td:first-child{ font-family:var(--mono); font-size:8.5pt; letter-spacing:.05em; text-transform:uppercase; color:var(--slate); width:36%; }
 .kv td:last-child{ font-weight:600; color:var(--ink); }
+/* Species Interactions lines (#268): partner names read as text, not as one bold value */
+.interaction-lines td:first-child{ width:30%; }
+.interaction-lines td:last-child{ font-weight:400; }
 
 /* ============================================================
    5 · RESEARCH EVIDENCE   (extracted_data, is_research_data)
