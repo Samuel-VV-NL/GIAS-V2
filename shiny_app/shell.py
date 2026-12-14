@@ -105,10 +105,31 @@ HEAD = ui.head_content(
             if (iso2) window.giasShowCountry(el.dataset.uid, iso2);
           }, true);
           function bg() { return el.querySelector('.geo .layer.bg rect'); }  // takes every pointer event
-          el.on('plotly_hover', function () { var b = bg(); if (b) b.style.cursor = 'pointer'; });
-          el.on('plotly_unhover', function () { var b = bg(); if (b) b.style.cursor = ''; });
+          el.on('plotly_hover', function (ev) {
+            var b = bg(); if (b) b.style.cursor = 'pointer';
+            var p = ev.points.filter(function (pt) { return pt.customdata; })[0];
+            if (p) hoverInfo(el, p.customdata);
+          });
+          el.on('plotly_unhover', function () { var b = bg(); if (b) b.style.cursor = ''; hoverInfo(el, null); });
         });
     });
+  }
+  // A hovered country's name, status and what each source says go to the box above
+  // the country panel (#237): Plotly's own label (hidden in gias.css) covered the
+  // country. Rows: [iso2, status, sources] for a country with data, [iso2] for grey
+  // land; the browser names the country from its code, so maps drawn before this
+  // read the same. Text only, never HTML.
+  var regionNames = null;
+  try { regionNames = new Intl.DisplayNames(['en'], {type: 'region'}); } catch (e) { /* the code stays */ }
+  function hoverInfo(el, row) {
+    var card = el.closest('.gias-map-card'), box = card && card.querySelector('.gias-map-hover');
+    if (!box) return;
+    if (!row) { box.textContent = box.dataset.idle; return; }
+    var name = document.createElement('strong');
+    try { name.textContent = regionNames ? regionNames.of(row[0]) : row[0]; } catch (e) { name.textContent = row[0]; }
+    var says = row.length > 2 ? [row[1], row[2]].filter(Boolean).join(' · ')
+                              : 'No source GIAS collected names this country.';
+    box.replaceChildren(name, document.createElement('br'), document.createTextNode(says));
   }
   // The country under the pointer, by the browser's own hit test on the drawn country
   // shapes. A shape's datum is its point (index i); its trace (customdata: iso2 first)

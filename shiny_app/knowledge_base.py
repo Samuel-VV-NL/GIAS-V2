@@ -36,7 +36,9 @@ from shiny_app.shell import set_input_js
 
 # Categories left out of the topic grid.
 NOT_TOPICS = ("taxonomic_identity", "data_metadata", "needs_review")
-FACT_INPUT = "kb_fact"  # a fact chip in the map's country panel sends its fact id here (#237)
+FACT_INPUT = "kb_fact"  # a source chip in the map's country panel sends its fact ids here (#237)
+# The box above the country panel that a hovered country fills (#237): no label over the map.
+HOVER_IDLE = "Point at a country to see its status here. Click it to see where each statement comes from."
 RANKS = ["genus", "family", "order", "class", "phylum", "kingdom"]
 _DB_COLORS = {"GBIF": "#4A90A4", "WRiMS": "#006BA6", "IUCN": "#22c55e", "EASIN": "#9333ea",
               "AquaNIS": "#0891b2", "CABI": "#5c8a00"}
@@ -355,7 +357,8 @@ def map_ui(view, summary: dict | None):
             ui.div(ui.navset_underline(*panels), legend,
                    ui.div(meta["note"], class_="gias-muted small") if meta.get("note") else None,
                    class_="gias-map-main"),
-            ui.div(prefilled(ui.output_ui("map_country_panel"), country_panel(summary, None)),
+            ui.div(ui.div(HOVER_IDLE, class_="gias-map-hover", data_idle=HOVER_IDLE, aria_hidden="true"),
+                   prefilled(ui.output_ui("map_country_panel"), country_panel(summary, None)),
                    prefilled(ui.output_ui("map_country_gbif"), country_gbif_start(summary)), class_="gias-map-side"),
             class_="gias-map-grid",
         ),
@@ -390,8 +393,8 @@ def country_panel(summary: dict | None, choice: dict | None):
                 ui.span(LEGEND_LABELS[status], class_="gias-status-chip", style=f"--status:{COLOR_MAP[status]};"),
                 _conflict_box(record, summary["facts"]) if record and record["verdict"] == "conflict" else None,
                 ui.div("What each source says", class_="gias-eyebrow-sm mt-3"),
-                ui.p("Each chip is one fact GIAS keeps: a passage from a paper or a database record. "
-                     "Click it to read it; the code is its fact id.", class_="gias-muted small mb-0"),
+                ui.p("Each chip says where a statement comes from: a paper and its page, or a database. "
+                     "Click it to read the passage or record.", class_="gias-muted small mb-0"),
                 *_source_statements(statements, summary["labels"], iso2, summary["facts"])]
     # The output wrapper has no box of its own (display: contents), so the panel is this div.
     return ui.div(ui.div("Country details", class_="gias-eyebrow-sm"), *body,
@@ -403,19 +406,25 @@ def _status_chip(status: str):
     return ui.span(SHORT_LABELS.get(status, status), class_="gias-status-chip", style=f"--status:{COLOR_MAP[status]};")
 
 
-def _fact_ids(ids: list, facts: dict, status: str, shown: int = 3):
-    """One chip per fact, named by its source (#237): a paper with its page, a
-    database with its word for the status ("WRiMS: Introduced"), the fact id
-    small after it. A click opens the fact. The first few, the rest behind "+N more"."""
+def _source_chips(ids: list, facts: dict, status: str, shown: int = 3):
+    """Where a statement comes from (#237), one chip per source: a paper with its
+    page ("Loureiro et al. 2015, p. 8"), a database with its statement ("WRiMS:
+    Introduced"). No fact ids on screen (Sam, 2026-12-14): they ride only in the
+    click, which opens every passage or record behind the chip. The first few,
+    the rest behind "+N more"."""
     from functionalities.report_generation.distribution_map import SHORT_LABELS
-
-    def chip(f: str):
-        fact = facts.get(f) or {"cite": "Fact", "paper": True}
+    groups: dict = {}
+    for f in ids:
+        fact = facts.get(f) or {"cite": "Source", "paper": True}
         cite = fact["cite"] if fact["paper"] else f"{fact['cite']}: {SHORT_LABELS.get(status, status)}"
-        return ui.tags.button(ui.span(cite, class_="gias-fact-cite"), ui.tags.code(f, class_="gias-fact-id"),
-                              type="button", class_="gias-fact-chip", title=f"Open {cite}",
-                              onclick=set_input_js(FACT_INPUT, f))
-    chips = [chip(f) for f in ids]
+        groups.setdefault((cite, fact["paper"]), []).append(f)
+
+    def chip(cite: str, paper: bool, group: list):
+        many = f"{len(group)} {'passages' if paper else 'records'}" if len(group) > 1 else ""
+        return ui.tags.button(cite, ui.span(f"· {many}", class_="gias-muted") if many else None, type="button",
+                              class_="gias-fact-chip", title=f"Read the {many or ('passage' if paper else 'record')}",
+                              onclick=set_input_js(FACT_INPUT, group))
+    chips = [chip(cite, paper, group) for (cite, paper), group in groups.items()]
     more = ui.tags.details(ui.tags.summary(f"+{len(chips) - shown} more"), *chips[shown:]) if len(chips) > shown else None
     return ui.span(*chips[:shown], more, class_="gias-fact-ids")
 
@@ -426,7 +435,7 @@ def _conflict_box(record: dict, facts: dict):
     sides = [s for s in record["sides"] if s["value"] in ("NATIVE", "INTRODUCED")]
     return ui.div(
         ui.strong("Sources disagree: native or introduced"),
-        *[ui.div(_status_chip(value), *[ui.span(shown_as(s["source"]), " ", _fact_ids(s["fact_ids"], facts, value), class_="gias-side")
+        *[ui.div(_status_chip(value), *[ui.span(shown_as(s["source"]), " ", _source_chips(s["fact_ids"], facts, value), class_="gias-side")
                                        for s in sides if s["value"] == value], class_="gias-statement")
           for value in ("NATIVE", "INTRODUCED")],
         ui.p("GIAS shows both sides and does not pick one.", class_="gias-muted small mb-0"),
@@ -452,7 +461,7 @@ def _source_statements(statements: list, labels: dict, iso2: str, facts: dict) -
         for status, g in sorted(by_status.items(), key=lambda kv: -STATUS_PRIORITY[kv[0]]):
             places = " · ".join(g["places"][:3]) + (f" · +{len(g['places']) - 3} more" if len(g["places"]) > 3 else "")
             rows.append(ui.div(_status_chip(status), ui.span(places, class_="gias-muted small") if places else None,
-                               _fact_ids(g["fact_ids"], facts, status), class_="gias-statement"))
+                               _source_chips(g["fact_ids"], facts, status), class_="gias-statement"))
         blocks.append(ui.div(ui.div(who, class_="gias-source-name", title=who), *rows, class_="gias-source-block"))
     return blocks
 

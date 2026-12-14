@@ -1081,26 +1081,37 @@ def fact_cites(memory: dict, fact_ids) -> Dict[str, dict]:
     return cites
 
 
-def fact_html(memory: dict, fact_id) -> Optional[tuple[str, str]]:
-    """(title, body HTML) for one fact opened from the Knowledge base map's panel
-    (#237): what it says, the passage or database record it came from, its source
-    and id. None unless `fact_id` names a fact of this memory: it comes from the browser."""
-    e = next((r for r in memory["evidence"] if r["fact_id"] == fact_id), None) if isinstance(fact_id, str) else None
-    if e is None:
+def fact_html(memory: dict, fact_ids) -> Optional[tuple[str, str]]:
+    """(title, body HTML) for the facts behind one source chip of the Knowledge
+    base map's panel (#237): each one's passage or database record, and why it
+    is not counted if it is not, then the source. No fact ids in the text (Sam,
+    2026-12-14). None unless the ids name facts of this memory: they come from
+    the browser (a list of ids, or one id)."""
+    ids = [fact_ids] if isinstance(fact_ids, str) else list(fact_ids) if isinstance(fact_ids, (list, tuple)) else []
+    wanted = {f for f in ids[:500] if isinstance(f, str)}
+    rows = [e for e in memory["evidence"] if e["fact_id"] in wanted]
+    if not rows:
         return None
-    src = next((s for s in memory["sources"] if s["source_id"] == e["source_id"]), {})
-    where = f"{(e['field'] or 'other').replace('_', ' ')} · {_topic_label(e['topic']) or 'no topic'}"
-    if e["source_type"] == "literature":
-        said = (f"<p>{html.escape(_readable(e['value']))}</p><h2>Passage</h2>"
-                f"<blockquote>{html.escape(_passage_text(e))}</blockquote><p class='muted'>{html.escape(_citation(src))}</p>")
-    else:
-        link = f' <a href="{html.escape(src["url"])}" target="_blank" rel="noopener">Open in {html.escape(e["db"])}</a>' \
+    counted, sources = {f["fact_id"] for f in facts(memory)}, {s["source_id"]: s for s in memory["sources"]}
+
+    def one(e: dict) -> str:
+        where = f"{(e['field'] or 'other').replace('_', ' ')} · {_topic_label(e['topic']) or 'no topic'}"
+        said = (f"<p>{html.escape(_readable(e['value']))}</p><blockquote>{html.escape(_passage_text(e))}</blockquote>"
+                if e["source_type"] == "literature" else f"<p>{html.escape(_readable(e['value']))}</p>")
+        left_out = "" if e["fact_id"] in counted else \
+            f"<p class='muted'>Not counted in the knowledge base: {html.escape(_not_counted_reason(e))}.</p>"
+        return f"<section><p class='muted'>{html.escape(where)}</p>{said}{left_out}</section>"
+
+    def source(sid: str) -> str:
+        src = sources.get(sid, {})
+        if src.get("source_type") == "literature":
+            return f"<p>{html.escape(_citation(src))}</p>"
+        link = f' <a href="{html.escape(src["url"])}" target="_blank" rel="noopener">Open it there</a>' \
             if src.get("url") else ""
-        said = f"<h2>Database record</h2><p>{html.escape(_readable(e['value']))}</p><p class='muted'>{html.escape(e['db'] or '')}{link}</p>"
-    counted = "" if e["fact_id"] in {f["fact_id"] for f in facts(memory)} else \
-        f"<p class='muted'>Not counted in the knowledge base: {html.escape(_not_counted_reason(e))}.</p>"
-    return (fact_cites(memory, [fact_id])[fact_id]["cite"],
-            f"<p class='muted'>{html.escape(where)}</p>{said}{counted}<p class='muted'>Fact id {html.escape(fact_id)}</p>")
+        return f"<p>{html.escape(src.get('db') or src.get('label') or '')}{link}</p>"
+
+    return (fact_cites(memory, [rows[0]["fact_id"]])[rows[0]["fact_id"]]["cite"],
+            "".join(map(one, rows)) + "<h2>Source</h2>" + "".join(source(s) for s in dict.fromkeys(e["source_id"] for e in rows)))
 
 
 _README = """GIAS evidence package: {species}

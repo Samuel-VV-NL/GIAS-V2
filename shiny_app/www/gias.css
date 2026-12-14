@@ -320,6 +320,10 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 @container (min-width: 760px){ .gias-map-grid{ grid-template-columns:minmax(0, 2.2fr) minmax(0, 1fr); } }
 .gias-map-main{ min-width:0; }
 .gias-map-side{ min-width:0; display:flex; flex-direction:column; gap:.75rem; }
+/* A hovered country's status, above the panel; Plotly's own label would cover the country (#237). */
+.gias-map-card .gias-map-plot .hoverlayer{ display:none; }
+.gias-map-hover{ min-width:0; height:calc(4.5em + 1rem + 2px); padding:.5rem .75rem; line-height:1.5; border:1px dashed var(--line); border-radius:8px;
+  font-size:.85rem; color:var(--ink-2); overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
 /* GBIF's records in the clicked country (#237), under its panel. */
 .gias-country-gbif{ min-width:0; padding:.75rem; border:1px solid var(--line); border-radius:8px; background:var(--paper); overflow-wrap:anywhere; }
 .gias-country-gbif .gias-country-close-up{ width:100%; aspect-ratio:3 / 2; margin-top:.25rem; }
@@ -353,13 +357,11 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
 .gias-source-block{ margin-top:.6rem; min-width:0; }
 .gias-source-name{ font-weight:600; font-size:.9rem; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .gias-fact-ids{ display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:.25rem; min-width:0; }
-.gias-fact-id{ font-size:.75rem; color:var(--ink-2); background:var(--surface); border:1px solid var(--line); border-radius:3px; padding:0 .3rem; }
-/* A fact named by its source, its id small after it; opens the fact (#237). */
+/* Where a statement comes from; opens its passages or records (#237). No fact ids on screen. */
 .gias-fact-chip{ display:inline-flex; align-items:baseline; gap:.3rem; min-width:0; max-width:100%; padding:.05rem .4rem; font-size:.8rem;
   color:var(--ocean-700); background:var(--surface); border:1px solid var(--line); border-radius:6px; cursor:pointer; text-align:left; }
 .gias-fact-chip:hover, .gias-fact-chip:focus-visible{ border-color:var(--cyan); background:var(--cyan-wash); }
-.gias-fact-cite{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.gias-fact-chip .gias-fact-id{ border:0; background:none; padding:0; font-size:.7rem; flex-shrink:0; }
+
 .gias-fact-ids details{ display:inline; }
 .gias-fact-ids summary{ display:inline; cursor:pointer; font-size:.78rem; color:var(--ocean); }
 .gias-fact-ids details[open]{ display:flex; flex-wrap:wrap; gap:.25rem; flex-basis:100%; }
