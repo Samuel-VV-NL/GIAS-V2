@@ -99,9 +99,18 @@ def arrival(rows: List[dict], eu_named: Optional[set] = None) -> Figure:
                      "years": f"{start}" if end == start else f"{start}–{end}"})
     order = sorted({d["country"] for d in data}, key=lambda c: min(d["start"] for d in data if d["country"] == c))
     sources = sorted({d["source"] for d in data})
+    # One lane per source inside a country row, centred (#257): a dot never hides another
+    # source's dot in the same year (Spain 1973: EASIN and AquaNIS), and a row with one
+    # source stays on its label. n sources take every other slot of 2L-1, L the most in a row.
+    in_row = {c: [s for s in sources if any(d["country"] == c and d["source"] == s for d in data)] for c in order}
+    lanes = max(len(v) for v in in_row.values())
+    for d in data:
+        row = in_row[d["country"]]
+        d["slot"] = lanes - len(row) + 2 * row.index(d["source"])
     colour = alt.Color("source:N", scale=_scale(sources), title=None)
     base = alt.Chart(alt.Data(values=data)).encode(
-        y=alt.Y("country:N", sort=order, title=None, axis=alt.Axis(grid=False)))
+        y=alt.Y("country:N", sort=order, title=None, axis=alt.Axis(grid=False)),
+        yOffset=alt.YOffset("slot:O", scale=alt.Scale(domain=list(range(2 * lanes - 1)))))
     ranges = base.transform_filter("datum.end > datum.start").mark_rule(strokeWidth=2).encode(
         x="start:Q", x2="end:Q", color=colour)
     dots = base.mark_point(size=110, filled=False, strokeWidth=2, opacity=1).encode(
@@ -111,8 +120,8 @@ def arrival(rows: List[dict], eu_named: Optional[set] = None) -> Figure:
         # Filled dot: one year. Hollow dot on a line: the record gives a range; the dot is its middle.
         fill=alt.condition("datum.end == datum.start", colour, alt.value("white")),
         tooltip=[alt.Tooltip("place:N", title="Place"), alt.Tooltip("years:N", title="Year"),
-                 alt.Tooltip("source:N", title="Database")])
-    chart = (ranges + dots).properties(width="container", height=max(80, 30 * len(order)))
+                 alt.Tooltip("source:N", title="Source")])
+    chart = (ranges + dots).properties(width="container", height=max(80, len(order) * max(30, 14 * lanes)))
     first = min(data, key=lambda d: d["start"])
     takeaway = (f"First dated introduction: {first['country']}, {first['years']} ({first['source']}). "
                 f"{len(order)} countries have a dated introduction, from {len(sources)} source"
