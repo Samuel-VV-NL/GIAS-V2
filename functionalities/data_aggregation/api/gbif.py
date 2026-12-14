@@ -314,25 +314,26 @@ TILE_PX = 1024
 
 
 def get_density_image(taxon_key: int, lon: Tuple[float, float], lat: Tuple[float, float],
-                      zoom: int) -> Optional[bytes]:
+                      zoom: int, cells: bool = False) -> Optional[bytes]:
     """PNG of every georeferenced GBIF occurrence record in a lon/lat box (#175).
 
     GBIF draws the records itself (Maps API density tiles), so the map shows all
     of them, not a sample. Style `blueHeat.point`: unbinned points, blue as the
-    map's GBIF colour. The tiles are stitched and cropped to the box. None in
-    test mode or when GBIF does not answer.
+    map's GBIF colour. `cells`: GBIF's hexagon cells (`bin=hex`, `blue.marker`),
+    readable at any density, for a country's close-up (#252). The tiles are
+    stitched and cropped to the box. None in test mode or when GBIF does not answer.
     """
     if TEST_MODE:
         return None
     try:
-        return _density_png(taxon_key, tuple(lon), tuple(lat), zoom)
+        return _density_png(taxon_key, tuple(lon), tuple(lat), zoom, cells)
     except requests.exceptions.RequestException:
         record_failure("density_map")
         return None
 
 
 @lru_cache(maxsize=32)
-def _density_png(taxon_key: int, lon: tuple, lat: tuple, zoom: int) -> bytes:
+def _density_png(taxon_key: int, lon: tuple, lat: tuple, zoom: int, cells: bool = False) -> bytes:
     """The stitched, cropped image; cached per app process, so the Knowledge base
     map and the report map of a species fetch the tiles once. A failed request
     raises, so it is not cached."""
@@ -340,12 +341,15 @@ def _density_png(taxon_key: int, lon: tuple, lat: tuple, zoom: int) -> bytes:
     xs = range(int((lon[0] + 180) // deg), int((lon[1] + 180 - 1e-9) // deg) + 1)
     ys = range(int((90 - lat[1]) // deg), int((90 - lat[0] - 1e-9) // deg) + 1)
     canvas = Image.new("RGBA", (len(xs) * TILE_PX, len(ys) * TILE_PX))
+    style = ({"bin": "hex", "hexPerTile": 50, "style": "blue.marker"} if cells else {"style": "blueHeat.point"})
     for i, x in enumerate(xs):
         for j, y in enumerate(ys):
             response = http_get(f"{MAPS_API}/{zoom}/{x}/{y}@2x.png",
-                                params={"srs": "EPSG:4326", "taxonKey": taxon_key, "style": "blueHeat.point"},
+                                params={"srs": "EPSG:4326", "taxonKey": taxon_key, **style},
                                 headers=HEADERS, timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
+            if response.status_code == 204 or not response.content:  # a tile with no records (hexagon cells): left empty
+                continue
             canvas.paste(Image.open(io.BytesIO(response.content)).convert("RGBA"), (i * TILE_PX, j * TILE_PX))
     px = TILE_PX / deg  # pixels per degree
     west, north = xs[0] * deg - 180, 90 - ys[0] * deg

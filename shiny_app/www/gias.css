@@ -331,6 +331,10 @@ a.gias-step:hover{ background:rgba(255,255,255,.08); color:#fff; }
   font-size:.85rem; color:var(--ink-2); overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
 /* GBIF's records in the clicked country (#237), under its panel. */
 .gias-country-gbif{ min-width:0; padding:.75rem; border:1px solid var(--line); border-radius:8px; background:var(--paper); overflow-wrap:anywhere; }
+/* A country's inspector (#252): closed by default; its close-up is drawn only when opened. */
+.gias-inspector{ margin-top:.25rem; min-width:0; }
+.gias-inspector > summary{ cursor:pointer; font-size:.85rem; color:var(--ocean-700); }
+.gias-inspector:not([open]) > .gias-inspector-body{ display:none; }
 .gias-country-gbif .gias-country-close-up{ width:100%; aspect-ratio:3 / 2; margin-top:.25rem; }
 .gias-gbif-line{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .gias-gbif-more{ display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; min-height:4.5em; margin-top:.35rem; }

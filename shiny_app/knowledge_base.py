@@ -143,12 +143,32 @@ def country_gbif_start(summary: dict | None):
                        link=ui.a("See them on GBIF", href=gbif["url"], target="_blank", rel="noopener"))
 
 
-def country_gbif(universal_id: str, iso2: str):
-    """GBIF's records in the clicked country (#237): how many, a close-up of the map
-    with GBIF's image of every record in it (also those just across the border),
-    the datasets holding most and a link to them on GBIF. All records, no sample;
-    nothing is filtered out. Makes GBIF requests (worker thread, inside the
-    workspace), none while GBIF is switched off (#238)."""
+def country_gbif_quick(summary: dict | None, iso2: str):
+    """GBIF's part for a clicked country (#252): its count from the fact memory, with no
+    request and no map, so the panel answers at once; the close-up waits in a closed
+    inspector (`map_country_inspector`), drawn only when the user opens it."""
+    from core.services.gazetteer import country_name
+    gbif = (summary or {}).get("gbif_records")
+    if "GBIF" in (summary or {}).get("switched_off", []) or not gbif:
+        return country_gbif_start(summary)
+    name, n = country_name(iso2), gbif["by_country"].get(iso2, 0)
+    if not n:
+        return _gbif_block(f"No records in {name}", _gbif_box(f"GBIF has no records of this species in {name}."))
+    # Opening it sends {uid, iso2} (shell.py); the body is display:none while closed (gias.css),
+    # so Shiny also suspends the output then.
+    drawing = ui.p("Drawing the close-up…", class_="gias-muted small mb-0")
+    inspector = ui.tags.details(ui.tags.summary(f"Inspect where GBIF recorded it in {name}"),
+                                ui.div(prefilled(ui.output_ui("map_country_inspector"), drawing), class_="gias-inspector-body"),
+                                class_="gias-inspector", data_iso2=iso2, data_uid=summary["uid"])
+    return _gbif_block(f"{n:,} {'record' if n == 1 else 'records'} in {name}", inspector, "",
+                       ui.a("See them on GBIF", href=f"{gbif['url']}&country={iso2}", target="_blank", rel="noopener"))
+
+
+def country_inspector(universal_id: str, iso2: str):
+    """The inspector's close-up of a country (#237, #252): the country's own outline on top
+    (Natural Earth 1:50m), GBIF's hexagon cells of every record (readable at any density;
+    also those just across the border) and the datasets holding most. Makes GBIF
+    requests (worker thread, inside the workspace), none while GBIF is switched off."""
     from concurrent.futures import ThreadPoolExecutor
     from contextvars import copy_context
 
@@ -164,32 +184,28 @@ def country_gbif(universal_id: str, iso2: str):
     from functionalities.report_generation.map_renderer import map_figures
     memory = load_memory(get_session_cache_base(create=False), universal_id)
     if "GBIF" in memory.get("switched_off", []):
-        return country_gbif_start({"switched_off": memory.get("switched_off", [])})
+        return _gbif_box("GBIF switched off for this workspace: nothing to inspect.")
     cs = country_statuses(memory)
     gbif, name = cs["gbif_records"], country_name(iso2)
-    if not gbif:
-        return country_gbif_start(None)
-    n = gbif["by_country"].get(iso2, 0)
-    if not n:
-        return _gbif_block(f"No records in {name}", _gbif_box(f"GBIF has no records of this species in {name}."))
     extent = country_extent(iso2)
+    if not gbif or not extent:
+        return _gbif_box(f"{name} has no outline on the map." if gbif else "GBIF's counts were not collected.")
     with ThreadPoolExecutor(max_workers=1) as pool:  # GBIF's datasets while its image is fetched
         asked = pool.submit(copy_context().run, get_occurrence_summary, gbif["taxon_key"], 3, iso2)
-        fig = map_figures(cs, interactive=True, extents={iso2: extent}).get(iso2) if extent else None
+        fig = map_figures(cs, interactive=True, extents={iso2: extent}, cells=True).get(iso2)
         here = asked.result()
-    if fig:  # its neighbours often share its fill: outline the country itself
-        fig.add_trace(go.Choropleth(locations=[ISO2_TO_ISO3[iso2]], locationmode="ISO-3", z=[0], showscale=False,
-                                    colorscale=[[0, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0)"]], hoverinfo="skip",
-                                    marker_line_color="#0b3b4f", marker_line_width=2))
-    box = ui.div(class_="gias-map-plot gias-country-close-up", data_fig=fig.to_json(), data_uid=universal_id,
-                 role="img", aria_label=f"{name} close-up: GBIF records drawn as blue dots") if fig \
-        else _gbif_box(f"{name} has no outline on the map.")
+    if not fig:
+        return _gbif_box(f"{name} has no outline on the map.")
+    # Its neighbours often share its fill: the country's own outline, on the finer 1:50m outline (#252).
+    fig.update_geos(resolution=50)
+    fig.add_trace(go.Choropleth(locations=[ISO2_TO_ISO3[iso2]], locationmode="ISO-3", z=[0], showscale=False,
+                                colorscale=[[0, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0)"]], hoverinfo="skip",
+                                marker_line_color="#0b3b4f", marker_line_width=2.5))
     datasets = ", ".join(f"{d['title'] or 'a dataset'} ({d['records']:,})" for d in here.get("top_datasets", []))
-    return _gbif_block(
-        f"{n:,} {'record' if n == 1 else 'records'} in {name}", box,
-        f"Most come from: {datasets}." if datasets else "",
-        ui.a("See them on GBIF", href=here.get("url") or f"{gbif['url']}&country={iso2}",
-             target="_blank", rel="noopener"))
+    return ui.div(  # data-iso2: the inspector of another country must not show this one (shell.py)
+        ui.div(class_="gias-map-plot gias-country-close-up", data_fig=fig.to_json(), data_uid=universal_id,
+               role="img", aria_label=f"{name} close-up: GBIF records as blue cells"),
+        ui.p(f"Most come from: {datasets}." if datasets else "", class_="gias-muted small mb-0 mt-1"), data_iso2=iso2)
 
 
 def write_map_figures(universal_id: str, folder: Path) -> dict:

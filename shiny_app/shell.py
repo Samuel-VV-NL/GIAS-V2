@@ -170,6 +170,22 @@ HEAD = ui.head_content(
   });
   new MutationObserver(drawMaps).observe(document.documentElement, {childList: true, subtree: true});
   document.addEventListener('shown.bs.tab', drawMaps);
+  // A country's inspector (#252): its close-up is computed and drawn only when it is opened,
+  // for that country (`map_inspect`); Shiny is told it is shown, so the output resumes.
+  // 'toggle' does not bubble: listened for in the capture phase.
+  document.addEventListener('toggle', function (ev) {
+    var el = ev.target;
+    if (!el.classList || !el.classList.contains('gias-inspector') || !window.jQuery) return;
+    // A redrawn panel gets the output's last value back: another country's close-up until
+    // the new one comes. Not shown as this country's.
+    var drawn = el.querySelector('.gias-inspector-body [data-iso2]'), out = el.querySelector('.gias-inspector-body .shiny-html-output');
+    if (el.open && drawn && drawn.dataset.iso2 !== el.dataset.iso2 && out) {
+      out.innerHTML = '<p class="gias-muted small mb-0">Drawing the close-up…</p>';
+    }
+    jQuery(el).trigger(el.open ? 'shown' : 'hidden');
+    if (el.open) Shiny.setInputValue('map_inspect', {uid: el.dataset.uid, iso2: el.dataset.iso2, at: Date.now()},
+                                     {priority: 'event'});
+  }, true);
   window.addEventListener('load', drawMaps);
 })();
 """),

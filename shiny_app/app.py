@@ -802,16 +802,34 @@ def server(input, output, session):
         return knowledge_base.map_ui(view, (await kb_extras())["distribution"],
                                      water_map.water_map_ui("water", await water_card_now()))
 
-    @render.ui
-    async def map_country_gbif():
-        """GBIF's records in the clicked country (#237). Its own output, so the
-        panel's statements do not wait for GBIF's answer."""
+    async def _clicked_country():
+        """(summary, ISO-2) of the country clicked on this species' map, or (summary, None)."""
         summary = (await kb_extras())["distribution"]
         choice = input.map_country() if input.map_country.is_set() else None
         iso2 = choice.get("iso2") if isinstance(choice, dict) and summary and choice.get("uid") == summary["uid"] else None
-        if iso2 not in ISO2_TO_ISO3:  # none clicked yet, another species' map, or not a country code (from the browser)
+        return summary, iso2 if iso2 in ISO2_TO_ISO3 else None  # not a country code (from the browser): none
+
+    @render.ui
+    async def map_country_gbif():
+        """GBIF's part for the clicked country (#237, #252): its count, from the fact memory,
+        with no request and no map, so a click answers at once; the close-up is in the
+        inspector below it."""
+        summary, iso2 = await _clicked_country()
+        if not iso2:
             return knowledge_base.country_gbif_start(summary)
-        return await asyncio.to_thread(run_in_workspace, workspace_id(), knowledge_base.country_gbif,
+        return knowledge_base.country_gbif_quick(summary, iso2)
+
+    @render.ui
+    async def map_country_inspector():
+        """The clicked country's close-up (#252), only once its inspector is opened: opening it
+        sends {uid, iso2} to `map_inspect` (shell.py). A click on another country, opened or
+        not, draws no map and asks GBIF nothing; its inspector waits to be opened."""
+        summary, iso2 = await _clicked_country()
+        req(iso2)
+        opened = input.map_inspect() if input.map_inspect.is_set() else None
+        if not (isinstance(opened, dict) and opened.get("iso2") == iso2 and opened.get("uid") == summary["uid"]):
+            return ui.p("Drawing the close-up…", class_="gias-muted small mb-0")
+        return await asyncio.to_thread(run_in_workspace, workspace_id(), knowledge_base.country_inspector,
                                        summary["uid"], iso2)
 
     @render.ui
