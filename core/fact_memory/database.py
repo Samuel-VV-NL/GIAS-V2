@@ -168,6 +168,7 @@ def database_evidence(raw_dir: Path, accepted_name: Optional[str]) -> Tuple[list
                     }
     records = list(evidence.values())
     _merge_same_text(records)
+    _merge_wrims_via_gbif(records)
     _mark_text_language(records)
     return records, list(sources.values())
 
@@ -418,6 +419,39 @@ def _merge_same_text(evidence: List[dict]) -> None:
             first[key] = rec["fact_id"]
 
 
+# GBIF's checklist layer passes WoRMS distributions on under these dataset names (#249).
+WORMS_DATASETS = {"WRiMS", "World Register of Marine Species"}
+VIA_WRIMS = "via_wrims"
+
+
+def _merge_wrims_via_gbif(evidence: List[dict]) -> None:
+    """A WRiMS record GBIF passes on counts once (#249, Sam: "WRiMS via GBIF").
+
+    GBIF holds WoRMS distributions twice (two dataset names) and WRiMS sends them
+    itself: one source, counted up to three times. A GBIF copy of a locality WRiMS
+    itself lists, or a second GBIF copy, is dropped as `via_wrims` with `same_as`;
+    a locality only GBIF passes on stays once, marked `via: "WRiMS"`, so the map
+    names it "WRiMS via GBIF" and counts it with WRiMS, not as a GBIF checklist.
+    """
+    def locality(value: dict) -> str:
+        return str(value.get("locality") or "").strip().lower()
+
+    first = {locality(r["value"]): r["fact_id"] for r in evidence
+             if (r["db"], r["field"], r["status"]) == ("WRiMS", "distribution_records", "kept")
+             and isinstance(r["value"], dict)}
+    for rec in evidence:
+        value = rec["value"]
+        if (rec["db"], rec["field"], rec["status"]) != ("GBIF", "distribution_records", "kept") \
+                or not isinstance(value, dict) or value.get("source") not in WORMS_DATASETS:
+            continue
+        key = locality(value)
+        if key in first:
+            rec.update(status="dropped", drop_reason=VIA_WRIMS, same_as=first[key])
+        else:
+            first[key] = rec["fact_id"]
+            rec["via"] = "WRiMS"
+
+
 def _text_language(item: dict) -> Optional[str]:
     """ISO 639-1 code of a GBIF description: GBIF's own, else detected; None when unknown.
 
@@ -479,7 +513,8 @@ _ITEM_MAPPERS = {
         mrgid=_mrgid(v.get("location_id"))),
     ("GBIF", "distribution_records"): lambda r, v: _occurrence(
         r, country_iso2(v.get("countryCode")) or country_iso2(v.get("country")), v.get("locality"),
-        _status(origin=v.get("establishment_means"), establishment=v.get("establishment_status"))),
+        _status(origin=v.get("establishment_means"), establishment=v.get("establishment_status")),
+        via=r.get("via")),  # a WRiMS record GBIF passes on (#249)
     ("IUCN", "countries"): lambda r, v: _occurrence(
         r, country_iso2(v.get("code") or v.get("country") if isinstance(v, dict) else v), None,
         _status(origin=v.get("origin") if isinstance(v, dict) else None)),

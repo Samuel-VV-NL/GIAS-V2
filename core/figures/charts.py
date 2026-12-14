@@ -160,7 +160,6 @@ def impacts(rows: List[dict]) -> Figure:
     """EASIN impact per sector (views.impacts): blocks fill outwards from the middle,
     harm to the left, benefit to the right; one block is low, three is high."""
     title = "Impact by sector (EASIN)"
-    rows = [r for r in rows if r.get("sector")]
     if fig := _too_little("impacts", title, len(rows), "sector assessed", "sectors assessed"):
         return fig
     rows = sorted(rows, key=lambda r: (-_FILL.get(r["negative"] or "", 0), -_FILL.get(r["positive"] or "", 0),

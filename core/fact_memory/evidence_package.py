@@ -59,7 +59,7 @@ from markdown_it import MarkdownIt
 
 from core.fact_memory.field_kinds import FACT_KINDS
 from core.fact_memory.store import load_memory, paper_markdown
-from core.fact_memory.views import facts, provenance, source_labels
+from core.fact_memory.views import REMOVAL_REASONS, facts, provenance, removal_reason_text, source_labels
 from core.registries.topic_registry import StandardTopicRegistry
 
 _WORD = re.compile(r"[^A-Za-z0-9]+")
@@ -989,6 +989,8 @@ _NOT_COUNTED = {"unticked": "not used: unticked, or its paper not merged", "remo
 
 
 def _not_counted_reason(e: dict) -> str:
+    if e["source_type"] == "database" and e.get("drop_reason") in REMOVAL_REASONS:
+        return removal_reason_text(e["drop_reason"])  # a record counted elsewhere (#249)
     state = highlight_status(e) if e["source_type"] == "literature" else e["status"]
     return _NOT_COUNTED.get(state, state)
 
@@ -1095,7 +1097,8 @@ def fact_cites(memory: dict, fact_ids) -> Dict[str, dict]:
             continue
         paper = e["source_type"] == "literature"
         page = f", p. {e['page']}" if paper and e.get("page") else ""
-        cites[e["fact_id"]] = {"cite": (e.get("db") if not paper else None) or names.get(e["source_id"], e["source_id"]) + page,
+        db = f"{e['via']} via {e['db']}" if e.get("via") else e.get("db")  # "WRiMS via GBIF" (#249)
+        cites[e["fact_id"]] = {"cite": (db if not paper else None) or names.get(e["source_id"], e["source_id"]) + page,
                                "paper": paper}
     return cites
 

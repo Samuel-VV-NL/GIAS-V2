@@ -168,7 +168,8 @@ def build_report_context(
     visible_sources = [s for s in all_sources if s not in INTERNAL_SOURCE_LABELS]
     from core.fact_memory import views
     kpis = builder.build_kpis(cleaned_data, len(visible_sources),
-                              pathway_rows=views.pathways(memory) if memory else [])
+                              pathway_rows=views.pathways(memory) if memory else [],
+                              gbif_records=views.gbif_occurrences(memory).get("records") if memory else None)
 
     return {
         "species": species,

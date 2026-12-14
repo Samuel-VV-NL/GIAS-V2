@@ -27,6 +27,8 @@ from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
 
 from functionalities.report_generation.display_utils import INTERNAL_SOURCE_LABELS
+from functionalities.report_generation.distribution_map import EU_COUNTRIES_ISO2
+from core.services.gazetteer import country_iso2
 from core.utils.species_name_utils import merge_name_variants
 
 # Canonical taxonomic ranks, in display order — drives the classification table.
@@ -41,7 +43,7 @@ _COUNTRY_FIELDS = ('normalized_countries', 'present_in_countries')
 
 # Section fields never rendered as a generic block: rendered elsewhere (rank
 # fields + taxonomy → classification; distribution_records → appendix) or
-# summarised instead of dumped (occurrence_sample → a count tile + the map).
+# summarised instead of dumped (occurrence_sample, from searches before #175 → the map).
 _OMIT_SECTION_FIELDS = frozenset(
     set(_RANK_ORDER) | {'taxonomy', 'distribution_records', 'occurrence_sample'}
     | {'normalized_countries', 'extracted_distribution'}  # drawn by the map
@@ -145,10 +147,13 @@ class ReportDataBuilder:
 
         # ── EU presence (count of EASIN-listed countries; no code-made stage) ──
         countries_raw = _best_fact('distribution_and_status', 'present_in_countries')
-        # EASIN (the only source of this field) always sends a list.
+        # EASIN (the only source of this field) always sends a list. It names
+        # European countries outside the EU too (UK, NO, CH, UA, ...): count the EU-27 only (#249).
         if isinstance(countries_raw, list):
-            country_count = len(countries_raw)
-            presence = f"Present in {country_count} EU countries (EASIN)"
+            eu = {iso2 for c in countries_raw
+                  if (iso2 := country_iso2(c.get('Country') if isinstance(c, dict) else c)) in EU_COUNTRIES_ISO2}
+            presence = (f"Present in {len(eu)} EU countr{'y' if len(eu) == 1 else 'ies'} (EASIN)" if eu
+                        else "No EU country (EASIN)")
         else:
             presence = "—"
         rows.append(("EU presence", presence))
@@ -190,6 +195,7 @@ class ReportDataBuilder:
     def build_kpis(
         self, cleaned_data: Dict[str, Any], source_count: int,
         pathway_rows: Optional[List[Dict[str, Any]]] = None,
+        gbif_records: Optional[int] = None,
     ) -> List[Dict[str, str]]:
         """Return the headline {value, label} tiles, omitting absent ones.
 
@@ -197,6 +203,8 @@ class ReportDataBuilder:
         (introduction/source-region records); a tile is dropped when its
         field is missing rather than shown as zero. `pathway_rows` are the
         fact memory's pathway rows (`views.pathways`, the Insights table's).
+        `gbif_records` is GBIF's count of every occurrence record
+        (`views.gbif_occurrences`): none before #175 or with GBIF switched off (#238).
         """
         dist = cleaned_data.get('distribution_and_status', {})
         paths = cleaned_data.get('introduction_pathways', {})
@@ -205,7 +213,6 @@ class ReportDataBuilder:
         # one fact (entry) per record: the count is the entries, not the first one's size (#239).
         intro = len(dist.get('introduction_records') or paths.get('introduction_records') or [])
         regions = self._record_count(paths.get('source_regions'))
-        occurrences = self._record_count(dist.get('occurrence_sample'))
         # Pathway records per source, one tile each, never added across sources:
         # AquaNIS and EASIN may describe the same introduction (#142, #244).
         pathways: Counter = Counter()
@@ -218,8 +225,8 @@ class ReportDataBuilder:
             tiles.append({"value": str(intro), "label": "recorded introductions"})
         if regions:
             tiles.append({"value": str(regions), "label": "source regions of introduction"})
-        if occurrences:
-            tiles.append({"value": str(occurrences), "label": "occurrence records (GBIF)"})
+        if gbif_records:  # the old 50-point sample is no count of GBIF's records (#249)
+            tiles.append({"value": f"{gbif_records:,}", "label": "occurrence records (GBIF)"})
         for source, n in sorted(pathways.items(), key=lambda kv: (-kv[1], kv[0])):
             tiles.append({"value": str(n), "label": f"pathway records ({source})"})
         if source_count:

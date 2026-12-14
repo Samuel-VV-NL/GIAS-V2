@@ -48,7 +48,7 @@ class JSONLoaderComponent:
             memory = load_memory(get_session_cache_base(create=False), universal_id, for_sharing=True)
             topics = {e["topic"] for e in views.facts(memory)}
             categorized_fields = {t: views.facts_by_field(memory, t) for t in topics}
-            # The GBIF points are a map layer, not facts; the report counts them in a tile.
+            # The GBIF points (searches before #175) are a map layer, not facts.
             points = views.facts_by_field(memory, "", also_fields=("occurrence_sample",))
             if points:
                 categorized_fields.setdefault("distribution_and_status", {}).update(points)

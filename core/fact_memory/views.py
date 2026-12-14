@@ -34,6 +34,8 @@ REMOVAL_REASONS = {
     "unexpected_field": "this topic has no such field",
     "empty_value": "the value was empty",
     "unsynthesized_value": "the value repeats a long passage instead of answering",
+    # Database records (#249): a WRiMS record GBIF passes on, counted once.
+    "via_wrims": "a WRiMS record GBIF passes on: counted once, under WRiMS",
 }
 
 
@@ -187,16 +189,33 @@ def approved_paper_facts(memory: dict) -> set:
 
 
 def row_source(memory: dict) -> Callable[[dict], Optional[str]]:
-    """Who stands behind a typed row: the database's name, "Papers" for a row from
-    a paper passage the user approved, None for one not approved (left out, #108)."""
+    """Who stands behind a typed row: the database's name ("WRiMS via GBIF" for a
+    WRiMS record GBIF passes on, #249), "Papers" for a row from a paper passage the
+    user approved, None for one not approved (left out, #108)."""
     db_of = {s["source_id"]: s.get("db") or s["label"] for s in memory["sources"] if s["source_type"] == "database"}
     approved = approved_paper_facts(memory)
 
     def who(o: dict) -> Optional[str]:
         if o["source_type"] == "database":
-            return db_of.get(o["source_id"], o["source_id"])
+            db = db_of.get(o["source_id"], o["source_id"])
+            return f"{o['slots']['via']} via {db}" if o["slots"].get("via") else db
         return "Papers" if o.get("derived_from") in approved else None
     return who
+
+
+def base_source(who: str) -> str:
+    """The source a row's data comes from: "WRiMS via GBIF" is WRiMS (#249)."""
+    return who.split(" via ")[0]
+
+
+def gbif_occurrences(memory: dict) -> dict:
+    """GBIF's count of every occurrence record (#175): total, per country, top
+    datasets, taxon key; {} before #175, in GBIF test mode, or with GBIF switched off (#238).
+
+    The accepted name's file is read first (database._ordered_files): its taxon
+    holds the records filed under every synonym, so the first summary is the one."""
+    return next((e["value"] for e in memory["evidence"]
+                 if e["field"] == "occurrence_summary" and e["status"] == "kept"), {})
 
 
 def country_statuses(memory: dict) -> dict:
@@ -252,10 +271,7 @@ def country_statuses(memory: dict) -> dict:
     conflicted = {r["place"] for r in conflicts if r["verdict"] == "conflict"}
     statuses = {iso2: "CONFLICT" if iso2 in conflicted else max(per.values(), key=STATUS_PRIORITY.get)
                 for iso2, per in per_country.items()}
-    # The accepted name's file is read first (database._ordered_files): its taxon
-    # holds the records filed under every synonym, so the first summary is the one.
-    gbif_records = next((e["value"] for e in memory["evidence"]
-                         if e["field"] == "occurrence_summary" and e["status"] == "kept"), {})
+    gbif_records = gbif_occurrences(memory)
     seen = set()
     unmapped = [u for u in unmapped if (key := (u["locality"], u["source"])) not in seen and not seen.add(key)]
     return {"per_country": dict(per_country), "statements": dict(statements), "conflicts": conflicts,
@@ -292,7 +308,9 @@ def evidence_map(memory: dict) -> List[dict]:
     cs = country_statuses(memory)
     rows = []
     for iso2 in set(cs["per_country"]) | set(cs["literature"]):
-        n_db, n_papers = len(cs["per_country"].get(iso2, {})), len(cs["literature"].get(iso2, []))
+        # Each database once: "WRiMS via GBIF" is WRiMS; papers are counted apart (#249).
+        n_db = len({base_source(w) for w in cs["per_country"].get(iso2, {}) if w != "Papers"})
+        n_papers = len(cs["literature"].get(iso2, []))
         who = "both" if n_db and n_papers else "databases only" if n_db else "literature only"
         rows.append({"iso2": iso2, "reported_by": who, "n_database_sources": n_db, "n_papers": n_papers,
                      "status": cs["statuses"].get(iso2, "present").lower()})
@@ -350,10 +368,11 @@ def interactions(memory: dict) -> List[dict]:
 
 
 def impacts(memory: dict) -> List[dict]:
-    """EASIN impact by sector: negative and positive level as sent."""
-    return [{"sector": o["slots"].get("sector"), "negative": o["slots"].get("negative"),
+    """EASIN impact by sector: negative and positive level as sent. GBIF's impact
+    texts name no sector; they stay facts of the Impacts chapter, not rows here (#249)."""
+    return [{"sector": o["slots"]["sector"], "negative": o["slots"].get("negative"),
              "positive": o["slots"].get("positive")}
-            for o in memory["observations"] if o["kind"] == "impact"]
+            for o in memory["observations"] if o["kind"] == "impact" and o["slots"].get("sector")]
 
 
 def pathways(memory: dict) -> List[dict]:

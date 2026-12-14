@@ -42,7 +42,7 @@ from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 24  # 24: AquaNIS by AquaNISID, source regions, vocab (#239)
+BUILD_VERSION = 25  # 25: WRiMS records GBIF passes on count once (#249); 24: AquaNIS by AquaNISID (#239)
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
