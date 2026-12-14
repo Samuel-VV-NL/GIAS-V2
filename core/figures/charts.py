@@ -81,10 +81,12 @@ def _scale(names: List[str]) -> alt.Scale:
 
 # --- Arrival -----------------------------------------------------------------
 
-def arrival(rows: List[dict], eu_named: Optional[set] = None) -> Figure:
+def arrival(rows: List[dict], eu_named: Optional[set] = None, year_marker: bool = False) -> Figure:
     """Dated introductions per country (views.introductions), one mark per record and database.
     `eu_named`: the EU Member States a source names (views.member_states); the takeaway
-    then says how many of them have a dated introduction (#251, catalogue: coverage on the figure)."""
+    then says how many of them have a dated introduction (#251, catalogue: coverage on the figure).
+    `year_marker`: a line at the map's year slider (#141): the page sets the `year` param
+    (0: none); the dashboard only, the report's chart has no slider."""
     title = "Dated introductions by country"
     if fig := _too_little("arrival", title, len(rows), "dated introduction", "dated introductions"):
         return fig
@@ -121,7 +123,12 @@ def arrival(rows: List[dict], eu_named: Optional[set] = None) -> Figure:
         fill=alt.condition("datum.end == datum.start", colour, alt.value("white")),
         tooltip=[alt.Tooltip("place:N", title="Place"), alt.Tooltip("years:N", title="Year"),
                  alt.Tooltip("source:N", title="Source")])
-    chart = (ranges + dots).properties(width="container", height=max(80, len(order) * max(30, 14 * lanes)))
+    chart = ranges + dots
+    if year_marker:
+        year = alt.param(name="year", value=0)
+        chart += alt.Chart(alt.Data(values=[{}])).transform_calculate(mid="year").transform_filter(
+            "datum.mid > 0").mark_rule(color=T.INK, strokeWidth=1.5, strokeDash=[4, 3]).encode(x="mid:Q").add_params(year)
+    chart = chart.properties(width="container", height=max(80, len(order) * max(30, 14 * lanes)))
     first = min(data, key=lambda d: d["start"])
     takeaway = (f"First dated introduction: {first['country']}, {first['years']} ({first['source']}). "
                 f"{len(order)} countries have a dated introduction, from {len(sources)} source"

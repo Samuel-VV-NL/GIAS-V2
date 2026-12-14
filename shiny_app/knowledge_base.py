@@ -68,7 +68,9 @@ def distribution_summary(universal_id: str) -> dict | None:
     module the report's map renderer uses too."""
     from core.fact_memory import load_memory
     from core.fact_memory.evidence_package import fact_cites
-    from core.fact_memory.views import country_statuses, first_years, introductions, report_labels, status_details
+    from core import figures
+    from core.fact_memory.views import (country_statuses, first_years, introductions, member_states, report_labels,
+                                        status_details)
     from core.utils.session_context import get_session_cache_base
     from functionalities.report_generation.distribution_map import (
         COLOR_MAP,
@@ -102,6 +104,12 @@ def distribution_summary(universal_id: str) -> dict | None:
         # EASIN, approved papers; not GBIF), and the years any introduction gives (waters too).
         "first_years": first_years(intro),
         "years": sorted({r["year"] for r in intro if isinstance(r["year"], int)}),
+        # Where any source says native: the native range, in every year, never an arrival (Sam).
+        "native": sorted(iso2 for iso2, rows in cs["statements"].items() if any(s["status"] == "NATIVE" for s in rows)),
+        # The arrival chart under the map, linked to the slider; the data's one place in the app (Sam, #251).
+        "arrival": figures.arrival(intro, eu_named={r["iso2"] for r in member_states(memory, SHORT_LABELS)["eu"]},
+                                   year_marker=True),
+        "introductions": intro,
         # Each fact chip's readable source (#237).
         "facts": fact_cites(memory, {f for rows in cs["statements"].values() for s in rows for f in s["fact_ids"]}
                             | {f for r in cs["conflicts"] for side in r["sides"] for f in side["fact_ids"]}),
@@ -380,14 +388,25 @@ def map_ui(view, summary: dict | None, waters=None):
     )
     years = (summary or {}).get("years") or []
     # The year slider (#141): one for both lenses; at "All years" the map is as without it. It only
-    # recolours what is drawn (shell.py), each country by the earliest year any source gives.
+    # recolours what is drawn (shell.py), each country by the earliest year any source gives; the
+    # native range in every year; GBIF's records hidden on the timeline (no year to filter on, Sam).
     slider = ui.div(
-        ui.tags.button("▶", type="button", class_="gias-year-play btn btn-sm gias-btn-quiet", aria_label="Play the years"),
-        ui.tags.input(type="range", class_="form-range gias-year-range", min=years[0], max=years[-1] + 1, step=1,
-                      value=years[-1] + 1, aria_label="First recorded year"),
-        ui.span("All years", class_="gias-year-label"),
+        ui.div(
+            ui.tags.button("▶", type="button", class_="gias-year-play btn btn-sm gias-btn-quiet", aria_label="Play the years"),
+            ui.tags.input(type="range", class_="form-range gias-year-range", min=years[0], max=years[-1] + 1, step=1,
+                          value=years[-1] + 1, aria_label="First recorded year"),
+            ui.span("All years", class_="gias-year-label"),
+            class_="gias-year-row"),
+        ui.p("On the timeline the native range (where a source says native) shows in every year; "
+             "GBIF records are hidden: they carry no year here.", class_="gias-year-note"),
         class_="gias-year", data_first_years=json.dumps({iso2: min(by.values()) for iso2, by in summary["first_years"].items()}),
+        data_native=json.dumps(summary.get("native", [])),
     ) if years else None
+    arrival = summary.get("arrival") if years else None
+    if arrival is not None:  # under both lenses; opened by the timeline (shell.py), or by hand
+        from shiny_app.insights import figure_ui, introductions_ui  # insights imports this module
+        arrival = ui.tags.details(ui.tags.summary("Arrival year per country"),
+                                  figure_ui(arrival, introductions_ui(summary["introductions"])), class_="gias-arrival")
     lenses = (ui.navset_pill(ui.nav_panel("Countries", countries), ui.nav_panel("Waters", waters),
                              selected="Countries") if waters is not None else countries)
     return ui.card(
@@ -396,6 +415,7 @@ def map_ui(view, summary: dict | None, waters=None):
                                        title="Reading the map", placement="bottom")),
         slider,
         lenses,
+        arrival,
         footer,
         full_screen=True, class_="gias-map-card",
     )
@@ -421,9 +441,11 @@ def _map_help(meta: dict, summary: dict | None, waters: bool = False):
              "record. Below that, GBIF's records in the country; its close-up also shows records just across the border."),
         *(help_paragraphs() if waters else ()),
         ui.p(ui.strong("Years. "), "Move the slider to a year: countries and waters first recorded by then keep their "
-             "colour, those first recorded later fade, and those no source gives a year for turn pale. The years are "
-             "introduction years from AquaNIS, EASIN and papers you approved, each source's own (the panel beside the "
-             "map says which source gives which year); GBIF's record dates are not used yet. ▶ plays the years.")
+             "colour, those first recorded later fade, and those no source gives a year for turn pale. Where any source "
+             "says native (the native range) is never an arrival: it shows in every year. The years are introduction "
+             "years from AquaNIS, EASIN and papers you approved, each source's own (the panel beside the map says which "
+             "source gives which year). GBIF's records are hidden while a year is chosen: their dates are not used yet. "
+             "▶ plays the years. The arrival chart under the map follows the slider; click a dot to go to its year.")
         if (summary or {}).get("years") else None,
         ui.p(summary["caption"], class_="gias-muted small mb-0") if summary else None,
     )
@@ -453,6 +475,8 @@ def country_panel(summary: dict | None, choice: dict | None):
         body = [ui.div(_flag(iso2), " ", ui.strong(name), class_="gias-country-name"),
                 ui.span(LEGEND_LABELS[status], class_="gias-status-chip", style=f"--status:{COLOR_MAP[status]};"),
                 _conflict_box(record, summary["facts"]) if record and record["verdict"] == "conflict" else None,
+                # #234: native and introduced in different regions is no conflict; say why
+                ui.p(record["reason"], class_="small mt-2 mb-0") if record and record["verdict"] == "explained_difference" else None,
                 _first_recorded(summary.get("first_years", {}).get(iso2)),
                 ui.div("What each source says", class_="gias-eyebrow-sm mt-3"),
                 *_source_statements(statements, summary["labels"], iso2, summary["facts"])]

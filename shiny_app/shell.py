@@ -62,6 +62,10 @@ HEAD = ui.head_content(
     document.querySelectorAll('.gias-chart[data-spec]:not([data-drawn])').forEach(function (el) {
       el.setAttribute('data-drawn', '1');
       vegaEmbed(el, JSON.parse(el.getAttribute('data-spec')), {actions: false, renderer: 'svg'})
+        .then(function (res) {  // its view, for a page that links to it (the map's arrival chart, #141)
+          el._view = res.view;
+          el.dispatchEvent(new CustomEvent('gias:chart', {bubbles: true}));
+        })
         .catch(function (e) { el.textContent = 'Chart could not be drawn.'; console.error(e); });
     });
   }
@@ -176,8 +180,10 @@ HEAD = ui.head_content(
   // without a new figure: each drawn shape's own opacity is set (Plotly paints a choropleth's
   // marker.opacity as one value, and a style-only restyle does not repaint geo shapes), and set
   // again after any redraw (plotly_afterplot). Hidden maps catch up when shown (shown.bs.tab).
-  function opacityFor(first, st, shown, faded, noYear) {
-    if (st.all) return shown;
+  // Where a source says native is the native range: shown in every year, never an arrival (Sam).
+  // GBIF's records carry no year here: hidden while a year is chosen (Sam).
+  function opacityFor(first, st, shown, faded, noYear, native) {
+    if (st.all || native) return shown;
     if (first === undefined || first === null) return noYear;
     return first <= st.year ? shown : faded;
   }
@@ -185,7 +191,9 @@ HEAD = ui.head_content(
     var box = card && card.querySelector('.gias-year');
     if (!box) return null;
     var range = box.querySelector('.gias-year-range'), year = +range.value;
-    return {all: year >= +range.max, year: year, firsts: JSON.parse(box.dataset.firstYears || '{}'), box: box};
+    var native = {};
+    JSON.parse(box.dataset.native || '[]').forEach(function (iso2) { native[iso2] = true; });
+    return {all: year >= +range.max, year: year, firsts: JSON.parse(box.dataset.firstYears || '{}'), native: native, box: box};
   }
   function paintMap(el) {
     var st = yearState(el.closest('.gias-map-card'));
@@ -194,17 +202,21 @@ HEAD = ui.head_content(
       var d = p.__data__, group = d && p.parentNode.__data__, trace = group && group[0] && group[0].trace;
       if (!trace) return;
       if (trace.meta && trace.meta.record) {  // a water body (Waters lens): its first year rides on the trace
-        p.style.opacity = opacityFor(trace.meta.first, st, 1, 0.12, 0.35);
+        p.style.opacity = opacityFor(trace.meta.first, st, 1, 0.12, 0.35, trace.meta.native);
         return;
       }
       var row = trace.name && trace.customdata && trace.customdata[d.i];  // no name: the clear "No data" layer
       if (!row) return;
       var shown = trace.marker && typeof trace.marker.opacity === 'number' ? trace.marker.opacity : 0.6;
-      p.style.opacity = opacityFor(st.firsts[row[0]], st, shown, 0.06, 0.2);
+      p.style.opacity = opacityFor(st.firsts[row[0]], st, shown, 0.06, 0.2, st.native[row[0]]);
     });
-    el.querySelectorAll('g.trace.scattergeo').forEach(function (g) {  // recorded rivers and lakes: the whole line
-      var trace = g.__data__ && g.__data__[0] && g.__data__[0].trace;
-      if (trace && trace.meta && trace.meta.record) g.style.opacity = opacityFor(trace.meta.first, st, 1, 0.12, 0.35);
+    el.querySelectorAll('g.trace.scattergeo').forEach(function (g) {  // recorded rivers and lakes, GBIF's dots
+      var meta = (g.__data__ && g.__data__[0] && g.__data__[0].trace.meta) || {};
+      if (meta.record) g.style.opacity = opacityFor(meta.first, st, 1, 0.12, 0.35, meta.native);
+      if (meta.gbif) g.style.display = st.all ? '' : 'none';
+    });
+    el.querySelectorAll('.imagelayer image').forEach(function (img) {  // GBIF's density image (Countries lens)
+      img.style.display = st.all ? '' : 'none';
     });
   }
   window.giasPaintMap = paintMap;
@@ -212,10 +224,33 @@ HEAD = ui.head_content(
     var st = yearState(card);
     if (!st) return;
     st.box.querySelector('.gias-year-label').textContent = st.all ? 'All years' : 'First recorded by ' + st.year;
+    card.classList.toggle('is-timeline', !st.all);  // the GBIF legend lines hide with the records (gias.css)
     card.querySelectorAll('.gias-map-plot[data-drawn], #gias-water-plot').forEach(function (el) {
       if (!el.classList.contains('gias-country-close-up') && el.offsetWidth) paintMap(el);
     });
+    var arrival = card.querySelector('.gias-arrival');  // opened by the timeline once; then the user's to close
+    if (arrival && !st.all && !arrival.dataset.opened) { arrival.dataset.opened = '1'; arrival.open = true; }
+    var chart = arrival && arrival.querySelector('.gias-chart');
+    if (chart && chart._view) chart._view.signal('year', st.all ? 0 : st.year).runAsync();  // its year line
   };
+  // The arrival chart under the map (#141, Sam: one place for the data): a click on a dot or
+  // line moves the slider to that record's first year. Opened: drawn at its width.
+  document.addEventListener('gias:chart', function (ev) {
+    var el = ev.target, card = el.closest('.gias-map-card'), range = card && card.querySelector('.gias-year-range');
+    if (!range) return;
+    el._view.addEventListener('click', function (e, item) {
+      var d = item && item.datum;
+      if (!d || typeof d.start !== 'number') return;
+      range.value = d.start;
+      range.dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    window.giasApplyYear(card);
+  });
+  document.addEventListener('toggle', function (ev) {
+    if (ev.target.classList && ev.target.classList.contains('gias-arrival') && ev.target.open) {
+      window.dispatchEvent(new Event('resize'));
+    }
+  }, true);
   document.addEventListener('input', function (ev) {
     if (ev.target.classList && ev.target.classList.contains('gias-year-range')) window.giasApplyYear(ev.target.closest('.gias-map-card'));
   });

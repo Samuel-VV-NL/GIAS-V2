@@ -50,7 +50,6 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "synonyms": views.synonym_grid(memory),
         "countries": views.evidence_map(memory),
         "member_states": views.member_states(memory, SHORT_LABELS),  # #250
-        "introductions": views.introductions(memory),
         "interactions": views.interactions(memory),
         "impacts": views.impacts(memory),
         "pathways": views.pathways(memory),
@@ -65,8 +64,6 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
     data["figures"] = {
         "overview": figures.source_overview(data["overview"]),
         "synonyms": figures.synonyms(data["synonyms"]),
-        # Coverage: how many of the EU Member States a source names have a date (#251).
-        "introductions": figures.arrival(data["introductions"], eu_named={r["iso2"] for r in data["member_states"]["eu"]}),
         "spread": figures.pathways(data["pathways"], by="kind"),  # Article 24 spread pattern (#251)
         "pathways": figures.pathways(data["pathways"]),
         "impacts": figures.impacts(data["impacts"]),
@@ -417,8 +414,6 @@ def insights_ui(data: dict):
                     f"EU Member States · {len(data['member_states']['eu'])} of 27 named", _MS_TIP)),
                 member_states_ui(data["member_states"]), class_="mt-3"),
         ui.card(ui.card_header("Name variants × databases"), figure_ui(fig["synonyms"], synonyms_ui(data["synonyms"])),
-                class_="mt-3"),
-        ui.card(ui.card_header("Introductions"), figure_ui(fig["introductions"], introductions_ui(data["introductions"])),
                 class_="mt-3"),
         ui.card(ui.card_header(shell.with_help(
                     "Interactions with other organisms",

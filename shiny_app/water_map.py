@@ -388,6 +388,12 @@ def _gbif_hover(g: dict) -> list:
     return [g["name"], "named in GBIF records", *[line for line in _gbif_lines(g) if line]]
 
 
+def _year_meta(b: dict) -> dict:
+    """What the year slider reads off a water's trace (#141): its first year, and whether a source
+    says native there (the native range shows in every year, never as an arrival, Sam)."""
+    return {"record": True, "first": first_year(b), "native": status(b) in ("NATIVE", "CONFLICT")}  # a source says native
+
+
 def _figure(data: dict, rows: list) -> go.Figure:
     """Countries faint by status, then one trace per water body, largest first: the smallest
     shape under the pointer is on top and answers the hover (#236)."""
@@ -412,7 +418,7 @@ def _figure(data: dict, rows: list) -> go.Figure:
             showscale=False, marker_line_color="#0B3954", marker_line_width=0.4 if broad else 0.6, showlegend=False,
             # "none": the hover event fires for the box beside the map, but no label covers the map
             hoverinfo="skip" if broad else "none", customdata=None if broad else [_hover(b)],
-            meta={"record": True, "first": first_year(b)}))  # the year slider fades it by its first year (#141)
+            meta=_year_meta(b)))
     for b in rows:  # rivers (lines) and lakes (filled) from Natural Earth
         if not b["key"].startswith("ne:"):
             continue
@@ -423,14 +429,15 @@ def _figure(data: dict, rows: list) -> go.Figure:
             traces.append(go.Scattergeo(lon=[p[0] for p in ring], lat=[p[1] for p in ring], mode="lines",
                                         line=dict(color=colour, width=2.5), fill="toself" if lake else "none",
                                         fillcolor=_rgba(colour, 0.6), showlegend=False, hoverinfo="none",
-                                        customdata=[_hover(b)] * len(ring), meta={"record": True, "first": first_year(b)}))
+                                        customdata=[_hover(b)] * len(ring), meta=_year_meta(b)))
     waters = gbif_waters(data)
     if waters:  # GBIF records naming their water: one dot per place, the water's name in the box (#242)
         points = [(lon, lat, g) for g in waters for lon, lat in sorted(g["points"])]
         index = {id(g): i for i, g in enumerate(waters)}  # the box's text per water goes once (data-gbif-waters)
         traces.append(go.Scattergeo(lon=[p[0] for p in points], lat=[p[1] for p in points], mode="markers",
                                     marker=dict(size=7, color=POINT_COLOR, opacity=0.85, line=dict(color="white", width=1)),
-                                    hoverinfo="none", showlegend=False, customdata=[index[id(g)] for _, _, g in points]))
+                                    hoverinfo="none", showlegend=False, customdata=[index[id(g)] for _, _, g in points],
+                                    meta={"gbif": True}))  # hidden on the timeline: no year to filter on (Sam, #141)
     # The geo frame even with nothing coloured: the grey base layer is added in the browser.
     fig = go.Figure(traces or [go.Scattergeo(lon=[], lat=[], showlegend=False, hoverinfo="skip")])
     fig.update_geos(showframe=False, showland=True, landcolor=LAND, showocean=True, oceancolor=NO_RECORDS,
