@@ -8,6 +8,7 @@
     "managed": "introduced",
     "non-indigenous species": "introduced",
     "cryptogenic": "uncertain",
+    "cryptogenic species": "uncertain",
     "uncertain": "uncertain"
   },
   "establishment": {

@@ -27,6 +27,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from typing import Dict, List, Any, Optional
+from urllib.parse import quote
 
 from core.utils.config_loader import get_secret, get_contact_email
 
@@ -87,16 +88,11 @@ def _make_aquanis_request(endpoint: str, params: Optional[Dict[str, Any]] = None
 
 def _format_species_name_for_aquanis(species_name: str) -> str:
     """
-    Format species name for AquaNIS API by replacing spaces with '+'.
-
-    Args:
-        species_name: Scientific species name (e.g., "Procambarus clarkii")
-
-    Returns:
-        Formatted name for URL (e.g., "Procambarus+clarkii")
+    URL-encode a species name for an AquaNIS path, as the API docs ask (#239):
+    "Acartia (Acanthacartia) tonsa" -> "Acartia%20(Acanthacartia)%20tonsa".
+    The old '+' form worked but is not documented.
     """
-    formatted = species_name.strip().replace(' ', '+')
-    return formatted
+    return quote(species_name.strip(), safe="()")
 
 
 # ============================================================================
@@ -338,7 +334,6 @@ def get_comprehensive_aquanis_data(species_name: str) -> Dict[str, Any]:
       * source_regions       → list of geographic source objects (→ distribution_and_status)
       * pathways_aquanis     → AquaNIS-terminology pathway objects (→ introduction_pathways)
       * pathways_easin       → EASIN-harmonised pathway objects (→ introduction_pathways)
-    - Native range information
     - Metadata with pathway/source region summary statistics
 
     Args:
@@ -370,15 +365,9 @@ def get_comprehensive_aquanis_data(species_name: str) -> Dict[str, Any]:
     # This prevents AquaNIS species names from being merged during categorization
     cleaned_introductions = _clean_introduction_records(introductions)
 
-    aquanis_id = species_record.get('id') or species_record.get('AquaNISID')
-    aquanis_url = species_record.get('Reference')
-    if not aquanis_url and aquanis_id:
-        aquanis_url = f"https://aquanisresearch.com/aquanis/species/view/id/{aquanis_id}"
-
-    species_scientific_name = (species_record.get('Species') or
-                               species_record.get('name') or
-                               species_record.get('scientificName') or
-                               species_name)
+    # The species page: `Link` on an AphiaID lookup, `Reference` on a name lookup (API docs, #239).
+    aquanis_url = species_record.get('Link') or species_record.get('Reference')
+    species_scientific_name = species_record.get('Species') or species_name
 
     # Analyze introduction records for pathway and source region data
     intro_analysis = _analyze_introduction_records(cleaned_introductions)
@@ -392,8 +381,8 @@ def get_comprehensive_aquanis_data(species_name: str) -> Dict[str, Any]:
         'species_name': species_scientific_name,
         'authority': species_record.get('Authority'),
 
-        # Distribution and invasion data
-        'native_range': species_record.get('nativeRange') or species_record.get('NativeRange'),
+        # The API sends no native range for a species (#49, #239): the source region
+        # of each introduction is in its record, and that is not a native range.
         'introduction_records': cleaned_introductions,  # Use cleaned records without Species/Authority
 
         # Extracted introduction sub-fields (flat, for direct categorization)
@@ -401,10 +390,8 @@ def get_comprehensive_aquanis_data(species_name: str) -> Dict[str, Any]:
 
         # Metadata
         'metadata': {
-            'aquanis_id': aquanis_id,
             'aphia_id': species_record.get('AphiaID'),
             'aquanis_url': aquanis_url,
-            'last_updated': species_record.get('lastUpdated') or species_record.get('LastUpdated'),
             'data_source': 'AquaNIS',
             'total_introductions': len(cleaned_introductions),
             # New pathway and source region summary statistics

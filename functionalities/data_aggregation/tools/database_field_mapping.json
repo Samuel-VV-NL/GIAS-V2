@@ -200,7 +200,6 @@
       "direct_mappings": {
         "data.species_name": "taxonomic_identity",
         "data.authority": "taxonomic_identity",
-        "data.native_range": "distribution_and_status",
         "data.raw_aquanis_data": "data_metadata",
         "data.habitat_types": "habitat_ecology",
         "data.introduction_ports": "introduction_pathways",

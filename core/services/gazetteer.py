@@ -34,6 +34,8 @@ _COUNTRY_ALIASES = {
     "Serbia": "RS", "Czechia": "CZ", "North Macedonia": "MK", "Bahamas": "BS",
     "Russian Federation": "RU", "Côte d'Ivoire": "CI", "Viet Nam": "VN", "Türkiye": "TR",
     "DR Congo": "CD", "Bosnia": "BA",
+    # AquaNIS splits the UK by coast (#239).
+    "United Kingdom (Britain)": "GB", "United Kingdom (Northern Ireland)": "GB",
     # Small states and territories missing from the map list.
     "Singapore": "SG", "Hong Kong": "HK", "Macau": "MO", "Macao": "MO", "Andorra": "AD",
     "Monaco": "MC", "Liechtenstein": "LI", "San Marino": "SM", "Bahrain": "BH",

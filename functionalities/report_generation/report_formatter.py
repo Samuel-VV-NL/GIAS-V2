@@ -59,14 +59,14 @@ _DB_FULL_NAMES = {
     'WoRMS': 'World Register of Marine Species',
     'IUCN': 'IUCN Red List of Threatened Species',
     'EASIN': 'European Alien Species Information Network',
-    'AquaNIS': 'Information System on Aquatic Non-Indigenous Species',
+    'AquaNIS': 'Information system on Aquatic Non-Indigenous and Cryptogenic Species',
     'CABI': 'CABI Compendium',
 }
 
 # External-identifier keys → the database that issues them. Curated so only real
 # identifiers become chips (no junk keys leak in). Covers both the top-level
 # data_metadata fields (easin_id) and the keys nested inside the per-source
-# metadata blocks (metadata.value: gbif_key/aphia_id/aquanis_id) and WRiMS
+# metadata blocks (metadata.value: gbif_key/aphia_id) and WRiMS
 # external_references (tsn/gisd/ncbi/bold).
 def _memory(universal_id: str) -> dict:
     """The species' fact memory in the current workspace."""
@@ -79,7 +79,6 @@ _EXTERNAL_ID_LABELS = {
     'easin_id': 'EASIN', 'easinid': 'EASIN',
     'gbif_key': 'GBIF', 'taxon_key': 'GBIF',
     'aphia_id': 'WoRMS', 'aphiaid': 'WoRMS',
-    'aquanis_id': 'AquaNIS',
     'tsn': 'ITIS', 'gisd': 'GISD', 'ncbi': 'NCBI', 'bold': 'BOLD',
 }
 # data_metadata fields whose value is a dict aggregating a source's identifiers.
@@ -903,7 +902,12 @@ class ReportDataBuilder:
         self, source_name: str, full_name: str, url: Optional[str]
     ) -> str:
         year = datetime.now().year
-        line = f"{source_name}. ({year}). *{full_name}* [Database]."
+        if source_name == 'AquaNIS':
+            # AquaNIS's own "how to cite" text (aquanisresearch.com, #239); the species page stays the link.
+            line = (f"AquaNIS, {year}. {full_name}. World Wide Web electronic publication. "
+                    f"https://aquanisresearch.com. Accessed {datetime.now():%Y-%m-%d}.")
+        else:
+            line = f"{source_name}. ({year}). *{full_name}* [Database]."
         if url:
             line += f" {url}"
         return line

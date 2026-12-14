@@ -44,8 +44,9 @@ CODE_DEFAULT = {"is_established", "invasion_status", "risk_level"}
 
 # AquaNIS summaries built from its own `introduction_records` (each item is in a
 # record; checked on 3 species, 2026-12-07): counting them again doubles
-# pathways, habitats and source regions.
-DERIVED = {"pathways_aquanis", "pathways_easin", "habitat_types", "source_regions"}
+# pathways, habitats, source regions and ports (#239).
+DERIVED = {"pathways_aquanis", "pathways_easin", "habitat_types", "source_regions",
+           "introduction_ports", "introduction_ports_vicinity"}
 
 # Map layers, kept, not counted as facts: GBIF's count of every occurrence
 # record beside the density layer (`occurrence_summary`, #175). No longer

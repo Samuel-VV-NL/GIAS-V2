@@ -36,7 +36,7 @@ DATABASE_INFO_MAP = {
         'description': 'Invasive species data from the European Alien Species Information Network'
     },
     'AquaNIS': {
-        'full_name': 'AquaNIS - Information System on Aquatic Non-Indigenous Species',
+        'full_name': 'AquaNIS - Information system on Aquatic Non-Indigenous and Cryptogenic Species',
         'description': 'Aquatic invasive species data from AquaNIS'
     }
 }

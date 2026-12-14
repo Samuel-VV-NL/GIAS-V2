@@ -65,6 +65,11 @@ _EXTRA_TOPICS = {
 }
 _DEFAULT_TOPIC = "needs_review"
 
+# List items a database gives its own id: the locator (and so the fact id) uses it
+# instead of the item's position, so a record added upstream does not shift the
+# ids of the others (#239).
+_ITEM_KEYS = {("AquaNIS", "introduction_records"): "AquaNISID"}
+
 
 def _load_mapping() -> dict:
     with open(MAPPING_FILE, encoding="utf-8") as f:
@@ -131,8 +136,12 @@ def database_evidence(raw_dir: Path, accepted_name: Optional[str]) -> Tuple[list
 
             for field, value in data.items():
                 items = list(enumerate(value)) if isinstance(value, list) and value else [(None, value)]
+                item_key = _ITEM_KEYS.get((db, field))
                 for index, item in items:
-                    pointer = f"/{field}" + (f"/{index}" if index is not None else "")
+                    if item_key and isinstance(item, dict) and item.get(item_key) not in (None, ""):
+                        pointer = f"/{field}/{item_key}={item[item_key]}"
+                    else:
+                        pointer = f"/{field}" + (f"/{index}" if index is not None else "")
                     key = (db, field, _canonical(item))
                     if key in by_content:  # same record found under another name
                         rec = evidence[by_content[key]]
