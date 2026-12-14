@@ -221,8 +221,7 @@ def _row(b: dict):
         ui.div(ui.span(class_="gias-swatch is-fill", style=f"--swatch:{colour}; opacity:{max(alpha, .3)};"),
                ui.strong(b["name"]), ui.span(b["kind"], class_="gias-muted small"), class_="gias-water-name"),
         *[ui.div(line, class_="small") for line in _facts(b)],
-        ui.div("facts: ", *[ui.tags.code(f, class_="gias-water-fid") for f in sorted(b["fact_ids"])[:3]],
-               f" +{len(b['fact_ids']) - 3}" if len(b["fact_ids"]) > 3 else None, class_="gias-muted small"),
+        data_facts=" ".join(sorted(b["fact_ids"])),  # users never see fact ids (#240, #237): data only
     )
 
 
@@ -243,7 +242,7 @@ def water_card(data: dict | None, busy: bool):
     rows = bodies(data)
     sections = [_section(title, [b for b in rows if b["group"] == group]) for group, title in GROUP_TITLES]
     # Listed, never dropped: one plain line for the names with no outline to draw.
-    unplaced = sorted({e["name"] for e in entries if not e["match"].get("shape_key")}, key=str.lower)
+    unplaced = sorted({e["name"].strip(" |/") for e in entries if not e["match"].get("shape_key")}, key=str.lower)
     if unplaced:
         sections.append(ui.p(ui.strong(f"Not on the map ({len(unplaced)}, no outline available): "), ", ".join(unplaced),
                              class_="small mt-2 mb-0"))
@@ -253,7 +252,7 @@ def water_card(data: dict | None, busy: bool):
                                            config={"displayModeBar": False, "responsive": True, "scrollZoom": False})),
                        _legend(rows),
                        ui.p("Hover a water body for what the sources say about the species there. "
-                            "The list beside the map holds the same, with the facts behind each.", class_="small mb-1"),
+                            "The list beside the map holds the same.", class_="small mb-1"),
                        ui.p(SAY_WORDS, class_="gias-muted small mb-1"),
                        ui.p(EXPLAIN, class_="gias-muted small mb-0"),
                        data_water_views=json.dumps(VIEWS))
