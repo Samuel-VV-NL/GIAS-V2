@@ -572,9 +572,21 @@ details > summary.btn::-webkit-details-marker{ display:none; }
 .gias-flash{ animation:gias-flash 1.6s ease-out; }
 @keyframes gias-flash{ 0%{ box-shadow:0 0 0 3px #DDA033; } 100%{ box-shadow:0 0 0 3px transparent; } }
 /* Water systems card (#221): map beside the list; they stack when the card is narrow. */
-.gias-water{ display:flex; flex-wrap:wrap; gap:1rem; align-items:flex-start; }
-.gias-water-map{ flex:2 1 420px; min-width:0; }
-.gias-water-side{ flex:1 1 260px; min-width:0; max-height:420px; overflow-y:auto; padding-right:.25rem; }
+/* Narrow: map, the hover box right under it, the list, then the legend. Wide: map | box + list,
+   legend under both (#236: the hover box has to stay next to the map). */
+.gias-water-card{ container-type:inline-size; }
+.gias-water{ display:grid; grid-template-columns:minmax(0, 1fr); gap:.75rem 1rem; align-items:start; }
+@container (min-width: 640px){
+  .gias-water{ grid-template-columns:minmax(0, 1.6fr) minmax(0, 1fr); }
+  .gias-water-notes{ grid-column:1 / -1; }
+}
+.gias-water-map, .gias-water-notes{ min-width:0; }
+.gias-water-side{ min-width:0; display:flex; flex-direction:column; gap:.5rem; }
+.gias-water-list-wrap{ min-width:0; max-height:420px; overflow-y:auto; padding-right:.25rem; }
+/* A hovered water body, above the list; fixed height so the list does not move (#236, as #237's country box). */
+.gias-water-hover{ min-width:0; height:calc(13.5em + 1rem + 2px); padding:.5rem .75rem; line-height:1.5; border:1px dashed var(--line);
+  border-radius:8px; font-size:.85rem; color:var(--ink-2); overflow:hidden; overflow-wrap:anywhere; display:-webkit-box;
+  -webkit-box-orient:vertical; -webkit-line-clamp:9; }
 .gias-water-list{ list-style:none; margin:0 0 .5rem; padding:0; }
 .gias-water-list li{ padding:.3rem 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
 /* #236: legend items explain each mark, so their text wraps beside the swatch. */
