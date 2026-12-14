@@ -59,30 +59,43 @@ if (!window.giasWaterViews) {
     }
     if (plot && plot.offsetWidth && plot.data && window.Plotly) Plotly.Plots.resize(plot);
   });
+  // "Show country status underneath" (#242): off by default, so colour in this lens is water records only.
+  document.addEventListener('change', function (ev) {
+    if (!ev.target.classList || !ev.target.classList.contains('gias-water-countries')) return;
+    var plot = document.getElementById('""" + PLOT_ID + """');
+    if (!plot || !plot.data || !window.Plotly) return;
+    var idx = plot.data.map(function (t, i) { return t.locationmode === 'ISO-3' ? i : -1; }).filter(function (i) { return i >= 0; });
+    if (idx.length) Plotly.restyle(plot, {visible: ev.target.checked}, idx);
+  });
 }
 // The base layer (#242, Sam: "all of the water systems are drawn in"): every sea, major river and
 // lake from Natural Earth, grey, under the coloured records; fetched once per browser (static
-// file, cached), drawn here so it is not sent with every map. Hover answers "no source names it".
-var WATER_NONE = 'No source GIAS collected names this water for the species.';
+// file, cached), drawn here so it is not sent with every map. Every water has a visible outline
+// and answers "No records for <name>" (Sam: grey means no records, colour always means records).
+var WATER_LINE = 'rgba(96,125,139,0.85)', WATER_NONE_FILL = '#C9D7E0';
+function giasWaterKind(kind) { return kind === 'generic' ? 'sea area' : kind; }
+function giasWaterNone(name) { return 'No records for ' + name + '.'; }
 function giasWaterBaseTraces(base) {
   function areas(items, fill) {
     return {type: 'choropleth', featureidkey: 'id', showscale: false, showlegend: false, hoverinfo: 'none',
             geojson: {type: 'FeatureCollection', features: items.map(function (s, i) {
               return {type: 'Feature', id: String(i), geometry: s.geometry, properties: {}}; })},
             locations: items.map(function (s, i) { return String(i); }), z: items.map(function () { return 0; }),
-            colorscale: [[0, fill], [1, fill]], marker: {line: {color: 'rgba(130,160,176,0.7)', width: 0.5}},
-            customdata: items.map(function (s) { return [s.name, s.kind, WATER_NONE]; })};
+            colorscale: [[0, fill], [1, fill]], marker: {line: {color: WATER_LINE, width: 0.8}},
+            customdata: items.map(function (s) {
+              var name = s.name || 'Unnamed ' + giasWaterKind(s.kind);
+              return [name, giasWaterKind(s.kind), giasWaterNone(name)]; })};
   }
   var lon = [], lat = [], cd = [];
   base.rivers.forEach(function (r) {
     r.geometry.coordinates.forEach(function (line) {
-      line.forEach(function (q) { lon.push(q[0]); lat.push(q[1]); cd.push([r.name, 'river', WATER_NONE]); });
+      line.forEach(function (q) { lon.push(q[0]); lat.push(q[1]); cd.push([r.name, 'river', giasWaterNone(r.name)]); });
       lon.push(null); lat.push(null); cd.push(null);
     });
   });
-  return [areas(base.seas, 'rgba(159,179,191,0.10)'), areas(base.lakes, 'rgba(159,179,191,0.35)'),
+  return [areas(base.seas, WATER_NONE_FILL), areas(base.lakes, WATER_NONE_FILL),
           {type: 'scattergeo', mode: 'lines', lon: lon, lat: lat, customdata: cd, hoverinfo: 'none', showlegend: false,
-           line: {color: 'rgba(120,150,166,0.75)', width: 1}}];
+           line: {color: WATER_LINE, width: 1}}];
 }
 window.giasWaterBase = function (gd) {
   if (gd.dataset.baseAdded) return;
@@ -124,6 +137,7 @@ window.giasWaterHover = function (id, tries) {
 """
 
 RIVER = "#1F6FA8"  # a river line when no source gives a status
+NO_RECORDS, LAND = "#C9D7E0", "#F1F3F4"  # water nobody names here (the base layer's fill), and land: plain, cool vs neutral
 # Areas too big to say where (a whole ocean, 'European waters'): pale, under the rest, and no
 # pop-up, so they do not answer every hover with the same text (#236).
 BROAD = {"Ocean", "General Sea Area", "High Seas", "Large Marine Ecosystem", "Marine Ecoregion of the World (MEOW)",
@@ -144,13 +158,14 @@ SAY_ORDER = ("origin", "establishment", "invasiveness")
 def help_paragraphs() -> list:
     """The Waters lens's part of the map card's one "?" (#241, #242): explainers live there."""
     return [
-        ui.p(ui.strong("Waters. "), "Seas, estuaries, rivers, lakes and basins a database record or a paper you "
-             "approved names for this species, coloured like the countries: what the sources say about the species "
-             "there. Countries show faint underneath. It shows where records are, not the full range or where the "
-             "species is absent."),
-        ui.p("Grey: every sea, major river and lake (Natural Earth); no source GIAS collected names it for this "
-             "species. Blue dots: GBIF records that name the water they were found in (often canals, streams and "
-             "ponds no world map outlines), at the record's place; they are left out when GBIF is switched off."),
+        ui.p(ui.strong("Waters. "), "Every sea, gulf, bay, strait, major river and lake is drawn with its outline. "
+             "Those a database record or a paper you approved names for this species carry the colours of the "
+             "Countries lens: what the sources say about the species there. Grey: no records for that water. "
+             "It shows where records are, not the full range or where the species is absent."),
+        ui.p("Countries are plain grey in this lens. Tick 'Show country status underneath' to see the Countries "
+             "lens faintly beneath the waters. River basins are not drawn yet: they come later."),
+        ui.p("Blue dots: GBIF records that name the water they were found in (often canals, streams and ponds no "
+             "world map outlines), at the record's place; they are left out when GBIF is switched off."),
         ui.p("Pale: a whole ocean or a wide area such as 'European waters', too large to say where, so pointing at it "
              "shows nothing. Records a database files under a country's part of a sea ('Dutch part of the North Sea') "
              "are country records: they are on the Countries lens."),
@@ -240,7 +255,9 @@ def base_shapes() -> dict:
     with open(BASE_FILE, encoding="utf-8") as f:
         base = json.load(f)
     out = {}
-    for item in base["seas"] + base["lakes"]:  # same name, several parts (the Atlantic's north and south): one shape
+    for item in base["seas"] + base["lakes"]:  # same name, several parts (the Vistula Lagoon): one shape
+        if not item["name"]:
+            continue  # an unnamed lake: nothing names it
         have = out.get(_norm(item["name"]))
         if have:
             have["geometry"] = {"type": "MultiPolygon",
@@ -277,7 +294,8 @@ def bodies(data: dict) -> list:
             continue
         if key.startswith("base:"):
             item = base_shapes()[key[5:]]
-            first = {"name": item["name"], "kind": item["kind"], "group": BASE_GROUP.get(item["kind"], "coast")}
+            first = {"name": item["name"], "kind": "sea area" if item["kind"] == "generic" else item["kind"],
+                     "group": BASE_GROUP.get(item["kind"], "coast")}
         else:
             first = {"name": m.get("matched_name") or e["name"],
                      "kind": KIND.get(m["place_type"], (m["place_type"] or "").lower()),
@@ -369,10 +387,11 @@ def _figure(data: dict, rows: list) -> go.Figure:
     for iso2, state in (data.get("country_status") or {}).items():
         if iso2_to_iso3(iso2):
             faint.setdefault(state, []).append(iso2_to_iso3(iso2))
-    for state, iso3 in faint.items():  # the Countries lens underneath, no hover of its own
+    for state, iso3 in faint.items():  # the Countries lens underneath: hidden until asked for (Sam, #242)
         colour = _rgba(COLOR_MAP.get(state, RIVER), 0.16)
         traces.append(go.Choropleth(locations=iso3, locationmode="ISO-3", z=[0] * len(iso3), showscale=False,
-                                    colorscale=[[0, colour], [1, colour]], marker_line_width=0, hoverinfo="skip"))
+                                    colorscale=[[0, colour], [1, colour]], marker_line_width=0, hoverinfo="skip",
+                                    visible=False))
     areas = [b for b in rows if not b["key"].startswith("ne:")]
     for b in sorted(areas, key=lambda b: _extent(_shape(b, data)), reverse=True):
         colour, alpha = _colour(b)
@@ -387,7 +406,7 @@ def _figure(data: dict, rows: list) -> go.Figure:
     for b in rows:  # rivers (lines) and lakes (filled) from Natural Earth
         if not b["key"].startswith("ne:"):
             continue
-        geometry, colour = data["shapes"][b["key"]], COLOR_MAP[status(b)] if b["says"] else RIVER
+        geometry, colour = data["shapes"][b["key"]], COLOR_MAP[status(b)]  # colour always means records
         lake = geometry["type"].endswith("Polygon")
         for line in geometry["coordinates"] if geometry["type"].startswith("Multi") else [geometry["coordinates"]]:
             ring = line[0] if lake else line
@@ -404,7 +423,7 @@ def _figure(data: dict, rows: list) -> go.Figure:
                                     hoverinfo="none", showlegend=False, customdata=[index[id(g)] for _, _, g in points]))
     # The geo frame even with nothing coloured: the grey base layer is added in the browser.
     fig = go.Figure(traces or [go.Scattergeo(lon=[], lat=[], showlegend=False, hoverinfo="skip")])
-    fig.update_geos(showframe=False, showland=True, landcolor="#E9EEF0", showocean=True, oceancolor="#F7FBFC",
+    fig.update_geos(showframe=False, showland=True, landcolor=LAND, showocean=True, oceancolor=NO_RECORDS,
                     showcountries=True, countrycolor="#FFFFFF", showcoastlines=True, coastlinecolor="#9FB3BF",
                     projection_type="natural earth", lonaxis_range=VIEWS["Europe"]["geo.lonaxis.range"],
                     lataxis_range=VIEWS["Europe"]["geo.lataxis.range"])
@@ -412,20 +431,22 @@ def _figure(data: dict, rows: list) -> go.Figure:
     return fig
 
 
-def _legend(rows: list, gbif: bool = False):
-    """The same legend style and status words as the Countries lens (#242); what each mark means
-    in full is behind the card's "?"."""
-    present = {status(b) for b in rows if b["group"] != "broad"}
+def _legend(rows: list, gbif: bool = False, countries: bool = False):
+    """Only what this lens colours (Sam, #242): the status colours and words of the Countries
+    lens for waters with records, grey for none, GBIF's dots; the country layer is a separate
+    switch, off by default. What each mark means in full is behind the card's "?"."""
+    present = {status(b) for b in rows}
     items = [("is-fill", COLOR_MAP[s], LEGEND_LABELS[s]) for s in COLOR_MAP if s in present]
-    items.append(("is-fill gias-water-pale", "#9FB3BF", "No source names it"))
+    items.append(("is-fill", NO_RECORDS, "No records"))
+    if any(b["group"] == "broad" for b in rows):
+        items.append(("is-fill gias-water-pale", COLOR_MAP["INTRODUCED"], "Pale: a whole ocean or wide area"))
     if gbif:
         items.append(("is-dot", POINT_COLOR, "A GBIF record names this water"))
-    if any(b["key"].startswith("ne:") for b in rows):
-        items.append(("is-outline", RIVER, "River or lake"))
-    if any(b["group"] == "broad" for b in rows):
-        items.append(("is-fill gias-water-pale", RIVER, "Whole ocean or wide area"))
+    toggle = ui.tags.label(ui.tags.input(type="checkbox", class_="gias-water-countries"),
+                           " Show country status underneath (faint, as on the Countries lens)",
+                           class_="gias-legend-item gias-muted") if countries else None
     return ui.div(*[ui.span(ui.span(class_=f"gias-swatch {cls}", style=f"--swatch:{colour};"), text, class_="gias-legend-item")
-                    for cls, colour, text in items], class_="gias-map-legend")
+                    for cls, colour, text in items], toggle, class_="gias-map-legend")
 
 
 def _row(b: dict):
@@ -487,7 +508,8 @@ def waters_ui(data: dict | None, busy: bool):
                   ui.HTML(fig.to_html(full_html=False, include_plotlyjs=False, div_id=PLOT_ID,
                                       config={"displayModeBar": False, "responsive": True, "scrollZoom": False})),
                   ui.tags.script(f"window.giasWaterHover && giasWaterHover('{PLOT_ID}');"),
-                  _legend(rows, gbif=bool(waters)), data_water_views=json.dumps(VIEWS), class_="gias-map-main")
+                  _legend(rows, gbif=bool(waters), countries=bool(data.get("country_status"))),
+                  data_water_views=json.dumps(VIEWS), class_="gias-map-main")
     finding = data.get("gbif_water_pending") or data["pending"]
     return ui.div(
         ui.div(main,
