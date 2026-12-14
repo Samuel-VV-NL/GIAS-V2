@@ -53,6 +53,7 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "interactions": views.interactions(memory),
         "impacts": views.impacts(memory),
         "pathways": views.pathways(memory),
+        "water_types": views.water_types(memory),  # #251
         "provenance": views.provenance(memory),
         # The same graph as the report package's overview (index.html, #211); a click opens a dot's facts (#197).
         "graph": provenance_graph_html(memory, report_topics=report_topics, click_input=GRAPH_INPUT),
@@ -62,8 +63,11 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
     data["figures"] = {
         "overview": figures.source_overview(data["overview"]),
         "synonyms": figures.synonyms(data["synonyms"]),
-        "introductions": figures.arrival(data["introductions"]),
+        # Coverage: how many of the EU Member States a source names have a date (#251).
+        "introductions": figures.arrival(data["introductions"], eu_named={r["iso2"] for r in data["member_states"]["eu"]}),
+        "spread": figures.pathways(data["pathways"], by="kind"),  # Article 24 spread pattern (#251)
         "pathways": figures.pathways(data["pathways"]),
+        "water_types": figures.water_types(data["water_types"]),
         "impacts": figures.impacts(data["impacts"]),
     }
     return data
@@ -88,13 +92,13 @@ def node_modal(title: str, body: str):
 def figure_ui(fig, table):
     """A chart with its code-written takeaway, the table one click away; with too
     little data for a chart, the gap note and the table itself (#142)."""
-    if fig.chart is None:
-        return ui.div(ui.p(fig.gap, class_="gias-muted small mb-1"), table)
+    if fig.chart is None:  # a figure without a table of its own shows nothing then
+        return ui.div(ui.p(fig.gap, class_="gias-muted small mb-1"), table) if table is not None else None
     return ui.div(
         ui.p(fig.takeaway, class_="gias-takeaway"),
         # The spec goes in as an attribute value (escaped), never as raw HTML (#19).
         ui.div(class_="gias-chart", data_spec=json.dumps(fig.spec()), role="img", aria_label=fig.takeaway),
-        ui.tags.details(ui.tags.summary("Show as table"), table, class_="gias-chart-table"),
+        ui.tags.details(ui.tags.summary("Show as table"), table, class_="gias-chart-table") if table is not None else None,
     )
 
 
@@ -287,9 +291,18 @@ def impacts_ui(rows: list):
 def pathways_ui(rows: list):
     if not rows:
         return ui.p("No pathway records in the databases.", class_="gias-muted")
-    return _table(("Pathway", "Detail", "AquaNIS pathway / vector", "Database", "Records"),
-                  [(r["category"], r["subcategory"], "; ".join(r.get("aquanis_pathways") or []), r["source"],
-                    r["records"]) for r in rows])
+    return _table(("Kind", "Pathway", "Detail", "AquaNIS pathway / vector", "Database", "Records"),
+                  [(r["kind"], r["category"], r["subcategory"], "; ".join(r.get("aquanis_pathways") or []), r["source"],
+                    r["records"]) for r in sorted(rows, key=lambda r: views.PATHWAY_KINDS.index(r["kind"]))])
+
+
+def water_types_ui(rows: list):
+    """Water body x salinity per source (#251), as the chart draws it."""
+    if not rows:
+        return ui.p("No source names a water type for this species.", class_="gias-muted")
+    return _table(("Water", "Salinity", "Source", "Records"),
+                  [(figures.water_type_label(r["water_body"]), r["salinity"] or "not given", r["source"], r["records"])
+                   for r in rows])
 
 
 def provenance_ui(p: dict):
@@ -365,10 +378,17 @@ def insights_ui(data: dict):
                     "this species). Point at an organism to read its passage.")),
                 interactions_ui(data["interactions"]), class_="mt-3"),
         ui.layout_columns(
-            ui.card(ui.card_header("Pathways"), figure_ui(fig["pathways"], pathways_ui(data["pathways"]))),
+            ui.card(ui.card_header("Pathways"), figure_ui(fig["spread"], None),
+                    figure_ui(fig["pathways"], pathways_ui(data["pathways"]))),
             ui.card(ui.card_header("Impact by sector (EASIN)"), figure_ui(fig["impacts"], impacts_ui(data["impacts"]))),
             col_widths={"sm": 12, "lg": 6}, class_="mt-3",
         ),
+        ui.card(ui.card_header(shell.with_help(
+                    "Water types",
+                    "The kinds of water the sources name for this species (river, lake, estuary, sea, ...) and how "
+                    "salt it is, one dot per source: never added together. AquaNIS counts one record per "
+                    "introduction that names the water type.")),
+                figure_ui(fig["water_types"], water_types_ui(data["water_types"])), class_="mt-3"),
         ui.card(ui.card_header(shell.with_help(
                     "How the report connects",
                     "The report sits in the middle. Each topic it covers points into it, and every paper and "

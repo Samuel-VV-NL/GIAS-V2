@@ -428,7 +428,8 @@ def pathways(memory: dict) -> List[dict]:
     Never summed across databases (#142): AquaNIS and EASIN may describe the
     same introduction, so adding their counts could count one event twice. The
     source is the database, or "Papers" for approved paper passages (#55, #108).
-    `aquanis_pathways`: AquaNIS's own pathway and vectors behind the row (#239).
+    `aquanis_pathways`: AquaNIS's own pathway and vectors behind the row (#239);
+    `kind`: intentional release, accidental, or unaided (#251).
     """
     counts = Counter()
     own: Dict[tuple, set] = defaultdict(set)
@@ -440,9 +441,41 @@ def pathways(memory: dict) -> List[dict]:
             counts[key] += 1
             if o["slots"].get("aquanis_pathway"):
                 own[key].add(o["slots"]["aquanis_pathway"])
-    return [{"category": k[0], "subcategory": k[1], "source": k[2], "records": n,
+    return [{"category": k[0], "subcategory": k[1], "kind": pathway_kind(k[0]), "source": k[2], "records": n,
              "aquanis_pathways": sorted(own[k])}
             for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0][2]))]
+
+
+# CBD pathway categories by how the species moves (#251, Article 24 spread pattern):
+# released on purpose, carried or escaped by accident, or spreading on its own.
+PATHWAY_KIND = {
+    "Release in nature": "intentional release",
+    "Escape from confinement": "accidental, human-assisted",
+    "Transport - contaminant": "accidental, human-assisted",
+    "Transport - stowaway": "accidental, human-assisted",
+    "Corridor": "accidental, human-assisted",
+    "Unaided": "unaided (natural spread)",
+}
+PATHWAY_KINDS = ("intentional release", "accidental, human-assisted", "unaided (natural spread)", "not classified")
+
+
+def pathway_kind(category: Optional[str]) -> str:
+    """The kind of a CBD pathway category ("not classified" for one the table lacks)."""
+    return PATHWAY_KIND.get((category or "").strip(), "not classified")
+
+
+def water_types(memory: dict) -> List[dict]:
+    """Water types the sources name for the species (#251): one row per (water
+    body, salinity, source) from the `habitat` rows (two axes, #53), with how many
+    records of that source name it. Never added across sources (#142). A row with
+    one axis only keeps the other as None ("not given")."""
+    who_of, counts = row_source(memory), Counter()
+    for o in memory["observations"]:
+        s, who = o["slots"], (who_of(o) if o["kind"] == "habitat" else None)
+        if who and (s.get("water_body") or s.get("salinity")):
+            counts[(s.get("water_body"), s.get("salinity"), base_source(who))] += 1
+    return [{"water_body": k[0], "salinity": k[1], "source": k[2], "records": n}
+            for k, n in sorted(counts.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]), kv[0][2]))]
 
 
 def provenance(memory: dict) -> dict:

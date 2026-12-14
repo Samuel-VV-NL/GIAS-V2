@@ -245,7 +245,8 @@ def _export_graph(memory: Optional[dict], report_topics: List[str]) -> str:
 _CHAPTER_FIGURES = {
     "taxonomic_identity": ("synonyms",),
     "distribution_and_status": ("arrival",),
-    "introduction_pathways": ("pathways",),
+    "introduction_pathways": ("spread", "pathways"),  # spread pattern, #251
+    "habitat_ecology": ("water_types",),  # #251
     "impacts": ("impacts",),
 }
 
@@ -261,8 +262,11 @@ def _figures(memory: Optional[dict], assets_dir: Path) -> Dict[str, Dict[str, An
         from core.fact_memory import views
         built = {
             "synonyms": figures.synonyms(views.synonym_grid(memory)),
-            "arrival": figures.arrival(views.introductions(memory)),
+            "arrival": figures.arrival(views.introductions(memory), eu_named={
+                r["iso2"] for r in views.member_states(memory, SHORT_LABELS)["eu"]}),  # coverage, #251
+            "spread": figures.pathways(views.pathways(memory), by="kind"),
             "pathways": figures.pathways(views.pathways(memory)),
+            "water_types": figures.water_types(views.water_types(memory)),
             "impacts": figures.impacts(views.impacts(memory)),
             "source_overview": figures.source_overview(views.source_overview(memory)),
         }

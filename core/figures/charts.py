@@ -22,12 +22,14 @@ from typing import List, Optional
 
 import altair as alt
 
+from core.fact_memory.views import PATHWAY_KINDS, pathway_kind
 from core.figures import theme as T
 from core.registries.topic_registry import StandardTopicRegistry
 from core.services.gazetteer import country_name
 
 # Fewest rows a figure needs before a chart says more than its table (catalogue: F6 3 events, 2 pathway rows).
-MIN_ROWS = {"arrival": 3, "pathways": 2, "impacts": 2, "source_overview": 1, "synonyms": 1}
+MIN_ROWS = {"arrival": 3, "pathways": 2, "spread": 2, "impacts": 2, "source_overview": 1, "synonyms": 1,
+            "water_types": 2}
 
 
 @dataclass
@@ -80,8 +82,10 @@ def _scale(names: List[str]) -> alt.Scale:
 
 # --- Arrival -----------------------------------------------------------------
 
-def arrival(rows: List[dict]) -> Figure:
-    """Dated introductions per country (views.introductions), one mark per record and database."""
+def arrival(rows: List[dict], eu_named: Optional[set] = None) -> Figure:
+    """Dated introductions per country (views.introductions), one mark per record and database.
+    `eu_named`: the EU Member States a source names (views.member_states); the takeaway
+    then says how many of them have a dated introduction (#251, catalogue: coverage on the figure)."""
     title = "Dated introductions by country"
     if fig := _too_little("arrival", title, len(rows), "dated introduction", "dated introductions"):
         return fig
@@ -112,25 +116,35 @@ def arrival(rows: List[dict]) -> Figure:
     chart = (ranges + dots).properties(width="container", height=max(80, 30 * len(order)))
     first = min(data, key=lambda d: d["start"])
     takeaway = (f"First dated introduction: {first['country']}, {first['years']} ({first['source']}). "
-                f"{len(order)} countries have a dated introduction, from {len(sources)} database"
+                f"{len(order)} countries have a dated introduction, from {len(sources)} source"
                 f"{'s' if len(sources) > 1 else ''}.")
+    if eu_named:
+        dated = {r["country"] for r in rows} & set(eu_named)
+        takeaway += (f" {len(dated)} of the {len(eu_named)} EU Member States a source names "
+                     f"{'has' if len(dated) == 1 else 'have'} one; the others have no date in any source.")
     return Figure("arrival", title, _finish(chart), takeaway)
 
 
 # --- Pathways ----------------------------------------------------------------
 
-def pathways(rows: List[dict]) -> Figure:
-    """Records per pathway category and database (views.pathways). Counts are never added across databases."""
-    title = "Introduction pathways"
+def pathways(rows: List[dict], by: str = "category") -> Figure:
+    """Records per pathway category and database (views.pathways), or per kind
+    (`by="kind"`: intentional release, accidental and human-assisted, unaided; the
+    Article 24 spread pattern, #251). Counts are never added across databases."""
+    kind = by == "kind"
+    fig_id, title = ("spread", "How it arrives and spreads") if kind else ("pathways", "Introduction pathways")
     per = {}
     for r in rows:
-        key = (r["category"] or "Unknown", r["source"])
-        per[key] = per.get(key, 0) + r["records"]  # subcategories of one database add up; databases do not
-    data = [{"category": k[0], "source": k[1], "records": n} for k, n in per.items()]
-    if fig := _too_little("pathways", title, len(data), "pathway record", "pathway records"):
+        key = (pathway_kind(r["category"]) if kind else r["category"] or "Unknown", r["source"])
+        per[key] = per.get(key, 0) + r["records"]  # categories or subcategories of one database add up; databases do not
+    data = [{"category": k[0], "source": k[1], "records": n,
+             "kind": k[0] if kind else pathway_kind(k[0])} for k, n in per.items()]
+    if fig := _too_little(fig_id, title, len(data), "pathway record", "pathway records"):
         return fig
+    # Grouped by kind (#251), then the most records first.
     order = sorted({d["category"] for d in data},
-                   key=lambda c: -max(d["records"] for d in data if d["category"] == c))
+                   key=lambda c: (PATHWAY_KINDS.index(pathway_kind(c) if not kind else c),
+                                  -max(d["records"] for d in data if d["category"] == c)))
     sources = sorted({d["source"] for d in data})
     base = alt.Chart(alt.Data(values=data)).encode(
         y=alt.Y("category:N", sort=order, title=None, axis=alt.Axis(grid=False)))
@@ -139,15 +153,23 @@ def pathways(rows: List[dict]) -> Figure:
         x=alt.X("records:Q", title="records in each database (not added together)",
                 scale=alt.Scale(domainMin=0), axis=alt.Axis(tickMinStep=1, format="d")),
         color=alt.Color("source:N", scale=_scale(sources), title=None),
-        tooltip=[alt.Tooltip("category:N", title="Pathway"), alt.Tooltip("source:N", title="Database"),
-                 alt.Tooltip("records:Q", title="Records")])
+        tooltip=[alt.Tooltip("category:N", title="Kind" if kind else "Pathway"),
+                 *([] if kind else [alt.Tooltip("kind:N", title="Kind")]),
+                 alt.Tooltip("source:N", title="Database"), alt.Tooltip("records:Q", title="Records")])
     chart = (link + dots).properties(width="container", height=max(80, 34 * len(order)))
+    if kind:  # each kind with its records per source, never added (Article 24 spread pattern)
+        takeaway = " ".join(
+            f"{c[0].upper() + c[1:]}: " + ", ".join(f"{d['source']} {d['records']}" for d in
+                                                    sorted((d for d in data if d["category"] == c),
+                                                           key=lambda d: -d["records"])) + "."
+            for c in order)
+        return Figure(fig_id, title, _finish(chart), takeaway)
     top = max(data, key=lambda d: d["records"])
     shared = [c for c in order if len({d["source"] for d in data if d["category"] == c}) > 1]
     takeaway = f"Most records: {top['category']} ({top['records']} in {top['source']})."
     if shared:
         takeaway += f" {len(shared)} of {len(order)} pathways are named by more than one database."
-    return Figure("pathways", title, _finish(chart), takeaway)
+    return Figure(fig_id, title, _finish(chart), takeaway)
 
 
 # --- Impact by sector --------------------------------------------------------
@@ -267,3 +289,51 @@ def synonyms(grid: dict) -> Figure:
     else:
         takeaway = "Name variants found nothing the accepted name had not already found."
     return Figure("synonyms", title, _finish(chart), takeaway)
+
+
+# --- Water types ----------------------------------------------------------------
+
+# The two habitat axes (#53, vocab/habitat.json), in the table's order: inland, coast, sea, built.
+WATER_BODY_LABELS = {
+    "river": "River", "standing_water": "Lake or pond", "wetland": "Wetland", "estuary_lagoon": "Estuary or lagoon",
+    "coastal": "Coast", "open_sea": "Open sea", "canal_ditch": "Canal or ditch", "reservoir": "Reservoir",
+    "harbour": "Harbour", "aquaculture_site": "Aquaculture site", "subterranean": "Underground",
+}
+SALINITY = ("freshwater", "brackish", "marine")
+NOT_GIVEN = "not given"
+
+
+def water_type_label(water_body: Optional[str]) -> str:
+    return WATER_BODY_LABELS.get(water_body, water_body) if water_body else NOT_GIVEN
+
+
+def water_types(rows: List[dict]) -> Figure:
+    """Water body x salinity the sources name (views.water_types, #251): one dot per
+    source in each cell, its records in the tooltip; never added across sources."""
+    title = "Water types"
+    if fig := _too_little("water_types", title, len(rows), "water type record", "water type records"):
+        return fig
+    data = [{"water": water_type_label(r["water_body"]), "salinity": r["salinity"] or NOT_GIVEN,
+             "source": _db(r["source"]), "records": r["records"]} for r in rows]
+    waters = [v for v in list(WATER_BODY_LABELS.values()) + [NOT_GIVEN] if any(d["water"] == v for d in data)]
+    waters += sorted({d["water"] for d in data} - set(waters))  # a term the labels lack, as written
+    salinities = [v for v in (*SALINITY, NOT_GIVEN) if any(d["salinity"] == v for d in data)]
+    sources = sorted({d["source"] for d in data})
+    chart = alt.Chart(alt.Data(values=data)).mark_circle(size=150, opacity=1).encode(
+        x=alt.X("salinity:N", sort=salinities, title=None, axis=alt.Axis(orient="top", labelAngle=0)),
+        xOffset=alt.XOffset("source:N", sort=sources),
+        y=alt.Y("water:N", sort=waters, title=None, axis=alt.Axis(grid=False)),
+        color=alt.Color("source:N", scale=_scale(sources), title=None),
+        tooltip=[alt.Tooltip("water:N", title="Water"), alt.Tooltip("salinity:N", title="Salinity"),
+                 alt.Tooltip("source:N", title="Source"), alt.Tooltip("records:Q", title="Records")],
+    ).properties(width="container", height=max(80, 32 * len(waters)))
+    named = [w for w in waters if w != NOT_GIVEN]
+    salt = [v for v in salinities if v != NOT_GIVEN]
+    top = max(data, key=lambda d: d["records"])
+    takeaway = (f"{len(named)} water type{'s' if len(named) != 1 else ''} named" if named
+                else "Only how salt the water is named, no water body")
+    takeaway += f" ({', '.join(salt[:-1]) + ' and ' + salt[-1] if len(salt) > 1 else salt[0]} water)" if salt else ""
+    takeaway += (f", by {len(sources)} source{'s' if len(sources) != 1 else ''}. "
+                 f"Most records: {top['water'].lower() if top['water'] != NOT_GIVEN else top['salinity'] + ' water'} "
+                 f"({top['records']} in {top['source']}).")
+    return Figure("water_types", title, _finish(chart), takeaway)
