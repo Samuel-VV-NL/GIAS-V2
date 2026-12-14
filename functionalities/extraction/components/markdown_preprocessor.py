@@ -13,7 +13,7 @@ Runs between PDF conversion and extraction.
 from typing import Dict, Any, Optional
 
 
-from functionalities.extraction.agents.citation_extractor import extract_citation_from_markdown
+from functionalities.extraction.agents.citation_extractor import extract_citation_from_markdown, title_needs_replacing
 from functionalities.extraction.utils.paragraph_resolver import strip_noise_sections
 from functionalities.extraction.utils.text_cleaner import clean as clean_text
 from core.utils.language_utils import detect_language, translate_to_english
@@ -40,9 +40,10 @@ class MarkdownPreprocessor:
         # so a fact can be traced back past the translation (#125).
         original_markdown_text = ""
 
-        # Fill missing citation metadata from PDF text (only for manually uploaded
-        # sources where API fields like authors/year may be absent).
-        if not (source_metadata.get("authors") and source_metadata.get("publication_year")):
+        # Fill missing citation metadata from PDF text: manual uploads and web
+        # results lack authors/year, and web search titles come cut off (#233).
+        if not (source_metadata.get("authors") and source_metadata.get("publication_year")) \
+                or title_needs_replacing(source_metadata.get("title")):
             source_metadata = extract_citation_from_markdown(markdown_text, source_metadata)
 
         # Detect language — translate to English if needed. Detection looks at the

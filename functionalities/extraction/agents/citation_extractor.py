@@ -42,6 +42,14 @@ If a field is not clearly present in the text, set it to null (for scalars) or [
 """
 
 
+def title_needs_replacing(title: str | None) -> bool:
+    """A missing title, a filename ("foods-13-03780-v2.pdf") or a search engine's cut
+    title ("… parrot-feather (Myriophyllum aquaticum) in ...") is not the paper's
+    title, so the one on the paper's first page replaces it (#233)."""
+    title = (title or "").strip()
+    return not title or title.lower().endswith(".pdf") or title.endswith(("...", "…"))
+
+
 def extract_citation_from_markdown(
     markdown_text: str,
     existing_metadata: Dict[str, Any],
@@ -68,10 +76,7 @@ def extract_citation_from_markdown(
     needs_year = existing_metadata.get('publication_year') is None
     needs_journal = not existing_metadata.get('journal_name')
     needs_doi = not existing_metadata.get('doi')
-    existing_title = existing_metadata.get('title') or ''
-    # A filename (e.g. "foods-13-03780-v2.pdf") is not a real bibliographic title —
-    # treat it as absent so the extractor can replace it with the actual paper title.
-    needs_title = not existing_title or existing_title.lower().endswith('.pdf')
+    needs_title = title_needs_replacing(existing_metadata.get('title'))
 
     # Nothing missing — skip LLM call entirely
     if not any([needs_authors, needs_year, needs_journal, needs_doi, needs_title]):
