@@ -60,6 +60,9 @@ HEAD = ui.head_content(
   function draw() {
     if (!window.vegaEmbed) return;
     document.querySelectorAll('.gias-chart[data-spec]:not([data-drawn])').forEach(function (el) {
+      // Not while it has no width (a window still opening, a hidden tab or fold): a
+      // container-wide chart would be drawn 0 px wide (#261). Drawn when it shows.
+      if (!el.offsetWidth) return;
       el.setAttribute('data-drawn', '1');
       vegaEmbed(el, JSON.parse(el.getAttribute('data-spec')), {actions: false, renderer: 'svg'})
         .then(function (res) {  // its view, for a page that links to it (the map's arrival chart, #141)
@@ -71,6 +74,8 @@ HEAD = ui.head_content(
   }
   new MutationObserver(draw).observe(document.documentElement, {childList: true, subtree: true});
   window.addEventListener('load', draw);
+  ['shown.bs.modal', 'shown.bs.tab'].forEach(function (ev) { document.addEventListener(ev, draw); });
+  document.addEventListener('toggle', draw, true);  // a <details> opened
 })();
 """),
     # Distribution map (#106): `.gias-map-plot[data-fig]` holds a Plotly figure (JSON;

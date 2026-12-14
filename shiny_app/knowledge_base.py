@@ -615,12 +615,22 @@ def _table(headers: tuple, rows: list[tuple]):
 
 # ── Topics ──────────────────────────────────────────────────────────────────
 
-def value_text(value) -> str:
-    """One fact value as plain text (values are str, number, list or dict)."""
+def value_text(value, cut: int = 80) -> str:
+    """One fact value as one readable line (values are str, number, list or dict).
+    In a record (dict) each value is cut at `cut` characters and a long list is
+    counted, so one record stays one line (#261); the whole record opens from the
+    fact window and sits in the evidence package."""
     if isinstance(value, dict):
-        return "; ".join(f"{humanize_field_name(str(k))}: {value_text(v)}" for k, v in value.items() if v not in (None, "", []))
+        parts = []
+        for k, v in value.items():
+            if v in (None, "", []):
+                continue
+            text = (f"{len(v)} items" if isinstance(v, list) and len(v) > 3
+                    else "…" if isinstance(v, dict) else value_text(v, cut))
+            parts.append(f"{humanize_field_name(str(k))}: {text if len(text) <= cut else text[:cut - 1].rstrip() + '…'}")
+        return "; ".join(parts)
     if isinstance(value, list):
-        return ", ".join(value_text(v) for v in value)
+        return ", ".join(value_text(v, cut) for v in value)
     return str(value)
 
 
@@ -655,19 +665,24 @@ def topic_card(key: str, counts: tuple, n_tagged: int = 0, note: dict | None = N
 
 
 def topic_modal(key: str, topic_data: dict, tagged: dict | None = None, lead=None):
-    """The topic's facts by field, then the facts filed under other topics that
-    this chapter also shows (a country named in a pathways passage, #58). `lead`
-    goes first: the topic's own view (Species Interactions: its table, #259)."""
-    body = [ui.p("Collected facts — quick overview only. The Report page structures and cites this data.")]
-    if lead is not None:
-        body.append(lead)
-    elif not topic_data and not tagged:
-        body.append(ui.p("No data collected for this topic yet. Run deep research to fill it."))
-    body += _field_lists(topic_data)
+    """`lead` first: the topic's own charts and tables (#261, #258 P4). Then every
+    record, by field, one readable line each, and the facts filed under other topics
+    that this chapter also shows (#58): closed under the views, open without them."""
+    n = sum(map(len, topic_data.values())) + sum(map(len, (tagged or {}).values()))
+    records = _field_lists(topic_data)
     if tagged:
-        body.append(ui.h4("Also relevant here", class_="mt-4"))
-        body.append(ui.p("Facts filed under another topic that also say something about this one.", class_="gias-muted small"))
-        body += _field_lists(tagged, show_topic=True)
+        records += [ui.h5("Also relevant here", class_="mt-3"),
+                    ui.p("Facts filed under another topic that also say something about this one.",
+                         class_="gias-muted small"),
+                    *_field_lists(tagged, show_topic=True)]
+    body = [lead] if lead is not None else []
+    if n:
+        body.append(ui.tags.details(ui.tags.summary(f"Every record ({n})"),
+                                    ui.p("Each record as its source gave it; the report cites them.",
+                                         class_="gias-muted small mt-2"), *records,
+                                    open=lead is None, class_="mt-3"))
+    elif lead is None:
+        body.append(ui.p("No data collected for this topic yet. Run deep research to fill it."))
     return ui.modal(*body, title=topic_label(key), size="xl", easy_close=True)
 
 

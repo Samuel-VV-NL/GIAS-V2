@@ -444,7 +444,6 @@ def _kb_memory_data(species_name: str, universal_id: str) -> dict:
         "counts": views.topic_counts(memory),
         # Species Interactions counts its interactions too (#259); the tile opens them.
         "notes": views.topic_notes(memory),
-        "interactions": views.interactions(memory),
         "sources": sorted({s["db"] for s in memory["sources"] if s["source_type"] == "database"}),
         "tax_data": get_taxonomic_data(species_name, fields["taxonomic_identity"]),
         # Which name was searched and why, decided by code from GBIF (#112); None for older searches.
@@ -765,8 +764,11 @@ def server(input, output, session):
     async def _inspect_topic():
         key = input.inspect_topic()
         data = await kb_data()
-        lead = (insights.interactions_ui(data["interactions"]) if key == "species_interactions" and data["interactions"]
-                else None)  # the tile opens the interactions table (#259)
+        try:  # the topic's own charts and tables first (#261); its records stay usable without them
+            lead = insights.topic_views_ui(key, await insights_data())
+        except Exception:
+            logger.exception("Topic views could not be built")
+            lead = None
         ui.modal_show(knowledge_base.topic_modal(key, data["fields"].get(key, {}), data["tagged"].get(key, {}), lead))
 
     # (status, error, figure paths) of the selected species' map. Deduped like

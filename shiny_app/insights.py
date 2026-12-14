@@ -48,6 +48,7 @@ def load(universal_id: str, report_topics: list[str] | None = None) -> dict:
         "overview": views.source_overview(memory),
         "synonyms": views.synonym_grid(memory),
         "interactions": views.interactions(memory),
+        "introductions": views.introductions(memory),  # the Introduction & Spread topic window (#261)
         "impacts": views.impacts(memory),
         "pathways": views.pathways(memory),
         "water_types": figures.water_matrix(views.water_types(memory)),  # #251: a matrix, Sam's pick over a chart
@@ -313,6 +314,38 @@ def measurements_ui(m: dict):
             ui.tags.summary(f"Other values in the papers ({len(m['other'])}): study set-up and measured conditions"),
             table(m["other"], with_kind=True), class_="gias-chart-table mt-2"))
     return ui.div(*parts)
+
+
+def topic_views_ui(key: str, data: dict):
+    """A topic's own charts and tables, the same builders as Insights (#261, #258 P4):
+    a topic tile opens these first and its records after. None when the topic has none."""
+    fig = data["figures"]
+
+    def section(title, *parts):
+        parts = [p for p in parts if p is not None]
+        return ui.div(ui.h5(title, class_="mt-3"), *parts) if parts else None
+
+    def measured(topic):
+        m = {k: [r for r in data["measurements"][k] if r["topic"] == topic] for k in ("results", "other")}
+        return section("Measured values from papers", measurements_ui(m)) if m["results"] or m["other"] else None
+
+    blocks = {
+        "introduction_pathways": [section("How it arrives and spreads", figure_ui(fig["spread"], None)),
+                                  section("Pathways", figure_ui(fig["pathways"], pathways_ui(data["pathways"]))),
+                                  section("Introductions", introductions_ui(data["introductions"]))],
+        "impacts": [section("Impact by sector (EASIN)", figure_ui(fig["impacts"], impacts_ui(data["impacts"]))),
+                    measured("impacts")],
+        "habitat_ecology": [section("Water types", water_matrix_ui(data["water_types"])), measured("habitat_ecology")],
+        "species_interactions": [section("Interactions with other organisms", interactions_ui(data["interactions"]))]
+                                if data["interactions"] else [],
+        "distribution_and_status": [ui.p("The map above shows this topic by country, with its timeline, arrival chart "
+                                         "and country tables.", class_="gias-muted")],
+        "management_biosecurity": [measured("management_biosecurity")],
+        "biological_traits": [measured("biological_traits")],
+        "detection_monitoring": [measured("detection_monitoring")],
+    }.get(key, [])
+    blocks = [b for b in blocks if b is not None]
+    return ui.div(*blocks) if blocks else None
 
 
 def water_matrix_ui(m: dict):
