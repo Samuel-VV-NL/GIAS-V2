@@ -206,12 +206,13 @@ def country_statuses(memory: dict) -> dict:
       rows; the source is a database name, or "Papers" for approved passages. Each database keeps its own word (native -> NATIVE, introduced ->
       INTRODUCED, an introduction record -> INTRODUCED, anything else ->
       UNCERTAIN); GIAS adds no status of its own (EASIN "present" stays UNCERTAIN).
-    - `statements`: {iso2: [{source, source_id, status, place, fact_ids}]}, one
-      per row: what each source says, with the facts behind it (the map's panel).
+    - `statements`: {iso2: [{source, source_id, status, place, admin1, fact_ids}]},
+      one per row: what each source says, with the facts behind it (the map's panel).
     - `conflicts`: the country-status records (`conflicts.country_status_records`,
       #25), one per country with two or more sources.
     - `statuses`: CONFLICT when that record's verdict is conflict (one source
-      says native and another introduced); otherwise the highest status.
+      says native and another introduced); otherwise the highest status, also
+      for native and introduced in different regions (#234).
     - `literature`: {iso2: papers} from approved paper passages, also drawn as
       an outline, so "papers report more countries" stays visible.
     - `unmapped`: places with no country (seas, rivers across borders).
@@ -241,7 +242,7 @@ def country_statuses(memory: dict) -> dict:
         if country:
             statements[country].append({"source": who, "source_id": o["source_id"], "status": status,
                                         "place": slots.get("place") or slots.get("to_place"),
-                                        "fact_ids": list(o["fact_ids"])})
+                                        "admin1": slots.get("admin1"), "fact_ids": list(o["fact_ids"])})
             current = per_country[country].get(who)
             if current is None or STATUS_PRIORITY[status] > STATUS_PRIORITY[current]:
                 per_country[country][who] = status

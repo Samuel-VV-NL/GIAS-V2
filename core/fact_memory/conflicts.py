@@ -15,6 +15,7 @@ and the fact ids behind it.
       "place": "US",                         # ISO-2, None when no place applies
       "verdict": "conflict",                 # one of VERDICTS
       "explained_by": None,                  # the field behind an explained_difference
+      "reason": None,                        # an explained_difference in plain words
       "sides": [{"value": "NATIVE", "source": "Papers", "fact_ids": [...]}, ...],
     }
 
@@ -27,6 +28,7 @@ keyed by `conflict_id`.
 from typing import Dict, List, Optional
 
 from core.fact_memory.ids import short_hash
+from core.utils.admin1 import ADMIN1
 
 VERDICTS = ("agree", "explained_difference", "conflict")
 
@@ -36,9 +38,31 @@ def conflict_id(rule: str, attribute: str, place: Optional[str]) -> str:
 
 
 def record(rule: str, attribute: str, place: Optional[str], sides: List[dict], verdict: str,
-           explained_by: Optional[str] = None) -> dict:
+           explained_by: Optional[str] = None, reason: Optional[str] = None) -> dict:
     return {"conflict_id": conflict_id(rule, attribute, place), "rule": rule, "attribute": attribute,
-            "place": place, "verdict": verdict, "explained_by": explained_by, "sides": sides}
+            "place": place, "verdict": verdict, "explained_by": explained_by, "reason": reason, "sides": sides}
+
+
+# ISO 3166-2 code -> region name, for the reason a reader sees.
+_REGION_NAMES = {code: name for regions in ADMIN1.values() for name, code in regions.items()}
+
+
+def _different_regions(statements: List[dict]) -> Optional[str]:
+    """Why native and introduced statements for one country need not clash, or
+    None (#234): every one of them names a region (admin-1) and no region is on
+    both sides. A statement with no region may mean any part of the country, so
+    it keeps the conflict (precision over recall)."""
+    regions: Dict[str, set] = {"NATIVE": set(), "INTRODUCED": set()}
+    for s in statements:
+        if s["status"] in regions:
+            if not s.get("admin1"):
+                return None
+            regions[s["status"]].add(s["admin1"])
+    if regions["NATIVE"] & regions["INTRODUCED"]:
+        return None
+    native, introduced = (", ".join(sorted(_REGION_NAMES.get(c, c) for c in regions[k]))
+                          for k in ("NATIVE", "INTRODUCED"))
+    return f"Different regions of the country: native in {native}; introduced in {introduced}."
 
 
 def country_status_records(per_country: Dict[str, Dict[str, str]],
@@ -51,6 +75,8 @@ def country_status_records(per_country: Dict[str, Dict[str, str]],
     one per row. `conflict` when one source says native and another introduced,
     else `agree`. A source that says both for one country (native in part of
     it) is no conflict by itself, but each of its statements is still a side.
+    Native and introduced in different regions of the country is an
+    `explained_difference` with its reason (`_different_regions`, #234).
     """
     out = []
     for iso2, per in sorted(per_country.items()):
@@ -60,8 +86,11 @@ def country_status_records(per_country: Dict[str, Dict[str, str]],
         for s in statements.get(iso2, []):
             ids = sides.setdefault((s["status"], s["source"]), [])
             ids.extend(f for f in s["fact_ids"] if f not in ids)
-        verdict = "conflict" if {"NATIVE", "INTRODUCED"} <= set(per.values()) else "agree"
+        verdict, reason = "agree", None
+        if {"NATIVE", "INTRODUCED"} <= set(per.values()):
+            reason = _different_regions(statements.get(iso2, []))
+            verdict = "explained_difference" if reason else "conflict"
         out.append(record("country_status", "establishment_status", iso2,
                           [{"value": v, "source": src, "fact_ids": ids} for (v, src), ids in sorted(sides.items())],
-                          verdict))
+                          verdict, "admin1" if reason else None, reason))
     return out
