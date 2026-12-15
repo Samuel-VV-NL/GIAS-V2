@@ -42,7 +42,7 @@ from core.utils.json_io import write_json_atomic, write_text_atomic
 
 # Bump when the build logic or its tables (field kinds, gazetteer, topic
 # mapping) change, so existing memories are rebuilt.
-BUILD_VERSION = 26  # 26: interaction partners named, negations marked (#266); 25: WRiMS records GBIF passes on count once (#249); 24: AquaNIS by AquaNISID (#239)
+BUILD_VERSION = 27  # 27: the species' own names and non-organisms are no partners (#270); 26: interaction partners named, negations marked (#266); 25: WRiMS records GBIF passes on count once (#249); 24: AquaNIS by AquaNISID (#239)
 
 _LOCKS: dict = {}
 _LOCKS_GUARD = threading.Lock()
@@ -183,6 +183,21 @@ def _mark_summary(evidence: List[dict]) -> dict:
             "rejected": dict(Counter(r["reason"] for m in tagged for r in m["rejected"]))}
 
 
+def _common_names(db_evidence: List[dict], resolution: dict) -> List[str]:
+    """The species' common names (#270): every vernacular or common name a database
+    sent, in any language, and the search the user typed when it was a common name."""
+    out = []
+    for e in db_evidence:
+        if e["field"] in ("vernacular_names", "common_names"):
+            v = e["value"]
+            name = (v.get("name") or v.get("Name")) if isinstance(v, dict) else v
+            if isinstance(name, str):
+                out.append(name)
+    if (resolution.get("name_match") or {}).get("category") == "common_name" and resolution.get("original_input"):
+        out.append(resolution["original_input"])
+    return out
+
+
 def build_memory(workspace: Path, universal_id: str) -> dict:
     """Rebuild both layers from the inputs on disk and write them. Returns the build log."""
     workspace = Path(workspace)
@@ -212,7 +227,8 @@ def _build(workspace: Path, universal_id: str, markdown: dict, decisions: dict) 
         decisions["topic_choices"])
     evidence = db_evidence + lit_evidence
     names = resolution.get("synonym_list") or [resolution.get("corrected_name")]
-    observations = database_observations(db_evidence) + passage_observations(lit_evidence, lit_sources, names)
+    observations = database_observations(db_evidence) + passage_observations(
+        lit_evidence, lit_sources, names, _common_names(db_evidence, resolution))
     n_judged = apply_place_judgements(observations, load_judgements(workspace, universal_id))
     # Interaction partners: one name per organism, from saved GBIF matches and the crosswalk (#266).
     n_partners = partner_names.apply_partner_names(

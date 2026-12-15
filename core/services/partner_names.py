@@ -65,14 +65,51 @@ def disease_agent(name: str) -> Optional[str]:
     return diseases.get(_plain(name)) or diseases.get(name.strip().lower())
 
 
+def _listed_word(name: str, section: str) -> Optional[str]:
+    """The first word of `name` a word list holds, singular or plural ("methods" -> "method")."""
+    words = set(table("organisms")[section])
+    for word in re.findall(r"[a-z]+", name.lower()):
+        for form in (word, word[:-1] if word.endswith("s") else None, word[:-2] if word.endswith("es") else None):
+            if form in words:
+                return form
+    return None
+
+
 def is_group(name: str) -> bool:
     """A name built on a broad-group word ("fish fingerlings", "wild and domestic animals")."""
-    words = set(table("organisms")["group"])
-    for word in re.findall(r"[a-z]+", name.lower()):
-        if any(form in words for form in (word, word[:-1] if word.endswith("s") else None,
-                                          word[:-2] if word.endswith("es") else None)):
-            return True
-    return False
+    return _listed_word(name, "group") is not None
+
+
+def not_organism(name: str) -> Optional[str]:
+    """Why a marked partner is no organism (#270): a product name (® or ™), a control
+    chemical named whole ("glyphosate", "2,4-D") or a class word ("herbicide",
+    "PCR-based methods"). None for anything else: the lists claim nothing more."""
+    if re.search(r"[®™]", name):
+        return "a product name"
+    plain = _plain(name)
+    if plain in table("organisms")["not_organism_name"]:
+        return plain
+    return _listed_word(plain, "not_organism_word")
+
+
+def name_key(name: str) -> str:
+    """A common name compared without case, spaces, hyphens or a possessive 's:
+    "Parrot's-feather", "parrot feather" and "parrotfeather" are one name (#270)."""
+    plain = re.sub(r"['’]s\b", "", _plain(name))
+    return re.sub(r"[\W\d_]+", "", plain)
+
+
+def own_name_keys(common_names: Iterable[str]) -> frozenset:
+    """The species' own common names as (key, several words) pairs, for `is_own_name`."""
+    return frozenset((name_key(n), len(n.split()) > 1) for n in common_names if n and name_key(n))
+
+
+def is_own_name(name: str, own: frozenset) -> bool:
+    """The partner is the species under one of its common names (#270): the same name,
+    or a longer one ending in a common name of several words ("invasive parrot-feather").
+    A one-word common name must match whole: "grass carp" is not "carp"."""
+    key = name_key(name)
+    return bool(key) and any(key == k or (several and key.endswith(k)) for k, several in own)
 
 
 def full_name(name: str, known_full: Iterable[str] = ()) -> Optional[str]:

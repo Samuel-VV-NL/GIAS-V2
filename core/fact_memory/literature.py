@@ -23,6 +23,7 @@ from core.fact_memory.ids import fact_id, observation_id, paper_source_id, short
 from core.registries.topic_registry import StandardTopicRegistry
 from core.registries.vocab import lookup, table
 from core.services.gazetteer import clause_bounds, find_places, place_status, water_type, water_words
+from core.services.partner_names import is_own_name, not_organism, own_name_keys
 from core.services.passage_tagger import ORGANISM_ROLES, PATHWAY_CATEGORIES, YEAR_ROLES, load_tags, quote_key
 from core.services.species_resolver import SCIENTIFIC_NAME
 from core.services.tolerance_assigner import TEXT_SLOTS, load_marks
@@ -331,7 +332,7 @@ def _negated(quote: str, span: Tuple[int, int]) -> bool:
     return any(not _NOT_DENIAL.match(window, m.end()) for m in _NEGATION.finditer(window))
 
 
-def _check_mark(quote: str, mark: dict, taken: set, epithets: set = frozenset()) -> dict:
+def _check_mark(quote: str, mark: dict, taken: set, epithets: set = frozenset(), own: frozenset = frozenset()) -> dict:
     """One AI mark -> {'ok': True, ...parsed} or {'ok': False, 'reason': ...}. Code only."""
     span = _locate(quote, mark["text"], taken)
     if span is None:
@@ -340,8 +341,11 @@ def _check_mark(quote: str, mark: dict, taken: set, epithets: set = frozenset())
     if tag == "organism":  # #195
         if detail.lower() not in ORGANISM_ROLES:
             return {"ok": False, "reason": f"role not in list: {detail or 'none'}"}
-        if _is_ours(text, epithets):
+        if _is_ours(text, epithets) or is_own_name(text, own):  # its scientific or common names (#270)
             return {"ok": False, "reason": "the species itself"}
+        why = not_organism(text)  # a herbicide or a method is no partner (#270)
+        if why:
+            return {"ok": False, "reason": f"not an organism: {why}"}
         return {"ok": True, "span": span, "role": detail.lower()}
     if tag == "year":
         years = [(m.start() + span[0], m.end() + span[0], int(m.group(0))) for m in _YEAR.finditer(text)]
@@ -394,7 +398,8 @@ def _occurrence_slots(quote: str, place: Optional[dict], span: Tuple[int, int], 
     return slots
 
 
-def passage_observations(evidence: List[dict], sources: List[dict] = (), names: List[str] = ()) -> List[dict]:
+def passage_observations(evidence: List[dict], sources: List[dict] = (), names: List[str] = (),
+                         common_names: List[str] = ()) -> List[dict]:
     """Typed rows from kept paper passages: code finds plus the AI's marks, each checked by code.
 
     - Places: the gazetteer finds what its lists know; an AI place or water body
@@ -412,14 +417,15 @@ def passage_observations(evidence: List[dict], sources: List[dict] = (), names: 
       units stay on the row as `unmapped`. `sources` give each paper's own citation
       key, for values the passage does not cite from another paper. `names` (the
       species' accepted name and synonyms) tell a limit of another species named in
-      the passage (`_other_species`).
+      the passage (`_other_species`). `names` and `common_names` (#270) also keep the
+      species itself from becoming its own interaction partner.
 
     A rejected mark is dropped and its reason kept on the evidence record
     (`ai_marks.rejected`). Passages never tagged get code finds only, as before.
     """
     out = []
     own_keys = {s["source_id"]: citation_key(s.get("authors"), s.get("year")) or s["source_id"] for s in sources}
-    epithets = _epithets(names)
+    epithets, own = _epithets(names), own_name_keys(common_names)
     for rec in evidence:
         raw = rec.pop("ai_marks", None)
         conditions = rec.pop("tolerance_marks", None)
@@ -435,7 +441,7 @@ def passage_observations(evidence: List[dict], sources: List[dict] = (), names: 
             return out[-1]
 
         places = [{"place": p, "span": (p["start"], p["end"]), "found_by": ["gazetteer"]} for p in find_places(quote)]
-        years, rows, summary = _sort_marks(quote, raw or [], places, epithets)
+        years, rows, summary = _sort_marks(quote, raw or [], places, epithets, own)
         tolerance, rejected = _tolerance_rows(quote, conditions or [], own_keys.get(rec["source_id"], rec["source_id"]),
                                               epithets)
         for slots in tolerance:
@@ -469,12 +475,13 @@ def _overlap(a: List[int], b: List[int]) -> bool:
     return a[0] < b[1] and b[0] < a[1]
 
 
-def _sort_marks(quote: str, marks: List[dict], places: List[dict], epithets: set = frozenset()) -> Tuple[list, list, dict]:
+def _sort_marks(quote: str, marks: List[dict], places: List[dict], epithets: set = frozenset(),
+                own: frozenset = frozenset()) -> Tuple[list, list, dict]:
     """Check each AI mark and sort it: places join `places` (in place), introduction
     years and the other rows are returned, with the accepted / rejected summary."""
     taken, rejected, years, rows = set(), [], [], []
     for mark in marks:
-        checked = _check_mark(quote, mark, taken, epithets)
+        checked = _check_mark(quote, mark, taken, epithets, own)
         if not checked["ok"]:
             rejected.append({"text": mark["text"], "tag": mark["tag"], "reason": checked["reason"]})
             continue

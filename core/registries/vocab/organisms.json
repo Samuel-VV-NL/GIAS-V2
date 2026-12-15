@@ -1,5 +1,5 @@
 {
-  "_about": "Interaction partners (#266): a disease name -> the organism that causes it, and words that name a broad group rather than one organism. Written once for all species, never per species. A disease agent is a genus when more than one species of it causes the disease. Matched case-insensitively on the whole name (disease) or on any word (group); a word not listed claims nothing.",
+  "_about": "Interaction partners (#266): a disease name -> the organism that causes it, and words that name a broad group rather than one organism. Written once for all species, never per species. A disease agent is a genus when more than one species of it causes the disease. Matched case-insensitively on the whole name (disease) or on any word (group); a word not listed claims nothing. not_organism_name / not_organism_word (#270): what the passage tagger may mark as a partner but is no organism: control chemicals and products (the whole name) and class words (any word). A partner they match is rejected with its reason, never dropped silently.",
   "disease": {
     "crayfish plague": "Aphanomyces astaci",
     "white spot disease": "White spot syndrome virus",
@@ -35,5 +35,17 @@
     "digenean", "trematode", "nematode", "cestode", "flatworm", "leech", "copepod", "amphipod", "isopod",
     "rotifer", "ciliate", "protozoa", "protozoan", "oomycete",
     "species", "taxa", "fauna", "flora", "benthos", "community", "communities"
+  ],
+  "not_organism_name": [
+    "glyphosate", "diquat", "endothall", "imazapyr", "imazamox", "triclopyr", "2,4-d", "fluridone", "penoxsulam",
+    "carfentrazone", "flumioxazin", "bispyribac", "florpyrauxifen", "copper", "copper sulfate", "copper sulphate",
+    "chelated copper", "rotenone", "antimycin", "antimycin a", "niclosamide", "tfm", "potassium chloride", "chlorine",
+    "sodium hypochlorite", "hypochlorite", "formalin", "formaldehyde", "malachite green", "hydrogen peroxide",
+    "quicklime", "sodium chloride", "pyrethrum", "deltamethrin", "cypermethrin", "permethrin", "xenobiotics",
+    "organophosphate", "organophosphates", "organochlorine", "organochlorines", "pyrethroid", "pyrethroids"
+  ],
+  "not_organism_word": [
+    "herbicide", "pesticide", "insecticide", "piscicide", "molluscicide", "biocide", "algicide", "fungicide",
+    "surfactant", "adjuvant", "chemical", "toxicant", "method", "technique", "pcr", "edna"
   ]
 }
